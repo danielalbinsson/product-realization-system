@@ -43,6 +43,9 @@ jobs:
       - name: delivery apply installs cleanly and refuses what it must refuse (ADR-0001)
         run: python tools/test_apply.py
 
+      - name: delivery ledger derives correct measures and survives a bad trail (ADR-0003)
+        run: python tools/test_ledger.py
+
       - name: Architecture decisions are recorded
         run: |
           missing=0

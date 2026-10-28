@@ -1,0 +1,422 @@
+#!/usr/bin/env python3
+"""Prove `delivery ledger` derives correct measures from a good trail — and does not turn a
+bad trail into a number that reads as signal and isn't.
+
+Same discipline as tools/test_apply.py and tools/test_negative.py: reject and accept cases
+are both mandatory. The one genuine *reject* here is a trail that does not exist; everything
+else a bad trail can do (empty, malformed lines, duplicate ids, a dangling stage, out-of-order
+timestamps, an event from a future schema version) must still produce a ledger, with the
+defect reported rather than hidden — this file is the evidence that it does.
+
+Run: python tools/test_ledger.py
+"""
+
+from __future__ import annotations
+
+import json
+import random
+import shutil
+import sys
+import tempfile
+import uuid
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tools"))
+
+from delivery import ledger  # noqa: E402
+
+FIXTURE_TRAIL = ROOT / "fixtures" / "minimal-project" / "evidence" / "trail.jsonl"
+GENERATED_AT = "2026-11-05T00:00:00Z"
+
+failures: list[str] = []
+passes = 0
+
+
+def record(ok: bool, label: str, detail: str = "") -> None:
+    global passes
+    if ok:
+        passes += 1
+    else:
+        failures.append(f"{label}{': ' + detail if detail else ''}")
+
+
+def base_event(**overrides: Any) -> dict[str, Any]:
+    """A schema-shaped event. Pass a field as None to omit it (e.g. `stage=None` for an event
+    type that does not require one), rather than writing a literal JSON null."""
+    event = {
+        "schema_version": 1,
+        "event_id": str(uuid.uuid4()),
+        "at": "2026-11-03T09:00:00Z",
+        "project": "case",
+        "run": "run-0001",
+        "type": "stage.entered",
+        "stage": "discovery",
+    }
+    event.update(overrides)
+    return {k: v for k, v in event.items() if v is not None}
+
+
+def write_trail(path: Path, lines: list[Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as f:
+        for line in lines:
+            if isinstance(line, str):
+                f.write(line + "\n")
+            else:
+                f.write(json.dumps(line) + "\n")
+
+
+def measures_only(report: dict[str, Any]) -> dict[str, Any]:
+    """Strip the fields that legitimately vary between two otherwise-equivalent reports
+    (the trail path, generated_at) so two reports can be compared on their measures alone."""
+    return {k: v for k, v in report.items() if k not in ("trail", "generated_at")}
+
+
+# ---------------------------------------------------------------------------
+# Reject case: the one input the ledger cannot work around.
+# ---------------------------------------------------------------------------
+
+
+def test_reject_missing_trail(tmp: Path) -> None:
+    target = tmp / "missing-trail-target"
+    target.mkdir()
+    out_dir = target / ".delivery" / "generated"
+
+    rc = ledger.run_ledger(target, generated_at=GENERATED_AT)
+
+    record(rc != 0, "reject: trail does not exist — ledger must refuse", f"got rc={rc}")
+    record(not out_dir.exists(), "reject: trail does not exist — nothing must be written", "output directory was created")
+
+
+# ---------------------------------------------------------------------------
+# Accept cases: the ledger must still produce a (correctly flagged) report.
+# ---------------------------------------------------------------------------
+
+
+def test_accept_empty_trail(tmp: Path) -> None:
+    trail = tmp / "empty" / "trail.jsonl"
+    write_trail(trail, [])
+
+    report = ledger.build_report(trail, generated_at=GENERATED_AT)
+
+    record(report["event_count"] == 0, "accept: empty trail — zero events measured", str(report["event_count"]))
+    record(report["problems"] == [], "accept: empty trail — no problems", str(report["problems"]))
+    record(report["elapsed"]["duration_seconds"] is None, "accept: empty trail — elapsed duration is absent, not zero")
+    record(report["cost"]["total_sampled"] is None, "accept: empty trail — cost is absent, not zero")
+    record(report["rework"]["rate"] is None, "accept: empty trail — rework rate is absent, not zero")
+
+    empty_target = tmp / "empty-cli-target"
+    write_trail(empty_target / ".delivery" / "evidence" / "trail.jsonl", [])
+    rc = ledger.run_ledger(empty_target, generated_at=GENERATED_AT)
+    record(rc == 0, "accept: empty trail via CLI — exit 0", f"got rc={rc}")
+    record((empty_target / ".delivery" / "generated" / "ledger.json").is_file(), "accept: empty trail via CLI still writes a ledger")
+
+
+def test_accept_no_cost_samples(tmp: Path) -> None:
+    trail = tmp / "no-cost" / "trail.jsonl"
+    write_trail(
+        trail,
+        [
+            base_event(event_id="a" * 10, type="stage.entered", stage="discovery", at="2026-11-03T09:00:00Z"),
+            base_event(event_id="b" * 10, type="stage.exited", stage="discovery", at="2026-11-03T09:10:00Z"),
+        ],
+    )
+    report = ledger.build_report(trail, generated_at=GENERATED_AT)
+
+    record(report["cost"]["sample_count"] == 0, "accept: no cost samples — sample_count is 0")
+    record(report["cost"]["total_sampled"] is None, "accept: no cost samples — total is None (ADR-0003: empty, not zero)")
+    record(report["cost"]["currency"] is None, "accept: no cost samples — currency is None")
+    record(
+        report["cost"]["cost_per_shipped_change"] is None,
+        "accept: no cost samples — cost_per_shipped_change is None",
+    )
+    md = ledger.render_markdown(report)
+    record("empty, not zero" in md, "accept: no cost samples — markdown says so explicitly", md)
+    record("$0.00" not in md, "accept: no cost samples — markdown never prints a false zero", md)
+
+
+def test_accept_dangling_stage_is_incomplete_not_zero(tmp: Path) -> None:
+    trail = tmp / "dangling" / "trail.jsonl"
+    write_trail(
+        trail,
+        [base_event(event_id="c" * 10, type="stage.entered", stage="architecture", run="run-dead", at="2026-11-03T11:00:00Z")],
+    )
+    report = ledger.build_report(trail, generated_at=GENERATED_AT)
+    arch = report["lead_time_per_stage"]["architecture"]
+
+    record(arch["completed"] == [], "accept: dangling stage — not counted as completed")
+    record(len(arch["incomplete"]) == 1, "accept: dangling stage — visible under incomplete", str(arch))
+    record(arch["incomplete"][0]["run"] == "run-dead", "accept: dangling stage — incomplete entry names the run")
+    record(arch["mean_duration_seconds"] is None, "accept: dangling stage — no duration-0 lie")
+
+
+def test_accept_events_out_of_timestamp_order(tmp: Path) -> None:
+    ordered_lines = [json.loads(l) for l in FIXTURE_TRAIL.read_text(encoding="utf-8").splitlines() if l.strip()]
+    ordered_trail = tmp / "ordered" / "trail.jsonl"
+    write_trail(ordered_trail, ordered_lines)
+    baseline = ledger.build_report(ordered_trail, generated_at=GENERATED_AT)
+
+    shuffled_lines = list(ordered_lines)
+    random.Random(1234).shuffle(shuffled_lines)
+    shuffled_trail = tmp / "shuffled" / "trail.jsonl"
+    write_trail(shuffled_trail, shuffled_lines)
+    shuffled = ledger.build_report(shuffled_trail, generated_at=GENERATED_AT)
+
+    record(
+        measures_only(baseline) == measures_only(shuffled),
+        "accept: events out of timestamp order — measures are identical regardless of file order",
+        "reports differ",
+    )
+
+
+def test_accept_duplicate_event_id(tmp: Path) -> None:
+    dup_id = "dup-id-0001"
+    trail = tmp / "dup" / "trail.jsonl"
+    write_trail(
+        trail,
+        [
+            base_event(event_id=dup_id, type="cost.sampled", stage=None, at="2026-11-03T09:00:00Z", cost={"amount": 1.0, "currency": "USD"}),
+            base_event(event_id=dup_id, type="cost.sampled", stage=None, at="2026-11-03T09:05:00Z", cost={"amount": 99.0, "currency": "USD"}),
+        ],
+    )
+    report = ledger.build_report(trail, generated_at=GENERATED_AT)
+
+    record(report["duplicate_event_ids"] == 1, "accept: duplicate event_id — counted", str(report["duplicate_event_ids"]))
+    record(
+        any("duplicate event_id" in p for p in report["problems"]),
+        "accept: duplicate event_id — reported in problems, not silently skipped",
+        str(report["problems"]),
+    )
+    record(
+        report["cost"]["total_sampled"] == 1.0,
+        "accept: duplicate event_id — only the first occurrence counts toward measures",
+        str(report["cost"]),
+    )
+
+
+def test_accept_line_fails_schema_is_reported_not_skipped(tmp: Path) -> None:
+    trail = tmp / "bad-schema" / "trail.jsonl"
+    write_trail(
+        trail,
+        [
+            # Valid.
+            base_event(event_id="d" * 10, type="stage.entered", stage="discovery", at="2026-11-03T09:00:00Z"),
+            # Invalid: human.intervened requires 'reason' and 'stage'.
+            base_event(event_id="e" * 10, type="human.intervened", stage="discovery", at="2026-11-03T09:05:00Z"),
+            # Valid.
+            base_event(event_id="f" * 10, type="stage.exited", stage="discovery", at="2026-11-03T09:10:00Z"),
+        ],
+    )
+    report = ledger.build_report(trail, generated_at=GENERATED_AT)
+
+    record(report["event_count"] == 2, "accept: malformed line — excluded from measures", str(report["event_count"]))
+    record(len(report["problems"]) == 1, "accept: malformed line — exactly one problem reported", str(report["problems"]))
+    record(
+        "reason" in report["problems"][0],
+        "accept: malformed line — the reported problem names what failed",
+        report["problems"][0],
+    )
+    record(
+        report["lead_time_per_stage"]["discovery"]["completed"][0]["duration_seconds"] == 600.0,
+        "accept: malformed line — the surrounding valid lines are still measured correctly",
+    )
+
+
+def test_accept_unknown_type_or_stage_via_schema_gate(tmp: Path) -> None:
+    """An event schema-invalid because of an enum violation (unknown `type`, or `stage` outside
+    the fixed set) is reported like any other schema failure — the schema gate is what actually
+    stops a future-version type or stage from reaching the measures today."""
+    trail = tmp / "unknown-enum" / "trail.jsonl"
+    write_trail(
+        trail,
+        [
+            base_event(event_id="1" * 10, type="stage.entered", stage="discovery", at="2026-11-03T09:00:00Z"),
+            base_event(event_id="2" * 10, type="future.schema.event", at="2026-11-03T09:05:00Z"),
+            base_event(event_id="3" * 10, type="stage.entered", stage="future-stage", at="2026-11-03T09:06:00Z"),
+        ],
+    )
+    report = ledger.build_report(trail, generated_at=GENERATED_AT)
+
+    record(report["event_count"] == 1, "accept: unknown type/stage — excluded from measures", str(report["event_count"]))
+    record(len(report["problems"]) == 2, "accept: unknown type/stage — both reported", str(report["problems"]))
+
+
+def test_accept_unknown_type_or_stage_is_handled_defensively_in_compute() -> None:
+    """compute() itself must not crash or misattribute an event this core does not recognise —
+    the second, independent layer of defence (see delivery/ledger.py's module docstring),
+    exercised directly because the schema gate above would otherwise be the only thing ever
+    tested, which proves the gate but not the dispatch behind it."""
+    order = ledger.stage_order()
+    events = [
+        {"type": "stage.entered", "stage": "discovery", "run": "run-1", "at": "2026-11-03T09:00:00Z"},
+        {"type": "future.schema.event", "stage": "discovery", "run": "run-1", "at": "2026-11-03T09:01:00Z"},
+        {"type": "human.intervened", "stage": "future-stage", "run": "run-1", "at": "2026-11-03T09:02:00Z", "reason": "x"},
+        {"type": "stage.exited", "stage": "discovery", "run": "run-1", "at": "2026-11-03T09:03:00Z"},
+    ]
+    try:
+        result = ledger.compute(events, order=order)
+    except Exception as exc:  # noqa: BLE001 — a crash is the failure this test exists to catch
+        record(False, "unit: compute() must not crash on an unrecognized type or stage", f"raised {type(exc).__name__}: {exc}")
+        return
+
+    record(True, "unit: compute() tolerates an unrecognized type or stage without raising")
+    record(
+        result["forward_compatibility"]["unrecognized_event_types"] == 1,
+        "unit: compute() counts the unrecognized type",
+        str(result["forward_compatibility"]),
+    )
+    record(
+        result["forward_compatibility"]["unrecognized_or_missing_stage"] == 1,
+        "unit: compute() counts the unrecognized stage",
+        str(result["forward_compatibility"]),
+    )
+    record(
+        result["lead_time_per_stage"]["discovery"]["completed"][0]["duration_seconds"] == 180.0,
+        "unit: compute() still measures the surrounding recognized events correctly",
+        str(result["lead_time_per_stage"]["discovery"]),
+    )
+
+
+def test_accept_fixture_measures_are_correct() -> None:
+    """The richer fixture trail exercises every ADR-0003 measure; these are the hand-verified
+    numbers for it. A regression here means a measure silently changed meaning."""
+    report = ledger.build_report(FIXTURE_TRAIL, generated_at=GENERATED_AT)
+
+    record(report["event_count"] == 33, "fixture: 33 events measured", str(report["event_count"]))
+    record(report["problems"] == [], "fixture: no problems — the fixture is clean", str(report["problems"]))
+    record(report["elapsed"]["duration_seconds"] == 94860.0, "fixture: elapsed duration", str(report["elapsed"]))
+
+    lt = report["lead_time_per_stage"]
+    record(len(lt["architecture"]["incomplete"]) == 1, "fixture: architecture is incomplete (run died)")
+    record(len(lt["verification"]["incomplete"]) == 1, "fixture: verification has one incomplete entry")
+    record(len(lt["verification"]["completed"]) == 1, "fixture: verification has one completed entry (the re-run)")
+    record(len(lt["implementation"]["completed"]) == 2, "fixture: implementation completed twice (original + rework)")
+
+    record(report["rework"]["started_count"] == 2, "fixture: two rework.started events")
+    record(report["rework"]["stage_entries_count"] == 9, "fixture: nine stage.entered events")
+    record(abs(report["rework"]["rate"] - (2 / 9)) < 1e-9, "fixture: rework rate is 2/9")
+
+    de = report["defect_escape"]
+    record(de["failing_gate_count"] == 2, "fixture: two failing gates")
+    record(de["weighted_total"] == 7, "fixture: weighted total is 7 (requirements=2 + verification=5)")
+
+    record(report["human_interventions"]["total_count"] == 3, "fixture: three human interventions")
+    record(
+        {"requirements", "implementation", "release"}
+        == {sid for sid, items in report["human_interventions"]["by_stage"].items() if items},
+        "fixture: human interventions located at requirements, implementation, release",
+    )
+
+    record(report["cost"]["total_sampled"] == 1.76, "fixture: total cost sampled is 1.76")
+    record(report["cost"]["shipped_changes"] == 1, "fixture: one shipped change")
+    record(report["cost"]["cost_per_shipped_change"] == 1.76, "fixture: cost per shipped change is 1.76")
+
+    # The fixture carries no core.override_used events — those are exercised by
+    # test_apply.py's own override tests, which start from this fixture and assert exact
+    # counts of overrides *introduced during apply*. Baking override events into the shared
+    # fixture would silently inflate those counts instead of testing the override measure.
+    record(report["overrides"]["distinct_count"] == 0, "fixture: no overrides in use")
+
+
+def test_accept_overrides_distinct_by_path(tmp: Path) -> None:
+    """Override count is distinct by `override` path (ADR-0003 / ADR-0001), not a raw count of
+    core.override_used events — re-overriding the same file with new content is still one
+    override in use, not two."""
+    trail = tmp / "overrides" / "trail.jsonl"
+    write_trail(
+        trail,
+        [
+            base_event(
+                event_id="g" * 10, type="core.override_used", stage=None, at="2026-11-03T15:00:00Z",
+                override="roles/implementer.md", artifact={"kind": "override", "path": "roles/implementer.md", "digest": "a" * 64},
+            ),
+            base_event(
+                event_id="h" * 10, type="core.override_used", stage=None, at="2026-11-03T15:01:00Z",
+                override="templates/pr-description.md", artifact={"kind": "override", "path": "templates/pr-description.md", "digest": "b" * 64},
+            ),
+            base_event(
+                event_id="i" * 10, type="core.override_used", stage=None, at="2026-11-04T09:00:00Z",
+                override="roles/implementer.md", artifact={"kind": "override", "path": "roles/implementer.md", "digest": "c" * 64},
+            ),
+        ],
+    )
+    report = ledger.build_report(trail, generated_at=GENERATED_AT)
+
+    record(report["overrides"]["distinct_count"] == 2, "accept: three override events, two distinct paths", str(report["overrides"]))
+    record(
+        report["overrides"]["paths"] == ["roles/implementer.md", "templates/pr-description.md"],
+        "accept: override paths listed, sorted",
+        str(report["overrides"]["paths"]),
+    )
+
+
+def test_accept_cli_writes_both_formats(tmp: Path) -> None:
+    target = tmp / "cli-target"
+    delivery_dir = target / ".delivery" / "evidence"
+    delivery_dir.mkdir(parents=True)
+    shutil.copy(FIXTURE_TRAIL, delivery_dir / "trail.jsonl")
+
+    rc = ledger.run_ledger(target, generated_at=GENERATED_AT)
+    record(rc == 0, "accept: CLI run_ledger succeeds on a real target layout", f"got rc={rc}")
+
+    md_path = target / ".delivery" / "generated" / "ledger.md"
+    json_path = target / ".delivery" / "generated" / "ledger.json"
+    record(md_path.is_file(), "accept: ledger.md was written")
+    record(json_path.is_file(), "accept: ledger.json was written")
+
+    written = json.loads(json_path.read_text(encoding="utf-8"))
+    record(written["event_count"] == 33, "accept: written ledger.json matches the computed report")
+
+
+def test_accept_deterministic_output(tmp: Path) -> None:
+    report1 = ledger.build_report(FIXTURE_TRAIL, generated_at=GENERATED_AT)
+    report2 = ledger.build_report(FIXTURE_TRAIL, generated_at=GENERATED_AT)
+
+    json1, json2 = ledger.render_json(report1), ledger.render_json(report2)
+    md1, md2 = ledger.render_markdown(report1), ledger.render_markdown(report2)
+
+    record(json1 == json2, "accept: JSON rendering is byte-identical across runs")
+    record(md1 == md2, "accept: Markdown rendering is byte-identical across runs")
+
+
+def test_accept_caveat_is_always_present() -> None:
+    report = ledger.build_report(FIXTURE_TRAIL, generated_at=GENERATED_AT)
+    record("synthetic" in report["caveat"], "accept: the synthetic-data caveat travels in the JSON")
+    md = ledger.render_markdown(report)
+    record("synthetic" in md, "accept: the synthetic-data caveat travels in the Markdown rendering")
+
+
+def main() -> int:
+    with tempfile.TemporaryDirectory(prefix="delivery-ledger-test-") as tmp_str:
+        tmp = Path(tmp_str)
+        test_reject_missing_trail(tmp)
+        test_accept_empty_trail(tmp)
+        test_accept_no_cost_samples(tmp)
+        test_accept_dangling_stage_is_incomplete_not_zero(tmp)
+        test_accept_events_out_of_timestamp_order(tmp)
+        test_accept_duplicate_event_id(tmp)
+        test_accept_line_fails_schema_is_reported_not_skipped(tmp)
+        test_accept_unknown_type_or_stage_via_schema_gate(tmp)
+        test_accept_cli_writes_both_formats(tmp)
+        test_accept_deterministic_output(tmp)
+        test_accept_overrides_distinct_by_path(tmp)
+
+    test_accept_unknown_type_or_stage_is_handled_defensively_in_compute()
+    test_accept_fixture_measures_are_correct()
+    test_accept_caveat_is_always_present()
+
+    if failures:
+        print(f"test_ledger: {len(failures)} failure(s), {passes} passed\n")
+        for f in failures:
+            print(f"  FAIL {f}")
+        return 1
+
+    print(f"test_ledger: clean — {passes} assertion(s)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
