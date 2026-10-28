@@ -1,0 +1,51 @@
+# The core's own quality gate.
+#
+# Repo-level workflow, repo-level secrets, no dependency on organization configuration —
+# so that moving this repository costs nothing it does not have to (ADR-0004).
+
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: contracts and identity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install validation dependencies
+        run: python -m pip install --quiet jsonschema==4.23.0 PyYAML==6.0.2
+
+      - name: Repository identity has not leaked into the core (ADR-0004)
+        run: python tools/check_identity.py
+
+      - name: Lifecycle, config and evidence contracts hold (ADR-0001, ADR-0003)
+        run: python tools/validate.py
+
+      - name: Architecture decisions are recorded
+        run: |
+          missing=0
+          for adr in \
+            docs/adr/0001-core-config-seam.md \
+            docs/adr/0002-orchestration-port.md \
+            docs/adr/0003-evidence-trail.md \
+            docs/adr/0004-no-hardcoded-identity.md
+          do
+            if [ ! -f "$adr" ]; then
+              echo "missing ADR: $adr"
+              missing=1
+            fi
+          done
+          exit $missing
