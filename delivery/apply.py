@@ -23,7 +23,7 @@ CORE_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(CORE_ROOT / "tools"))
 from validate import validate_target  # noqa: E402 — reuse the core's own checks, do not reimplement them
 
-from delivery import evidence, overrides
+from delivery import evidence, overrides, safety
 from delivery import provenance
 from delivery import resolved_stages as resolved_stages_render
 from delivery import stages as stage_resolve
@@ -52,6 +52,18 @@ def run_apply(target: Path, *, force: bool) -> int:
         print(f"apply: refused — {len(violations)} override violation(s); nothing written\n")
         for v in violations:
             print(f"  .delivery/overrides/{v.path}: {v.reason}")
+        return 1
+
+    escapes: list[str] = []
+    for dest in (target / WORKFLOW_REL, target / RESOLVED_STAGES_REL, target / TRAIL_REL):
+        try:
+            safety.ensure_contained(target, dest)
+        except safety.PathEscapeError as exc:
+            escapes.append(str(exc))
+    if escapes:
+        print(f"apply: refused — {len(escapes)} path escape(s); nothing written\n")
+        for e in escapes:
+            print(f"  {e}")
         return 1
 
     cv = core_version()
@@ -92,10 +104,18 @@ def run_apply(target: Path, *, force: bool) -> int:
             evidence.append(trail_path, event)
 
     for rel in valid_overrides:
+        rel_str = str(rel)
+        digest = evidence.digest_of_file(target / OVERRIDES_REL / rel)
+        if evidence.last_override_digest(trail_path, rel_str) == digest:
+            # Same override, same content, already on the trail — re-recording it on every
+            # apply would make the usage count track how many times apply ran, not how many
+            # overrides exist, which is the exact thing ADR-0001 needs the count to resist.
+            continue
         event = evidence.base_event(
             project=project_key, run=run_id, event_type="core.override_used", core_version=cv
         )
-        event["override"] = str(rel)
+        event["override"] = rel_str
+        event["artifact"] = {"kind": "override", "path": rel_str, "digest": digest}
         evidence.append(trail_path, event)
 
     print(f"apply: installed core {cv} into {target}")

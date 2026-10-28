@@ -132,6 +132,48 @@ def test_reject_override_targets_a_gate(tmp: Path) -> None:
     record("gates/" in out, "reject: gate-targeting override — message must name the path", out)
 
 
+def test_reject_symlinked_workflow_dir_escapes_target(tmp: Path) -> None:
+    target = fresh_target(tmp)
+    outside = tmp / "outside-workflows"
+    outside.mkdir()
+    (target / ".github").mkdir()
+    (target / ".github" / "workflows").symlink_to(outside, target_is_directory=True)
+
+    before_target = snapshot(target)
+    before_outside = sorted(p.name for p in outside.iterdir())
+
+    rc, out = Capture(lambda: run_apply(target, force=False))()
+
+    after_target = snapshot(target)
+    after_outside = sorted(p.name for p in outside.iterdir())
+
+    record(rc != 0, "reject: symlinked .github/workflows escaping target — apply must fail", f"got rc={rc}")
+    record(before_target == after_target, "reject: path escape — target repo must be unchanged", "target changed")
+    record(before_outside == after_outside, "reject: path escape — nothing written outside the target", "outside directory changed")
+    record("outside the target repository" in out, "reject: message must explain the escape", out)
+
+
+def test_reject_symlinked_evidence_dir_escapes_target(tmp: Path) -> None:
+    target = fresh_target(tmp)
+    outside = tmp / "outside-evidence"
+    outside.mkdir()
+    shutil.rmtree(target / ".delivery" / "evidence")
+    (target / ".delivery" / "evidence").symlink_to(outside, target_is_directory=True)
+
+    before_target = snapshot(target)
+    before_outside = sorted(p.name for p in outside.iterdir())
+
+    rc, out = Capture(lambda: run_apply(target, force=False))()
+
+    after_target = snapshot(target)
+    after_outside = sorted(p.name for p in outside.iterdir())
+
+    record(rc != 0, "reject: symlinked .delivery/evidence escaping target — apply must fail", f"got rc={rc}")
+    record(before_target == after_target, "reject: evidence path escape — target repo must be unchanged", "target changed")
+    record(before_outside == after_outside, "reject: evidence path escape — nothing written outside the target", "outside directory changed")
+    record("outside the target repository" in out, "reject: evidence escape message must explain the escape", out)
+
+
 def test_reject_override_targets_a_policy(tmp: Path) -> None:
     target = fresh_target(tmp)
     overrides = target / ".delivery" / "overrides" / "policies"
@@ -210,6 +252,35 @@ def test_accept_legitimate_override_emits_exactly_one_event(tmp: Path) -> None:
         record(not schema_errors, "accept: the override event satisfies evidence/schema/event.schema.json", str(schema_errors))
 
 
+def test_accept_repeated_apply_with_unchanged_override_is_a_noop(tmp: Path) -> None:
+    target = fresh_target(tmp)
+    overrides = target / ".delivery" / "overrides" / "roles"
+    overrides.mkdir(parents=True)
+    (overrides / "implementer.md").write_text("# project-specific implementer prompt\n", encoding="utf-8")
+
+    rc1, _ = Capture(lambda: run_apply(target, force=False))()
+    snap1 = snapshot(target)
+    rc2, _ = Capture(lambda: run_apply(target, force=False))()
+    snap2 = snapshot(target)
+
+    record(rc1 == 0 and rc2 == 0, "accept: both applies with an unchanged override succeed", f"rc1={rc1} rc2={rc2}")
+    record(snap1 == snap2, "accept: second apply with an unchanged override produces no diff (including the evidence trail)", "filesystem differs between the two applies")
+
+    trail = (target / ".delivery" / "evidence" / "trail.jsonl").read_text(encoding="utf-8").splitlines()
+    events = [json.loads(line) for line in trail if line.strip()]
+    override_events = [e for e in events if e.get("type") == "core.override_used"]
+    record(len(override_events) == 1, "accept: an unchanged override is still recorded exactly once after two applies", f"got {len(override_events)}")
+
+    (overrides / "implementer.md").write_text("# a different project-specific implementer prompt\n", encoding="utf-8")
+    rc3, _ = Capture(lambda: run_apply(target, force=False))()
+    record(rc3 == 0, "accept: apply with a changed override succeeds", f"rc3={rc3}")
+
+    trail2 = (target / ".delivery" / "evidence" / "trail.jsonl").read_text(encoding="utf-8").splitlines()
+    events2 = [json.loads(line) for line in trail2 if line.strip()]
+    override_events2 = [e for e in events2 if e.get("type") == "core.override_used"]
+    record(len(override_events2) == 2, "accept: a changed override is recorded again (count tracks overrides, not apply runs)", f"got {len(override_events2)}")
+
+
 def test_accept_force_overwrites_and_emits_event(tmp: Path) -> None:
     target = fresh_target(tmp)
     Capture(lambda: run_apply(target, force=False))()
@@ -265,10 +336,13 @@ def main() -> int:
         test_reject_hand_edited_generated_file(tmp)
         test_reject_override_targets_a_gate(tmp)
         test_reject_override_targets_a_policy(tmp)
+        test_reject_symlinked_workflow_dir_escapes_target(tmp)
+        test_reject_symlinked_evidence_dir_escapes_target(tmp)
         test_accept_fixture_applies_cleanly(tmp)
         test_accept_second_apply_is_a_noop(tmp)
         test_accept_disabled_stage_drops_its_gate(tmp)
         test_accept_legitimate_override_emits_exactly_one_event(tmp)
+        test_accept_repeated_apply_with_unchanged_override_is_a_noop(tmp)
         test_accept_force_overwrites_and_emits_event(tmp)
 
     test_resolve_clamps_release_regardless_of_input()
