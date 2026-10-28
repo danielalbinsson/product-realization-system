@@ -13,8 +13,18 @@ from typing import Any
 RELEASE = "release"
 
 
-def resolve(core_stages: list[dict[str, Any]], project_stages_cfg: dict[str, Any]) -> list[dict[str, Any]]:
+def resolve(
+    core_stages: list[dict[str, Any]],
+    project_stages_cfg: dict[str, Any],
+    gate_specs: dict[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
     """Return the resolved stage list. Pure: no filesystem, no printing.
+
+    `gate_specs` maps a gate id to its loaded `gates/<id>.yaml`. When supplied, each gate's
+    criteria are inlined into the resolved stage, which is the point of the dump: a reader
+    sees what this project runs without opening a second file. The caller reads the files
+    because this function does not touch a filesystem; omitting them leaves the `spec`
+    pointer and nothing else.
 
     `tools/validate.py` has already rejected a project config that tries to disable the
     release stage or make its gate non-blocking (ADR-0005) — this function runs after that
@@ -34,6 +44,10 @@ def resolve(core_stages: list[dict[str, Any]], project_stages_cfg: dict[str, Any
         enabled = override.get("enabled", True)
 
         gate = dict(stage["gate"])
+        spec = (gate_specs or {}).get(gate.get("id"))
+        if spec and spec.get("criteria"):
+            gate["criteria"] = spec["criteria"]
+
         gate_override = override.get("gate") or {}
         if "blocking" in gate_override:
             gate["blocking"] = gate_override["blocking"]

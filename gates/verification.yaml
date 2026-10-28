@@ -1,0 +1,57 @@
+# Gate: verification — the testing and security review stage's exit condition.
+#
+# Mixed kind on purpose. CI being green is a fact; whether a test actually exercises an
+# acceptance condition is a judgement, and labelling it `automated` because a coverage
+# percentage exists would be the comfortable lie this gate is built to refuse.
+
+schema_version: 1
+id: verification
+stage: verification
+kind: automated+checklist
+blocking: true
+
+evaluates: [pull-request, requirements, test-report, security-review]
+tunable:
+  - key: acceptance_condition_coverage
+    type: number
+    default: 1.0
+    description: >-
+      The fraction of acceptance conditions that must be exercised by at least one test.
+      Default 1.0. A project lowering this is recording a known, deliberate hole; the
+      uncovered conditions are listed in the test report either way.
+
+criteria:
+  - id: ci-green-on-head
+    statement: CI is green on the head commit.
+    method: automated
+    reads:
+      - artifact: pull-request
+    fails_when: >-
+      No successful workflow run exists for the head SHA, or the newest run failed. Read
+      through workflow runs filtered by head SHA — the Checks API is not available to this
+      system's credential, and that constraint is recorded in policies/guardrails.yaml
+      rather than rediscovered here.
+
+  - id: acceptance-conditions-covered
+    statement: Every acceptance condition is exercised by a test.
+    method: agent_judgement
+    reads:
+      - artifact: requirements
+        section: Requirements
+      - artifact: test-report
+        section: Acceptance condition coverage
+    fails_when: >-
+      Coverage of acceptance conditions falls below `acceptance_condition_coverage`, or the
+      test report maps a condition to a test that does not actually assert it. A line-count
+      coverage number is not a substitute: it measures which lines ran, not which promises
+      were checked.
+
+  - id: security-checklist-complete
+    statement: The security checklist is completed with a verdict per item.
+    method: agent_judgement
+    reads:
+      - artifact: security-review
+    fails_when: >-
+      An item has no verdict, or carries `not-applicable` with no reason. "Not applicable"
+      is a legitimate and common verdict; "not applicable" with nothing after it is an
+      unanswered question formatted as an answer.

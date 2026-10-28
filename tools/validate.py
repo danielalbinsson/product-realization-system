@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """Validate the core's own contracts against their fixtures.
 
-Four things, each of which would otherwise rot silently:
+Five things, each of which would otherwise rot silently:
 
   1. lifecycle/stages.yaml parses, declares the seven stages, and every gate is well formed.
   2. The release stage's human decision is intact in the core — gate blocking, decision
      required (ADR-0005).
-  3. Every fixture .delivery/config.yaml satisfies config/config.schema.json, names only
-     stage ids that lifecycle/stages.yaml declares, and does not bypass the release
-     decision (ADR-0005).
-  4. Every line of every fixture evidence trail satisfies evidence/schema/event.schema.json.
+  3. Every stage's declared role, outputs, gate spec and human decision are backed by a real
+     file: roles/, templates/, gates/, policies/human-decisions.yaml. A lifecycle that
+     declares content the core does not have is a lifecycle nothing can run.
+  4. Every fixture .delivery/config.yaml satisfies config/config.schema.json, names only
+     stage ids that lifecycle/stages.yaml declares, tunes only thresholds some gate
+     declares, and does not bypass the release decision (ADR-0005).
+  5. Every line of every fixture evidence trail satisfies evidence/schema/event.schema.json.
 
 Fixtures exist so these schemas are exercised from the first commit rather than from the
 first project that happens to break them.
@@ -45,6 +48,10 @@ EXPECTED_STAGES = [
 # The stage whose human decision is not configurable, anywhere, by anyone (ADR-0005).
 RELEASE = "release"
 
+# How a criterion may be decided. `automated` is a claim that something went and read a
+# fact; using it for a judgement is the comfortable lie the gates are built to refuse.
+CRITERION_METHODS = {"automated", "agent_judgement", "human_judgement"}
+
 
 def load_schema(rel: str) -> Draft202012Validator:
     schema = json.loads((ROOT / rel).read_text(encoding="utf-8"))
@@ -77,8 +84,13 @@ def stages_problems(doc: Any) -> list[str]:
         if not isinstance(gate, dict):
             problems.append(f"{where}: gate is not a mapping")
             continue
-        if not gate.get("criteria"):
-            problems.append(f"{where}: gate declares no criteria — an unfalsifiable gate is not a gate")
+        if not gate.get("spec"):
+            problems.append(
+                f"{where}: gate names no spec — the criteria live in gates/, and an "
+                "unfalsifiable gate is not a gate"
+            )
+        if not gate.get("id"):
+            problems.append(f"{where}: gate has no id")
         if "blocking" not in gate:
             problems.append(f"{where}: gate does not say whether it blocks")
 
@@ -126,6 +138,221 @@ def release_core_problems(stages: list[Any]) -> list[str]:
     return problems
 
 
+def template_for(output_id: str) -> str:
+    """The template path backing a declared stage output. `intake.brief` -> intake-brief.md."""
+    return f"templates/{output_id.replace('.', '-')}.md"
+
+
+def gate_spec_problems(sid: str, gate: dict[str, Any], spec: Any, rel: str) -> list[str]:
+    """Problems with one gates/*.yaml, judged against the stage that points at it.
+
+    Pure: the caller reads the file. The gate file and `lifecycle/stages.yaml` each hold half
+    of the same declaration, so every field they share is checked for agreement here — two
+    halves that can drift apart silently are how a gate ends up blocking in one document and
+    advisory in the other.
+    """
+    problems: list[str] = []
+
+    if not isinstance(spec, dict):
+        return [f"{rel}: not a mapping"]
+
+    if spec.get("schema_version") != 1:
+        problems.append(f"{rel}: schema_version is {spec.get('schema_version')!r}, expected 1")
+
+    for field, declared in (("id", gate.get("id")), ("kind", gate.get("kind")), ("blocking", gate.get("blocking"))):
+        if spec.get(field) != declared:
+            problems.append(
+                f"{rel}: {field} is {spec.get(field)!r} but lifecycle/stages.yaml[{sid}] "
+                f"declares {declared!r}"
+            )
+    if spec.get("stage") != sid:
+        problems.append(f"{rel}: stage is {spec.get('stage')!r}, expected {sid!r}")
+
+    criteria = spec.get("criteria")
+    if not isinstance(criteria, list) or not criteria:
+        return problems + [f"{rel}: declares no criteria — an unfalsifiable gate is not a gate"]
+
+    seen: set[str] = set()
+    for n, criterion in enumerate(criteria, 1):
+        where = f"{rel}: criteria[{n}]"
+        if not isinstance(criterion, dict):
+            problems.append(f"{where}: not a mapping")
+            continue
+        cid = criterion.get("id")
+        if not cid:
+            problems.append(f"{where}: has no id — criteria are cited as <gate>/<criterion> and need one")
+        elif cid in seen:
+            problems.append(f"{where}: duplicate criterion id {cid!r} — a verdict could not say which it was")
+        else:
+            seen.add(cid)
+        if not criterion.get("statement"):
+            problems.append(f"{where}: has no statement")
+        method = criterion.get("method")
+        if method not in CRITERION_METHODS:
+            problems.append(
+                f"{where}: method is {method!r}, expected one of {sorted(CRITERION_METHODS)}"
+            )
+        if not criterion.get("fails_when"):
+            problems.append(
+                f"{where}: has no fails_when — a criterion that does not describe its own "
+                "failure cannot be evaluated the same way twice"
+            )
+
+    for n, knob in enumerate(spec.get("tunable") or [], 1):
+        where = f"{rel}: tunable[{n}]"
+        if not isinstance(knob, dict):
+            problems.append(f"{where}: not a mapping")
+            continue
+        for field in ("key", "type", "description"):
+            if not knob.get(field):
+                problems.append(f"{where}: missing '{field}'")
+        if "default" not in knob:
+            problems.append(f"{where}: no default — a threshold with no default is not optional")
+
+    return problems
+
+
+def human_decision_problems(stages: list[Any], decisions: Any, rel: str) -> list[str]:
+    """Reconcile lifecycle/stages.yaml's decision points with policies/human-decisions.yaml.
+
+    Two lists of required approvals that can drift apart is how a system ends up asking for
+    an approval nobody tracks, or tracking one it never asks for (ADR-0006).
+    """
+    problems: list[str] = []
+
+    if not isinstance(decisions, dict):
+        return [f"{rel}: not a mapping"]
+
+    declared = {
+        d.get("id"): d
+        for d in (decisions.get("stage_decisions") or [])
+        if isinstance(d, dict)
+    }
+
+    in_lifecycle: set[str] = set()
+    for stage in stages:
+        if not isinstance(stage, dict):
+            continue
+        sid = stage.get("id")
+        decision = stage.get("human_decision")
+        if not isinstance(decision, dict):
+            continue  # "none"; release is checked separately and harder (ADR-0005)
+        did = decision.get("id")
+        in_lifecycle.add(did)
+        entry = declared.get(did)
+        if entry is None:
+            problems.append(
+                f"{rel}: lifecycle/stages.yaml[{sid}] requires decision {did!r} with no entry "
+                "here — a required approval nobody tracks"
+            )
+            continue
+        if entry.get("stage") != sid:
+            problems.append(f"{rel}: {did}.stage is {entry.get('stage')!r}, expected {sid!r}")
+        if entry.get("required") != decision.get("required"):
+            problems.append(
+                f"{rel}: {did}.required is {entry.get('required')!r} but "
+                f"lifecycle/stages.yaml[{sid}] declares {decision.get('required')!r}"
+            )
+        if not entry.get("evidence_pack"):
+            problems.append(
+                f"{rel}: {did} hands the human no evidence_pack — a decision request without "
+                "its pack is rubber-stamped or assembled by hand (ADR-0006)"
+            )
+
+    for did in declared:
+        if did not in in_lifecycle:
+            problems.append(
+                f"{rel}: stage_decision {did!r} is not declared by any stage in "
+                "lifecycle/stages.yaml — tracked but never asked for"
+            )
+
+    if not (decisions.get("intervention_reason") or {}).get("unplanned_categories"):
+        problems.append(
+            f"{rel}: no unplanned_categories — then every intervention is just a count, which "
+            "is the problem ADR-0006 exists to fix"
+        )
+
+    return problems
+
+
+def gate_tunables_by_stage(stages: list[Any], root: Path) -> dict[str, set[str]]:
+    """Stage id -> the threshold keys that stage's gate declares. Missing gate file: empty."""
+    tunables: dict[str, set[str]] = {}
+    for stage in stages:
+        if not isinstance(stage, dict):
+            continue
+        keys: set[str] = set()
+        gate = stage.get("gate")
+        if isinstance(gate, dict) and gate.get("spec"):
+            path = root / str(gate["spec"])
+            if path.is_file():
+                try:
+                    spec = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+                except yaml.YAMLError:
+                    spec = {}
+                for knob in (spec.get("tunable") or []):
+                    if isinstance(knob, dict) and knob.get("key"):
+                        keys.add(knob["key"])
+        tunables[stage.get("id")] = keys
+    return tunables
+
+
+def content_problems(stages: list[Any], root: Path = ROOT) -> list[str]:
+    """Every stage's declared role, outputs, gate spec and decision are backed by a file.
+
+    This is the check that stops `lifecycle/stages.yaml` from naming content the core does
+    not have. Before `roles/`, `templates/` and `gates/` existed, all seven stages named a
+    role prompt that was not there and the document validated clean.
+    """
+    problems: list[str] = []
+
+    for stage in stages:
+        if not isinstance(stage, dict):
+            continue
+        sid = stage.get("id")
+        where = f"lifecycle/stages.yaml[{sid}]"
+
+        role = stage.get("role")
+        if role and not (root / f"roles/{role}.md").is_file():
+            problems.append(f"{where}: role {role!r} has no prompt at roles/{role}.md")
+
+        for output in stage.get("outputs") or []:
+            rel = template_for(output)
+            if not (root / rel).is_file():
+                problems.append(f"{where}: output {output!r} has no template at {rel}")
+
+        gate = stage.get("gate")
+        if not isinstance(gate, dict) or not gate.get("spec"):
+            continue  # stages_problems already said so
+        rel = str(gate["spec"])
+        path = root / rel
+        if not path.is_file():
+            problems.append(f"{where}: gate spec {rel} does not exist")
+            continue
+        if path.stem != gate.get("id"):
+            problems.append(f"{rel}: filename does not match gate id {gate.get('id')!r}")
+        try:
+            spec = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except yaml.YAMLError as exc:
+            problems.append(f"{rel}: not valid YAML — {exc}")
+            continue
+        problems.extend(gate_spec_problems(sid, gate, spec, rel))
+
+    decisions_rel = "policies/human-decisions.yaml"
+    decisions_path = root / decisions_rel
+    if not decisions_path.is_file():
+        problems.append(f"{decisions_rel}: not found — the decision points are undeclared (ADR-0006)")
+    else:
+        try:
+            decisions = yaml.safe_load(decisions_path.read_text(encoding="utf-8"))
+        except yaml.YAMLError as exc:
+            problems.append(f"{decisions_rel}: not valid YAML — {exc}")
+        else:
+            problems.extend(human_decision_problems(stages, decisions, decisions_rel))
+
+    return problems
+
+
 def release_config_problems(doc: Any, rel: str) -> list[str]:
     """A project configuration may not bypass the human release decision (ADR-0005).
 
@@ -164,8 +391,20 @@ def release_config_problems(doc: Any, rel: str) -> list[str]:
     return problems
 
 
-def config_problems(doc: Any, stage_ids: list[str], rel: str, validator: Draft202012Validator) -> list[str]:
-    """Problems with one target-repo .delivery/config.yaml. Pure: returns, does not print."""
+def config_problems(
+    doc: Any,
+    stage_ids: list[str],
+    rel: str,
+    validator: Draft202012Validator,
+    gate_tunables: dict[str, set[str]] | None = None,
+) -> list[str]:
+    """Problems with one target-repo .delivery/config.yaml. Pure: returns, does not print.
+
+    `gate_tunables` maps a stage id to the threshold keys its gate declares. Passing it
+    turns `gate.thresholds` from a free-form map into a checked one: before `gates/`
+    existed, a project could tune a knob connected to nothing and get no warning, which is
+    configuration that silently does not work. Omit it and the check is skipped.
+    """
     problems: list[str] = []
 
     for err in sorted(validator.iter_errors(doc), key=lambda e: list(e.path)):
@@ -173,9 +412,24 @@ def config_problems(doc: Any, stage_ids: list[str], rel: str, validator: Draft20
         problems.append(f"{rel}: {loc}: {err.message}")
 
     if isinstance(doc, dict):
-        for sid in (doc.get("stages") or {}):
+        for sid, stage_cfg in (doc.get("stages") or {}).items():
             if sid not in stage_ids:
                 problems.append(f"{rel}: stage '{sid}' is not declared in lifecycle/stages.yaml")
+                continue
+            if gate_tunables is None or not isinstance(stage_cfg, dict):
+                continue
+            gate_cfg = stage_cfg.get("gate")
+            if not isinstance(gate_cfg, dict):
+                continue
+            allowed = gate_tunables.get(sid, set())
+            for key in (gate_cfg.get("thresholds") or {}):
+                if key not in allowed:
+                    declared = ", ".join(sorted(allowed)) or "none"
+                    problems.append(
+                        f"{rel}: stages.{sid}.gate.thresholds.{key} is not declared tunable by "
+                        f"that stage's gate (declares: {declared}) — a threshold no gate reads "
+                        "is configuration that does nothing"
+                    )
 
     problems.extend(release_config_problems(doc, rel))
     return problems
@@ -218,11 +472,9 @@ def validate_target(target: Path) -> tuple[list[str], Any]:
 
     stages_doc = yaml.safe_load((ROOT / "lifecycle/stages.yaml").read_text(encoding="utf-8"))
     problems.extend(stages_problems(stages_doc))  # the core's own contract must still hold
-    stage_ids = [
-        s.get("id")
-        for s in (stages_doc.get("stages") or [])
-        if isinstance(s, dict)
-    ]
+    core_stages = stages_doc.get("stages") or []
+    problems.extend(content_problems(core_stages))  # ...and the content it declares must exist
+    stage_ids = [s.get("id") for s in core_stages if isinstance(s, dict)]
 
     config_path = target / ".delivery" / "config.yaml"
     rel = str(config_path)
@@ -235,7 +487,9 @@ def validate_target(target: Path) -> tuple[list[str], Any]:
         return problems + [f"{rel}: not valid YAML — {exc}"], None
 
     config_validator = load_schema("config/config.schema.json")
-    problems.extend(config_problems(doc, stage_ids, rel, config_validator))
+    problems.extend(
+        config_problems(doc, stage_ids, rel, config_validator, gate_tunables_by_stage(core_stages, ROOT))
+    )
 
     trail_path = target / ".delivery" / "evidence" / "trail.jsonl"
     if trail_path.is_file():
@@ -253,12 +507,19 @@ def main() -> int:
     stages_doc = yaml.safe_load((ROOT / "lifecycle/stages.yaml").read_text(encoding="utf-8"))
     errors.extend(stages_problems(stages_doc))
     checks += 1
-    stage_ids = [
-        s.get("id")
-        for s in (stages_doc.get("stages") or [])
-        if isinstance(s, dict)
-    ]
+    core_stages = stages_doc.get("stages") or []
+    stage_ids = [s.get("id") for s in core_stages if isinstance(s, dict)]
 
+    errors.extend(content_problems(core_stages))
+    checks += 1
+
+    # The gate-result schema is not exercised by a fixture yet — nothing produces one until
+    # the stage runners do. Checking that it is at least a valid schema stops it rotting
+    # into something unusable in the meantime.
+    load_schema("gates/gate-result.schema.json")
+    checks += 1
+
+    gate_tunables = gate_tunables_by_stage(core_stages, ROOT)
     config_validator = load_schema("config/config.schema.json")
     configs = sorted(ROOT.glob("fixtures/**/config.yaml"))
     if not configs:
@@ -267,7 +528,7 @@ def main() -> int:
         rel = path.relative_to(ROOT).as_posix()
         doc = yaml.safe_load(path.read_text(encoding="utf-8"))
         checks += 1
-        errors.extend(config_problems(doc, stage_ids, rel, config_validator))
+        errors.extend(config_problems(doc, stage_ids, rel, config_validator, gate_tunables))
 
     event_validator = load_schema("evidence/schema/event.schema.json")
     trails = sorted(ROOT.glob("fixtures/**/*.jsonl"))
@@ -285,7 +546,7 @@ def main() -> int:
             print(f"  {e}")
         return 1
 
-    print(f"validate: clean — {checks} check(s) across stages, config and evidence")
+    print(f"validate: clean — {checks} check(s) across stages, content, config and evidence")
     return 0
 
 
