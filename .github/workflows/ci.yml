@@ -40,6 +40,12 @@ jobs:
       - name: delivery apply installs cleanly and refuses what it must refuse (ADR-0001)
         run: python tools/test_apply.py
 
+      - name: Evidence events that pass the schema are still structurally usable (ADR-0003)
+        run: python tools/test_evidence_integrity.py
+
+      - name: Identity check catches more than a literal substring on one line (ADR-0004)
+        run: python tools/test_identity_bypass.py
+
       - name: Architecture decisions are recorded
         run: |
           missing=0
