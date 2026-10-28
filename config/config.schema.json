@@ -10,8 +10,8 @@
     "schema_version": { "const": 1 },
     "core_version": {
       "type": "string",
-      "description": "Core version this project is installed against. Upgrading is bumping this and re-running apply.",
-      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+      "description": "Core version this project is installed against. Upgrading is bumping this and re-running apply. SemVer with an optional prerelease component (e.g. '0.1.0-m0') — the core ships milestone suffixes as real prerelease information, not noise to strip.",
+      "pattern": "^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?$"
     },
     "project": {
       "type": "object",
