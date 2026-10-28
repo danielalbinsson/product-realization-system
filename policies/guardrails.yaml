@@ -47,6 +47,19 @@ pull_requests:
     - Agents open pull requests. A human merges.
     - One pull request per planned change; scope confined to paths the plan named.
 
+ci_status:
+  # The verification gate reads "is CI green on the head commit". There are two APIs for
+  # that and only one is available to us. Verified 2026-10-28 against a real run.
+  #
+  #   Checks API  (commits/<sha>/check-runs)  -> 403, needs the `Checks` permission
+  #   Actions API (actions/runs?head_sha=...) -> works, covered by `Actions: read`
+  #
+  # So the gate reads workflow runs by head_sha, and `gh pr checks` is unavailable.
+  # This costs nothing: every gate in this system runs as a GitHub Actions workflow, so
+  # the Actions API sees all of them. Recorded rather than left for an agent to discover.
+  source: actions_runs_by_head_sha
+  unavailable: [checks_api, gh_pr_checks]
+
 spend:
   # The platform cap is monthly and resets. Programme-lifetime spend is tracked separately
   # and stops at the agreed figure regardless of month boundary.
