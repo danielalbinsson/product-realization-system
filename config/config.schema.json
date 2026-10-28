@@ -45,10 +45,10 @@
     },
     "stages": {
       "type": "object",
-      "description": "Per-stage activation and gate tuning. Stage ids must exist in lifecycle/stages.yaml; a project cannot invent one.",
+      "description": "Per-stage activation and gate tuning. Stage ids must exist in lifecycle/stages.yaml; a project cannot invent one. 'release' is deliberately absent from the pattern below and constrained separately — see ADR-0005.",
       "additionalProperties": false,
       "patternProperties": {
-        "^(discovery|requirements|architecture|implementation|verification|release|outcomes)$": {
+        "^(discovery|requirements|architecture|implementation|verification|outcomes)$": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -58,6 +58,33 @@
               "additionalProperties": false,
               "properties": {
                 "blocking": { "type": "boolean" },
+                "thresholds": {
+                  "type": "object",
+                  "additionalProperties": { "type": ["number", "string", "boolean"] }
+                }
+              }
+            }
+          }
+        }
+      },
+      "properties": {
+        "release": {
+          "type": "object",
+          "description": "The mandatory human release decision (ADR-0005). A project may tune thresholds. It may NOT disable the stage, and it may NOT make the gate non-blocking: both would remove the human decision to ship, which is the one guarantee this system makes unconditionally. Omit 'enabled' and 'blocking' entirely, or set them to true.",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "const": true,
+              "description": "Must be true. The release stage cannot be disabled."
+            },
+            "gate": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "blocking": {
+                  "const": true,
+                  "description": "Must be true. The release gate cannot be advisory."
+                },
                 "thresholds": {
                   "type": "object",
                   "additionalProperties": { "type": ["number", "string", "boolean"] }

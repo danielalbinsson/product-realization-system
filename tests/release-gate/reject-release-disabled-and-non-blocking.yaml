@@ -1,0 +1,12 @@
+name: both bypasses at once
+expect: reject
+because: >-
+  The exact configuration that PR #1 accepted with exit 0. Kept as a regression case so the
+  original defect cannot return quietly.
+must_mention: cannot be disabled
+
+stages:
+  release:
+    enabled: false
+    gate:
+      blocking: false

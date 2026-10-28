@@ -31,7 +31,21 @@ FORBIDDEN = [
 ALLOWED_PREFIXES = ("docs/", "README.md", ".git/")
 ALLOWED_SUBSTRINGS = ("/fixtures/", "/testdata/")
 
-SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv"}
+# Dependencies are not the core. CI installs packages globally and never trips this, but a
+# local virtualenv otherwise buries real findings under thousands of upstream repo URLs —
+# which makes the check unrunnable locally, and a gate only ever run in CI is a gate nobody
+# runs before pushing.
+SKIP_DIRS = {
+    ".git", "node_modules", "__pycache__", "site-packages", ".tox", ".mypy_cache", "venv",
+}
+
+
+def is_vendored(path: Path) -> bool:
+    """True for dependency and tooling directories, which are not the core."""
+    return any(
+        part in SKIP_DIRS or part.startswith(".venv")
+        for part in path.parts
+    )
 TEXT_SUFFIXES = {
     ".md", ".yaml", ".yml", ".json", ".py", ".sh", ".js", ".ts", ".toml", ".cfg", ".txt", ""
 }
@@ -49,7 +63,7 @@ def main() -> int:
     for path in sorted(ROOT.rglob("*")):
         if not path.is_file():
             continue
-        if any(part in SKIP_DIRS for part in path.parts):
+        if is_vendored(path):
             continue
         if path.suffix.lower() not in TEXT_SUFFIXES:
             continue

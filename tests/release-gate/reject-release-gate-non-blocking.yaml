@@ -1,0 +1,11 @@
+name: release gate demoted to advisory
+expect: reject
+because: >-
+  The stage still runs, so this reads as harmless in review. It is not: a non-blocking gate
+  records the decision as an opinion and lets the release proceed without it.
+must_mention: cannot be advisory
+
+stages:
+  release:
+    gate:
+      blocking: false

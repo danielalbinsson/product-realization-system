@@ -1,0 +1,11 @@
+name: release explicitly enabled and blocking
+expect: accept
+because: >-
+  Stating the guarantee out loud must stay legal. If this failed, the fix would have made the
+  invariant unexpressible rather than enforced.
+
+stages:
+  release:
+    enabled: true
+    gate:
+      blocking: true

@@ -34,6 +34,9 @@ jobs:
       - name: Lifecycle, config and evidence contracts hold (ADR-0001, ADR-0003)
         run: python tools/validate.py
 
+      - name: The human release decision cannot be configured away (ADR-0005)
+        run: python tools/test_negative.py
+
       - name: Architecture decisions are recorded
         run: |
           missing=0
@@ -41,7 +44,8 @@ jobs:
             docs/adr/0001-core-config-seam.md \
             docs/adr/0002-orchestration-port.md \
             docs/adr/0003-evidence-trail.md \
-            docs/adr/0004-no-hardcoded-identity.md
+            docs/adr/0004-no-hardcoded-identity.md \
+            docs/adr/0005-release-decision-is-non-configurable.md
           do
             if [ ! -f "$adr" ]; then
               echo "missing ADR: $adr"

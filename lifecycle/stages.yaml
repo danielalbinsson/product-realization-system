@@ -4,6 +4,10 @@
 # The implementations behind `role` and `gate` are stubs until M1 — see docs/milestones.md.
 # A project may disable stages or tune gate thresholds in .delivery/config.yaml.
 # A project may NOT add a stage: that is a core change (ADR-0001).
+#
+# One exception, enforced rather than asked for: the `release` stage below cannot be
+# disabled and its gate cannot be made non-blocking, in this file or in any project's
+# config (ADR-0005). tools/validate.py rejects both; tools/test_negative.py proves it.
 
 schema_version: 1
 
@@ -108,8 +112,9 @@ stages:
       id: approve-release
       required: true
       why: >-
-        Agents open pull requests; a human merges and ships. This gate is not
-        configurable to false.
+        Agents open pull requests; a human merges and ships. This gate is not configurable
+        to false — and that is now enforced by tools/validate.py and proven by
+        tools/test_negative.py, rather than claimed here (ADR-0005).
 
   - id: outcomes
     name: Outcomes and feedback

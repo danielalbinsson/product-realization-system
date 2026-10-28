@@ -1,0 +1,11 @@
+name: enabled set to a truthy non-boolean
+expect: reject
+because: >-
+  1 is truthy, so a check written as `if not enabled` would wave this through, and in Python
+  `1 == True`. The guarantee has to be exactly true, tested with identity, not truthiness.
+  Nothing legitimate writes this; the case exists to pin the comparison.
+must_mention: cannot be disabled
+
+stages:
+  release:
+    enabled: 1

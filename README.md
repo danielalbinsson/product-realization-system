@@ -32,6 +32,7 @@ smoothed over.
 | `adapters/` | orchestration and forge bindings | no |
 | `config/` | the schema that target-repo configuration must satisfy | no |
 | `tools/` | the checks that keep the above honest | no |
+| `tests/` | cases the checks are themselves tested against | no |
 
 And in the **target** repository, the only project-specific surface:
 
@@ -51,6 +52,7 @@ The design is recorded as ADRs, not as prose in this README. Read them in order:
 - [ADR-0002 — the orchestration port](docs/adr/0002-orchestration-port.md)
 - [ADR-0003 — the evidence trail is the measurement system](docs/adr/0003-evidence-trail.md)
 - [ADR-0004 — no hard-coded repository identity](docs/adr/0004-no-hardcoded-identity.md)
+- [ADR-0005 — the human release decision is not configurable](docs/adr/0005-release-decision-is-non-configurable.md)
 
 ## What is deliberately not here yet
 

@@ -1,0 +1,11 @@
+name: release block omitted entirely
+expect: accept
+because: >-
+  Silence inherits the core's defaults, which are blocking. A project should not have to opt
+  in to the guarantee — the default must already be safe.
+
+stages:
+  discovery:
+    enabled: true
+  implementation:
+    enabled: true

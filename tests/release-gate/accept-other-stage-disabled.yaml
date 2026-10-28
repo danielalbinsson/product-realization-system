@@ -1,0 +1,13 @@
+name: a different stage disabled and demoted
+expect: accept
+because: >-
+  Only the release decision is fixed. A project with no discovery to do must still be able to
+  turn discovery off, and outcomes may legitimately be advisory. Without this case the suite
+  could pass by freezing all configuration, which would break ADR-0001 to protect ADR-0005.
+
+stages:
+  discovery:
+    enabled: false
+  outcomes:
+    gate:
+      blocking: false

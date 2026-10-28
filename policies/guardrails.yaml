@@ -3,6 +3,24 @@
 
 schema_version: 1
 
+release_decision:
+  # The one guarantee this system makes unconditionally (ADR-0005).
+  #
+  # Found during review of PR #1: a project could set release.enabled: false or
+  # release.gate.blocking: false and the validator returned exit 0. The core's own
+  # stages.yaml had the same hole. "Not configurable" was a comment, not a control.
+  #
+  # Now enforced in two independent places and tested from both directions:
+  #   config/config.schema.json   -> release pinned to const: true
+  #   tools/validate.py           -> re-checked without reading the schema
+  #   tools/test_negative.py      -> asserts both reject, and that tuning still works
+  #
+  # Projects tune release.gate.thresholds. Nothing else about this stage is configurable.
+  configurable: false
+  enforced_by: [config_schema, validate_py]
+  proven_by: tools/test_negative.py
+  project_may_tune: [gate.thresholds]
+
 external_actions:
   # Every one of these requires an explicit human decision before an agent performs it.
   require_human_decision:
