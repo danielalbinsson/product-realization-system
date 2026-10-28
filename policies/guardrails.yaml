@@ -1,0 +1,85 @@
+# Guardrails — declarative, so they can be read by a human and checked by a machine.
+# These are core policy. A project may not relax them in .delivery/config.yaml.
+
+schema_version: 1
+
+release_decision:
+  # The one guarantee this system makes unconditionally (ADR-0005).
+  #
+  # Found during review of PR #1: a project could set release.enabled: false or
+  # release.gate.blocking: false and the validator returned exit 0. The core's own
+  # stages.yaml had the same hole. "Not configurable" was a comment, not a control.
+  #
+  # Now enforced in two independent places and tested from both directions:
+  #   config/config.schema.json   -> release pinned to const: true
+  #   tools/validate.py           -> re-checked without reading the schema
+  #   tools/test_negative.py      -> asserts both reject, and that tuning still works
+  #
+  # Projects tune release.gate.thresholds. Nothing else about this stage is configurable.
+  configurable: false
+  enforced_by: [config_schema, validate_py]
+  proven_by: tools/test_negative.py
+  project_may_tune: [gate.thresholds]
+
+external_actions:
+  # Every one of these requires an explicit human decision before an agent performs it.
+  require_human_decision:
+    - merge_pull_request
+    - deploy_or_release
+    - spend_beyond_cap
+    - access_client_data
+    - external_commitment
+    - create_repository
+    - change_repository_settings
+
+  # Prohibited outright for this programme. Not "ask first" — not available.
+  prohibited:
+    - id: no-organization-resources
+      rule: >-
+        Create no repository, team, project, package, workflow, secret or webhook in any
+        GitHub organization. All work happens under the account named in
+        .delivery/config.yaml repository.owner. Moving to an organization is a decision the
+        human sponsor makes explicitly, with a named destination.
+    - id: no-secret-in-transcript
+      rule: >-
+        Never echo, log, or write a credential value into a comment, document, commit, or
+        evidence event. Credentials arrive as environment bindings and stay there.
+
+credentials:
+  delivery: environment_binding
+  # Verified 2026-10-28: the token reaches only the repositories it was scoped to.
+  # Out-of-scope writes return 403 "Resource not accessible by personal access token".
+  principles:
+    - Least privilege, re-derived when it changes rather than restated from memory.
+    - Structural permissions (repository administration) are granted at the milestone that
+      needs them, not held in advance.
+    - Containment belongs in the credential, not in a prompt.
+
+pull_requests:
+  # Consequence of not holding the GitHub `Issues` permission: plain PR conversation
+  # comments route through the issue-comments endpoint and will return 403.
+  # Reviews and inline review comments do not. Agents use those.
+  allowed: [create, review, review_comment_inline, request_changes, approve]
+  unavailable: [issue_comment]
+  conventions:
+    - Agents open pull requests. A human merges.
+    - One pull request per planned change; scope confined to paths the plan named.
+
+ci_status:
+  # The verification gate reads "is CI green on the head commit". There are two APIs for
+  # that and only one is available to us. Verified 2026-10-28 against a real run.
+  #
+  #   Checks API  (commits/<sha>/check-runs)  -> 403, needs the `Checks` permission
+  #   Actions API (actions/runs?head_sha=...) -> works, covered by `Actions: read`
+  #
+  # So the gate reads workflow runs by head_sha, and `gh pr checks` is unavailable.
+  # This costs nothing: every gate in this system runs as a GitHub Actions workflow, so
+  # the Actions API sees all of them. Recorded rather than left for an agent to discover.
+  source: actions_runs_by_head_sha
+  unavailable: [checks_api, gh_pr_checks]
+
+spend:
+  # The platform cap is monthly and resets. Programme-lifetime spend is tracked separately
+  # and stops at the agreed figure regardless of month boundary.
+  enforcement: per_agent_cap
+  on_breach: stop_and_ask

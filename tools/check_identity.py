@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Fail if a repository identity literal has leaked into the core.
+
+ADR-0004: no owner, organization, or repository name appears anywhere in the core.
+A target repo's identity comes from .delivery/config.yaml; the core's own identity lives
+in VERSION and nowhere else.
+
+Documentation and fixtures are allowed to name things, because a usage guide that cannot
+say where the repository is is useless. That allowlist is right here, in the check, so it
+is reviewable rather than implicit.
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# Identity literals that must not appear in the core.
+FORBIDDEN = [
+    (re.compile(r"noshitsherlock", re.I), "account name"),
+    (re.compile(r"\btretton37\b", re.I), "organization name"),
+    (re.compile(r"\bffcg\b", re.I), "organization name"),
+    (re.compile(r"product-realization-pilot-[ab]", re.I), "validation project repo name"),
+    (re.compile(r"github\.com[:/][A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", re.I), "hard-coded repo URL"),
+]
+
+# Paths permitted to name a real owner or repository.
+ALLOWED_PREFIXES = ("docs/", "README.md", ".git/")
+ALLOWED_SUBSTRINGS = ("/fixtures/", "/testdata/")
+
+# Dependencies are not the core. CI installs packages globally and never trips this, but a
+# local virtualenv otherwise buries real findings under thousands of upstream repo URLs —
+# which makes the check unrunnable locally, and a gate only ever run in CI is a gate nobody
+# runs before pushing.
+SKIP_DIRS = {
+    ".git", "node_modules", "__pycache__", "site-packages", ".tox", ".mypy_cache", "venv",
+}
+
+
+def is_vendored(path: Path) -> bool:
+    """True for dependency and tooling directories, which are not the core."""
+    return any(
+        part in SKIP_DIRS or part.startswith(".venv")
+        for part in path.parts
+    )
+TEXT_SUFFIXES = {
+    ".md", ".yaml", ".yml", ".json", ".py", ".sh", ".js", ".ts", ".toml", ".cfg", ".txt", ""
+}
+
+
+def is_allowed(rel: str) -> bool:
+    if rel.startswith(ALLOWED_PREFIXES):
+        return True
+    return any(s in f"/{rel}" for s in ALLOWED_SUBSTRINGS)
+
+
+def main() -> int:
+    violations: list[str] = []
+
+    for path in sorted(ROOT.rglob("*")):
+        if not path.is_file():
+            continue
+        if is_vendored(path):
+            continue
+        if path.suffix.lower() not in TEXT_SUFFIXES:
+            continue
+
+        rel = path.relative_to(ROOT).as_posix()
+        if is_allowed(rel):
+            continue
+        # The check may name what it forbids.
+        if rel == "tools/check_identity.py":
+            continue
+
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+
+        for lineno, line in enumerate(text.splitlines(), 1):
+            for pattern, label in FORBIDDEN:
+                if pattern.search(line):
+                    violations.append(f"{rel}:{lineno}: {label} — {line.strip()[:120]}")
+
+    if violations:
+        print("Repository identity leaked into the core (ADR-0004):\n")
+        for v in violations:
+            print(f"  {v}")
+        print(
+            "\nIdentity belongs in .delivery/config.yaml. If a core file genuinely needs "
+            "to name a repository, that is a design problem, not an allowlist entry."
+        )
+        return 1
+
+    print(f"check_identity: clean — no identity literals outside {', '.join(ALLOWED_PREFIXES)}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

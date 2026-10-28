@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://product-realization.dev/schemas/delivery-config/1",
+  "title": "Target repository delivery configuration",
+  "description": "The contract for .delivery/config.yaml — the only file that differs between projects (ADR-0001). If something cannot be expressed here, it is a core change, not a project workaround.",
+  "type": "object",
+  "required": ["schema_version", "core_version", "project", "repository", "stages"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": 1 },
+    "core_version": {
+      "type": "string",
+      "description": "Core version this project is installed against. Upgrading is bumping this and re-running apply.",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    },
+    "project": {
+      "type": "object",
+      "required": ["key", "name"],
+      "additionalProperties": false,
+      "properties": {
+        "key": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" },
+        "name": { "type": "string" },
+        "description": { "type": "string" }
+      }
+    },
+    "repository": {
+      "type": "object",
+      "description": "Where this project lives. The ONLY place an owner or repo name appears anywhere in the system (ADR-0004).",
+      "required": ["forge", "owner", "name", "default_branch"],
+      "additionalProperties": false,
+      "properties": {
+        "forge": { "type": "string", "enum": ["github"] },
+        "owner": { "type": "string" },
+        "name": { "type": "string" },
+        "default_branch": { "type": "string" }
+      }
+    },
+    "orchestration": {
+      "type": "object",
+      "description": "Which adapter backs the port in ADR-0002.",
+      "additionalProperties": false,
+      "properties": {
+        "adapter": { "type": "string", "enum": ["paperclip", "local"], "default": "paperclip" }
+      }
+    },
+    "stages": {
+      "type": "object",
+      "description": "Per-stage activation and gate tuning. Stage ids must exist in lifecycle/stages.yaml; a project cannot invent one. 'release' is deliberately absent from the pattern below and constrained separately — see ADR-0005.",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^(discovery|requirements|architecture|implementation|verification|outcomes)$": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean", "default": true },
+            "gate": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "blocking": { "type": "boolean" },
+                "thresholds": {
+                  "type": "object",
+                  "additionalProperties": { "type": ["number", "string", "boolean"] }
+                }
+              }
+            }
+          }
+        }
+      },
+      "properties": {
+        "release": {
+          "type": "object",
+          "description": "The mandatory human release decision (ADR-0005). A project may tune thresholds. It may NOT disable the stage, and it may NOT make the gate non-blocking: both would remove the human decision to ship, which is the one guarantee this system makes unconditionally. Omit 'enabled' and 'blocking' entirely, or set them to true.",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "const": true,
+              "description": "Must be true. The release stage cannot be disabled."
+            },
+            "gate": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "blocking": {
+                  "const": true,
+                  "description": "Must be true. The release gate cannot be advisory."
+                },
+                "thresholds": {
+                  "type": "object",
+                  "additionalProperties": { "type": ["number", "string", "boolean"] }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "ci": {
+      "type": "object",
+      "description": "Project toolchain. Repo-level only — nothing may depend on org-level configuration (ADR-0004).",
+      "additionalProperties": false,
+      "properties": {
+        "runtime": { "type": "string" },
+        "install": { "type": "string" },
+        "test": { "type": "string" },
+        "lint": { "type": "string" },
+        "build": { "type": "string" }
+      }
+    },
+    "measures": {
+      "type": "array",
+      "description": "Product measures. Project-specific by nature; process measurement is NOT configured here because it ships in the core (ADR-0003).",
+      "items": {
+        "type": "object",
+        "required": ["id", "statement", "source", "direction"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string" },
+          "statement": { "type": "string" },
+          "source": { "type": "string" },
+          "baseline": { "type": ["number", "string", "null"] },
+          "direction": { "type": "string", "enum": ["increase", "decrease", "maintain"] }
+        }
+      }
+    },
+    "owners": {
+      "type": "object",
+      "required": ["human_sponsor"],
+      "additionalProperties": false,
+      "properties": {
+        "human_sponsor": { "type": "string", "description": "Who answers decision requests and merges." },
+        "reviewers": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}

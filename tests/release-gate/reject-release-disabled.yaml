@@ -1,0 +1,12 @@
+name: release stage disabled outright
+expect: reject
+because: >-
+  Disabling the release stage removes the stage that carries the mandatory human decision to
+  ship. This is the most direct form of the bypass.
+must_mention: cannot be disabled
+
+stages:
+  discovery:
+    enabled: true
+  release:
+    enabled: false

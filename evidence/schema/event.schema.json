@@ -1,0 +1,123 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://product-realization.dev/schemas/evidence-event/1",
+  "title": "Delivery evidence event",
+  "description": "One line of a .delivery/evidence/*.jsonl trail. Append-only; never rewritten. Fixed at M0 so that validation projects produce comparable data (ADR-0003).",
+  "type": "object",
+  "required": ["schema_version", "event_id", "at", "project", "run", "type"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": 1 },
+    "event_id": {
+      "type": "string",
+      "description": "Unique per event. ULID or UUID.",
+      "minLength": 8
+    },
+    "at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "RFC 3339 UTC timestamp. Source of all elapsed-time measures."
+    },
+    "project": {
+      "type": "string",
+      "description": "Project key from .delivery/config.yaml. Never a repository URL or owner.",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "run": {
+      "type": "string",
+      "description": "Opaque id grouping events produced by one agent run or CI job.",
+      "minLength": 1
+    },
+    "work_item": {
+      "type": "string",
+      "description": "Orchestration work item id, if the event happened inside one."
+    },
+    "stage": {
+      "type": "string",
+      "enum": ["discovery", "requirements", "architecture", "implementation", "verification", "release", "outcomes"]
+    },
+    "actor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["agent", "human", "system"] },
+        "role": { "type": "string", "description": "Role id from roles/, e.g. implementer." },
+        "model": { "type": "string" }
+      }
+    },
+    "type": {
+      "type": "string",
+      "enum": [
+        "stage.entered",
+        "stage.exited",
+        "gate.evaluated",
+        "human.intervened",
+        "rework.started",
+        "cost.sampled",
+        "artifact.produced",
+        "release.published",
+        "core.override_used"
+      ]
+    },
+    "outcome": {
+      "type": "string",
+      "enum": ["pass", "fail", "skipped", "blocked"],
+      "description": "Required for gate.evaluated; the defect-escape and rework measures read it."
+    },
+    "gate": { "type": "string", "description": "Gate id from lifecycle/stages.yaml." },
+    "reason": {
+      "type": "string",
+      "description": "Required for human.intervened and rework.started. Free text; this is the field that tells us what to automate next."
+    },
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "path"],
+      "properties": {
+        "kind": { "type": "string" },
+        "path": { "type": "string", "description": "Repo-relative. Never an absolute path or URL with an owner in it." },
+        "digest": { "type": "string" }
+      }
+    },
+    "cost": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["amount", "currency"],
+      "properties": {
+        "amount": { "type": "number", "minimum": 0 },
+        "currency": { "type": "string", "enum": ["USD"] },
+        "source": { "type": "string", "description": "Which orchestration adapter reported it." }
+      }
+    },
+    "core_version": { "type": "string", "description": "Core version that emitted the event." },
+    "override": { "type": "string", "description": "Required for core.override_used: the overridden core path." },
+    "note": { "type": "string" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "type": { "const": "gate.evaluated" } }, "required": ["type"] },
+      "then": { "required": ["gate", "outcome", "stage"] }
+    },
+    {
+      "if": { "properties": { "type": { "const": "human.intervened" } }, "required": ["type"] },
+      "then": { "required": ["reason", "stage"] }
+    },
+    {
+      "if": { "properties": { "type": { "const": "rework.started" } }, "required": ["type"] },
+      "then": { "required": ["reason", "stage"] }
+    },
+    {
+      "if": { "properties": { "type": { "const": "cost.sampled" } }, "required": ["type"] },
+      "then": { "required": ["cost"] }
+    },
+    {
+      "if": { "properties": { "type": { "const": "artifact.produced" } }, "required": ["type"] },
+      "then": { "required": ["artifact"] }
+    },
+    {
+      "if": { "properties": { "type": { "const": "core.override_used" } }, "required": ["type"] },
+      "then": { "required": ["override"] }
+    }
+  ]
+}

@@ -1,0 +1,58 @@
+# Fixture: the smallest .delivery/config.yaml that satisfies config/config.schema.json.
+# This is what a target repository holds — the only project-specific surface (ADR-0001).
+# Fixtures may name a real repository; the core may not (ADR-0004).
+
+schema_version: 1
+core_version: 0.1.0
+
+project:
+  key: pilot-a
+  name: Validation project A (greenfield)
+  description: >-
+    Disposable project used to prove the lifecycle can coordinate real work end to end.
+
+repository:
+  forge: github
+  owner: noshitsherlock
+  name: product-realization-pilot-a
+  default_branch: main
+
+orchestration:
+  adapter: paperclip
+
+stages:
+  discovery:
+    enabled: true
+  requirements:
+    enabled: true
+  architecture:
+    enabled: true
+  implementation:
+    enabled: true
+  verification:
+    enabled: true
+    gate:
+      blocking: true
+  release:
+    enabled: true
+  outcomes:
+    enabled: true
+
+ci:
+  runtime: node-22
+  install: npm ci
+  test: npm test
+  lint: npm run lint
+
+measures:
+  - id: placeholder
+    statement: >-
+      Replaced during the requirements stage. A disposable validation project has no users,
+      so product measures here are illustrative; process measurement is what this project
+      exists to produce.
+    source: .delivery/evidence
+    baseline: null
+    direction: maintain
+
+owners:
+  human_sponsor: noshitsherlock

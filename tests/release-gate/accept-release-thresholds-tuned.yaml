@@ -1,0 +1,12 @@
+name: release gate thresholds tuned
+expect: accept
+because: >-
+  Projects differ in what readiness means, and tuning thresholds is the configuration this
+  seam exists to allow. What is fixed is that a human decides, not what they weigh.
+
+stages:
+  release:
+    gate:
+      thresholds:
+        require_rollback_plan: true
+        max_open_security_findings: 0
