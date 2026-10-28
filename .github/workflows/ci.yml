@@ -37,6 +37,9 @@ jobs:
       - name: The human release decision cannot be configured away (ADR-0005)
         run: python tools/test_negative.py
 
+      - name: delivery apply installs cleanly and refuses what it must refuse (ADR-0001)
+        run: python tools/test_apply.py
+
       - name: Architecture decisions are recorded
         run: |
           missing=0

@@ -202,6 +202,50 @@ def evidence_problems(lines: list[str], rel: str, validator: Draft202012Validato
     return problems
 
 
+def validate_target(target: Path) -> tuple[list[str], Any]:
+    """Validate one target repository's `.delivery/config.yaml` (and evidence trail, if any).
+
+    This is what `delivery validate` / `delivery apply` call. It is a thin wrapper around the
+    same pure checks the fixture suite runs — `stages_problems`, `config_problems` (which
+    folds in `release_config_problems`), and `evidence_problems` — so a real target repo and
+    the fixtures in this repository are held to exactly one set of rules (ADR-0001). Nothing
+    here re-derives a judgement `config_problems` et al. already make.
+
+    Returns `(problems, config_doc)`. `config_doc` is `None` if the config could not be read
+    at all (missing file, bad YAML) — callers must check `problems` before trusting it.
+    """
+    problems: list[str] = []
+
+    stages_doc = yaml.safe_load((ROOT / "lifecycle/stages.yaml").read_text(encoding="utf-8"))
+    problems.extend(stages_problems(stages_doc))  # the core's own contract must still hold
+    stage_ids = [
+        s.get("id")
+        for s in (stages_doc.get("stages") or [])
+        if isinstance(s, dict)
+    ]
+
+    config_path = target / ".delivery" / "config.yaml"
+    rel = str(config_path)
+    if not config_path.is_file():
+        return problems + [f"{rel}: not found"], None
+
+    try:
+        doc = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        return problems + [f"{rel}: not valid YAML — {exc}"], None
+
+    config_validator = load_schema("config/config.schema.json")
+    problems.extend(config_problems(doc, stage_ids, rel, config_validator))
+
+    trail_path = target / ".delivery" / "evidence" / "trail.jsonl"
+    if trail_path.is_file():
+        event_validator = load_schema("evidence/schema/event.schema.json")
+        lines = trail_path.read_text(encoding="utf-8").splitlines()
+        problems.extend(evidence_problems(lines, str(trail_path), event_validator))
+
+    return problems, doc
+
+
 def main() -> int:
     errors: list[str] = []
     checks = 0

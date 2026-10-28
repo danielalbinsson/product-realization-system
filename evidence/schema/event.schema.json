@@ -57,7 +57,8 @@
         "cost.sampled",
         "artifact.produced",
         "release.published",
-        "core.override_used"
+        "core.override_used",
+        "core.generated_file_overwritten"
       ]
     },
     "outcome": {
@@ -118,6 +119,10 @@
     {
       "if": { "properties": { "type": { "const": "core.override_used" } }, "required": ["type"] },
       "then": { "required": ["override"] }
+    },
+    {
+      "if": { "properties": { "type": { "const": "core.generated_file_overwritten" } }, "required": ["type"] },
+      "then": { "required": ["artifact"] }
     }
   ]
 }

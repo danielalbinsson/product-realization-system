@@ -1,0 +1,41 @@
+"""Append events to a target repository's `.delivery/evidence/*.jsonl` trail.
+
+The trail is append-only and never truncated (ADR-0003): `ensure_trail` creates it empty if
+absent and otherwise leaves it alone, and `append` only ever adds a line.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+
+def ensure_trail(trail_path: Path) -> None:
+    trail_path.parent.mkdir(parents=True, exist_ok=True)
+    if not trail_path.exists():
+        trail_path.write_text("", encoding="utf-8")
+
+
+def append(trail_path: Path, event: dict[str, Any]) -> None:
+    with trail_path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(event, sort_keys=True) + "\n")
+
+
+def new_run_id(prefix: str = "apply") -> str:
+    return f"{prefix}-{uuid.uuid4().hex[:12]}"
+
+
+def base_event(*, project: str, run: str, event_type: str, core_version: str) -> dict[str, Any]:
+    return {
+        "schema_version": 1,
+        "event_id": str(uuid.uuid4()),
+        "at": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
+        "project": project,
+        "run": run,
+        "type": event_type,
+        "actor": {"kind": "system"},
+        "core_version": core_version,
+    }
