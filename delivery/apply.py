@@ -63,7 +63,7 @@ def run_apply(target: Path, *, force: bool) -> int:
             print(f"  {p}")
         return 1
 
-    valid_overrides, violations = overrides.scan(target / OVERRIDES_REL)
+    valid_overrides, violations = overrides.scan(target / OVERRIDES_REL, target=target, core_root=CORE_ROOT)
     if violations:
         print(f"apply: refused — {len(violations)} override violation(s); nothing written\n")
         for v in violations:
@@ -124,10 +124,11 @@ def run_apply(target: Path, *, force: bool) -> int:
     for rel in valid_overrides:
         rel_str = str(rel)
         digest = evidence.digest_of_file(target / OVERRIDES_REL / rel)
-        if evidence.last_override_digest(trail_path, rel_str) == digest:
-            # Same override, same content, already on the trail — re-recording it on every
-            # apply would make the usage count track how many times apply ran, not how many
-            # overrides exist, which is the exact thing ADR-0001 needs the count to resist.
+        if evidence.override_digest_known(trail_path, rel_str, digest):
+            # This exact content has been recorded for this override before — including if it
+            # was recorded, changed, and reverted — so re-recording it now would make the usage
+            # count track how many times apply ran, not how many overrides exist, which is the
+            # exact thing ADR-0001 needs the count to resist.
             continue
         event = evidence.base_event(
             project=project_key, run=run_id, event_type="core.override_used", core_version=cv

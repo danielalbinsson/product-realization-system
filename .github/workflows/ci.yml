@@ -44,15 +44,31 @@ jobs:
         run: python tools/test_content.py
 
       - name: delivery apply installs cleanly and refuses what it must refuse (ADR-0001)
+        if: ${{ !cancelled() }}
         run: python tools/test_apply.py
 
       - name: The orchestration port contract holds across every adapter (ADR-0002)
+        if: ${{ !cancelled() }}
         run: python tools/test_orchestration_port.py
 
       - name: The containment check rejects and accepts correctly (ADR-0002)
+        if: ${{ !cancelled() }}
         run: python tools/test_containment.py
 
+      - name: The Paperclip transport speaks the real control-plane contract (ADR-0002)
+        if: ${{ !cancelled() }}
+        run: python tools/test_paperclip_transport.py
+
+      - name: Evidence events that pass the schema are still structurally usable (ADR-0003)
+        if: ${{ !cancelled() }}
+        run: python tools/test_evidence_integrity.py
+
+      - name: Identity check catches more than a literal substring on one line (ADR-0004)
+        if: ${{ !cancelled() }}
+        run: python tools/test_identity_bypass.py
+
       - name: Architecture decisions are recorded
+        if: ${{ !cancelled() }}
         run: |
           missing=0
           for adr in \

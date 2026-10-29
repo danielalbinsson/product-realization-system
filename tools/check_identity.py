@@ -46,9 +46,6 @@ def is_vendored(path: Path) -> bool:
         part in SKIP_DIRS or part.startswith(".venv")
         for part in path.parts
     )
-TEXT_SUFFIXES = {
-    ".md", ".yaml", ".yml", ".json", ".py", ".sh", ".js", ".ts", ".toml", ".cfg", ".txt", ""
-}
 
 
 def is_allowed(rel: str) -> bool:
@@ -65,9 +62,6 @@ def main() -> int:
             continue
         if is_vendored(path):
             continue
-        if path.suffix.lower() not in TEXT_SUFFIXES:
-            continue
-
         rel = path.relative_to(ROOT).as_posix()
         if is_allowed(rel):
             continue
