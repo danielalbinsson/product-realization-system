@@ -29,24 +29,31 @@ def digest_of_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def last_override_digest(trail_path: Path, override: str) -> str | None:
-    """The digest recorded by the most recent `core.override_used` event for `override`.
+def override_digest_known(trail_path: Path, override: str, digest: str) -> bool:
+    """Whether `digest` was ever recorded for `override` by a prior `core.override_used` event.
 
-    Re-reading the trail to find this is what lets `apply` tell "this override was already
-    recorded, unchanged" apart from "this override is new, or changed since it was last
-    recorded" — without it, every apply would re-emit the event and the override count ADR-0001
+    Re-reading the trail to find this is what lets `apply` tell "this override's content has
+    already been recorded" apart from "this override is new, or holds content never recorded
+    before" — without it, every apply would re-emit the event and the override count ADR-0001
     relies on would just track how many times `apply` ran, not how many overrides exist.
+
+    Checking only the single most recent event for `override` — rather than every event ever
+    recorded for it — made that comparison reopen the same hole for a cycle: toggling an
+    override's content A, B, A makes the third apply's digest (A) differ from the immediately
+    preceding event (B), so it looked new even though the trail had already recorded it once.
+    Checking the whole history closes that: a digest counts as known the first time it is ever
+    recorded for that path, not only when it was the last one.
     """
     if not trail_path.exists():
-        return None
-    digest: str | None = None
+        return False
     for line in trail_path.read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
         event = json.loads(line)
         if event.get("type") == "core.override_used" and event.get("override") == override:
-            digest = (event.get("artifact") or {}).get("digest")
-    return digest
+            if (event.get("artifact") or {}).get("digest") == digest:
+                return True
+    return False
 
 
 def new_run_id(prefix: str = "apply") -> str:
