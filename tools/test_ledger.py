@@ -285,14 +285,14 @@ def test_accept_fixture_measures_are_correct() -> None:
     numbers for it. A regression here means a measure silently changed meaning."""
     report = ledger.build_report(FIXTURE_TRAIL, generated_at=GENERATED_AT)
 
-    record(report["event_count"] == 33, "fixture: 33 events measured", str(report["event_count"]))
+    record(report["event_count"] == 34, "fixture: 34 events measured", str(report["event_count"]))
     record(report["problems"] == [], "fixture: no problems — the fixture is clean", str(report["problems"]))
     record(report["elapsed"]["duration_seconds"] == 94860.0, "fixture: elapsed duration", str(report["elapsed"]))
 
     lt = report["lead_time_per_stage"]
     record(len(lt["architecture"]["incomplete"]) == 1, "fixture: architecture is incomplete (run died)")
-    record(len(lt["verification"]["incomplete"]) == 1, "fixture: verification has one incomplete entry")
-    record(len(lt["verification"]["completed"]) == 1, "fixture: verification has one completed entry (the re-run)")
+    record(len(lt["verification"]["incomplete"]) == 0, "fixture: verification has no incomplete entry (the failed run closed)")
+    record(len(lt["verification"]["completed"]) == 2, "fixture: verification completed twice (the failed run, then the re-run)")
     record(len(lt["implementation"]["completed"]) == 2, "fixture: implementation completed twice (original + rework)")
 
     record(report["rework"]["started_count"] == 2, "fixture: two rework.started events")
@@ -463,7 +463,7 @@ def test_accept_cli_writes_both_formats(tmp: Path) -> None:
     record(json_path.is_file(), "accept: ledger.json was written")
 
     written = json.loads(json_path.read_text(encoding="utf-8"))
-    record(written["event_count"] == 33, "accept: written ledger.json matches the computed report")
+    record(written["event_count"] == 34, "accept: written ledger.json matches the computed report")
 
 
 def test_accept_deterministic_output(tmp: Path) -> None:
