@@ -34,6 +34,9 @@ jobs:
       - name: Orchestration platform access stays inside adapters/ (ADR-0002)
         run: python tools/check_containment.py
 
+      - name: Every tools/test_*.py and tools/check_*.py file is actually run in CI
+        run: python tools/check_ci_coverage.py
+
       - name: Lifecycle, config and evidence contracts hold (ADR-0001, ADR-0003)
         run: python tools/validate.py
 
@@ -55,6 +58,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tools/test_containment.py
 
+      - name: Containment catches dynamic and indirect platform access, not just the literal form (ADR-0002)
+        if: ${{ !cancelled() }}
+        run: python tools/test_containment_bypass.py
+
       - name: The Paperclip transport speaks the real control-plane contract (ADR-0002)
         if: ${{ !cancelled() }}
         run: python tools/test_paperclip_transport.py
@@ -66,6 +73,10 @@ jobs:
       - name: Identity check catches more than a literal substring on one line (ADR-0004)
         if: ${{ !cancelled() }}
         run: python tools/test_identity_bypass.py
+
+      - name: The CI-coverage check rejects an unwired file and accepts an exempted one
+        if: ${{ !cancelled() }}
+        run: python tools/test_ci_coverage.py
 
       - name: Architecture decisions are recorded
         if: ${{ !cancelled() }}
