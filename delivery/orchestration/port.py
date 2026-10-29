@@ -150,11 +150,25 @@ class OrchestrationPort(ABC):
 
     #: Whether this adapter can honestly hold a call open until a human answers. False by
     #: default, because the default should be the honest one: most platforms, including
-    #: Paperclip, answer on a later run. An adapter sets this True only if waiting inside
-    #: one process is how its platform actually works (the in-memory fake, and an
-    #: interactive CLI adapter with a person at the keyboard). `await_human_decision`
-    #: refuses to run when it is False.
-    supports_blocking: bool = False
+    #: Paperclip, answer on a later run. A subclass sets this True only if waiting inside one
+    #: process is how its platform actually works (the in-memory fake, and an interactive CLI
+    #: adapter with a person at the keyboard). `await_human_decision` refuses to run when it
+    #: is False. Declared as a class attribute, not the public name below — see
+    #: `supports_blocking`'s docstring for why.
+    _supports_blocking: bool = False
+
+    @property
+    def supports_blocking(self) -> bool:
+        """Whether this adapter can honestly hold a call open until a human answers.
+
+        Read-only by construction: a plain mutable attribute here let any caller flip it on an
+        already-built instance — `adapter.supports_blocking = True`, no subclassing, no
+        private access — and fully defeat `BlockingNotSupported` (PRO-13 finding 3). A
+        property with no setter makes that assignment raise `AttributeError` instead of
+        silently succeeding. Subclasses opt in by setting the class attribute
+        `_supports_blocking = True`, not by overriding this property.
+        """
+        return type(self)._supports_blocking
 
     def __init__(self, *, trail_path: Path, project: str, run: str, core_version: str) -> None:
         self._trail_path = trail_path
@@ -258,18 +272,37 @@ class OrchestrationPort(ABC):
                 f"{decision.option_id!r} for decision {handle.id!r}, not one of "
                 f"{sorted(handle.option_ids)}"
             )
-        if not self._decision_already_answered(handle.id):
-            payload = {**handle.to_dict(), "selected_option_id": decision.option_id}
-            if decision.responder is not None:
-                payload["responder"] = decision.responder
-            event: dict[str, Any] = {"type": "human.decision_answered", "decision": payload}
-            if handle.work_item is not None:
-                event["work_item"] = handle.work_item
-            if handle.stage is not None:
-                event["stage"] = handle.stage
-            if decision.reason is not None:
-                event["reason"] = decision.reason
-            self.record_evidence(event)
+        payload = {**handle.to_dict(), "selected_option_id": decision.option_id}
+        if decision.responder is not None:
+            payload["responder"] = decision.responder
+        event: dict[str, Any] = {"type": "human.decision_answered", "decision": payload}
+        if handle.work_item is not None:
+            event["work_item"] = handle.work_item
+        if handle.stage is not None:
+            event["stage"] = handle.stage
+        if decision.reason is not None:
+            event["reason"] = decision.reason
+        full_event = {
+            **evidence_mod.base_event(
+                project=self._project,
+                run=self._run,
+                event_type=event["type"],
+                core_version=self._core_version,
+            ),
+            **event,
+        }
+        # `_decision_already_answered` (the scan) and `append` (the write) must happen as one
+        # step: two resumes racing the same already-answered decision can otherwise both pass
+        # the scan before either writes, double-recording an answer the append-only trail
+        # (ADR-0003) can never un-record (PRO-13 finding 2). `append_if_absent` holds a file
+        # lock across both.
+        appended = evidence_mod.append_if_absent(
+            self._trail_path,
+            already_present=lambda: self._decision_already_answered(handle.id),
+            event=full_event,
+        )
+        if appended:
+            self._mirror_evidence(full_event)
         return decision
 
     @abstractmethod

@@ -1,5 +1,6 @@
 """An in-memory orchestration adapter. No platform, no network, no filesystem beyond the
-evidence trail every adapter writes (ADR-0002/0003).
+evidence trail every adapter writes (ADR-0002/0003), and one small sidecar file next to that
+trail for decision answers (see `_answers_path` below).
 
 This is what everything else in the system tests against. If a contract only passes against
 the Paperclip adapter, the port is a description of Paperclip, not a port — this adapter is
@@ -8,9 +9,12 @@ what makes that failure visible instead of assumed.
 
 from __future__ import annotations
 
+import json
+import uuid
 from pathlib import Path
 from typing import Callable, Sequence
 
+from delivery import evidence as evidence_mod
 from delivery.orchestration.port import DecisionHandle, DecisionOption, HumanDecision, OrchestrationPort
 
 
@@ -20,7 +24,7 @@ class FakeAdapter(OrchestrationPort):
     #: The one adapter that may honestly claim this: there is no platform and no later run,
     #: so an answer that exists at all exists now. Everything that depends on an adapter
     #: *not* being able to block has to be tested against something else (ADR-0002).
-    supports_blocking = True
+    _supports_blocking = True
 
     def __init__(
         self,
@@ -32,18 +36,16 @@ class FakeAdapter(OrchestrationPort):
         decide: Callable[[str, Sequence[DecisionOption]], HumanDecision | None] | None = None,
     ) -> None:
         super().__init__(trail_path=trail_path, project=project, run=run, core_version=core_version)
-        self._next_id = 1
-        self._next_decision_id = 1
         self._parents: dict[str, str | None] = {}
-        self._answers: dict[str, HumanDecision] = {}
         # Default: pick the first offered option, immediately. A test that cares which option
         # gets chosen passes its own `decide` callback; a test that wants a decision to sit
         # unanswered passes one that returns None and calls `answer()` later.
         self._decide = decide or (lambda _prompt, options: HumanDecision(option_id=options[0].id, responder="fake-human"))
 
+    # Work items stay in-memory, per instance: nothing in the port's contract claims a work
+    # item id survives across processes, unlike a decision handle (DecisionHandle's docstring).
     def _do_create_work_item(self, *, title: str, parent: str | None) -> str:
-        item_id = f"fake-work-{self._next_id}"
-        self._next_id += 1
+        item_id = f"fake-work-{uuid.uuid4().hex[:12]}"
         self._parents[item_id] = parent
         return item_id
 
@@ -54,24 +56,68 @@ class FakeAdapter(OrchestrationPort):
         options: Sequence[DecisionOption],
         work_item: str | None,
     ) -> str:
-        decision_id = f"fake-decision-{self._next_decision_id}"
-        self._next_decision_id += 1
+        # uuid, not a per-instance counter: two processes opening decisions against the same
+        # trail must not mint the same id, now that a decision is designed to be resumed by a
+        # process other than the one that opened it (PRO-13 finding 1).
+        decision_id = f"fake-decision-{uuid.uuid4().hex[:12]}"
         answer = self._decide(prompt, options)
         if answer is not None:
-            self._answers[decision_id] = answer
+            self._store_answer(decision_id, answer)
         return decision_id
 
     def _do_resume_human_decision(self, handle: DecisionHandle) -> HumanDecision | None:
-        return self._answers.get(handle.id)
+        return self._load_answers().get(handle.id)
 
     def answer(self, decision_id: str, option_id: str, *, responder: str = "fake-human", reason: str | None = None) -> None:
         """Test helper: the human answers a decision that was left open.
 
         This is how a test models the thing the amendment is about — the answer arriving
-        after the process that asked has already returned.
+        after the process that asked has already returned, possibly from a different process
+        than the one that opened it.
         """
-        self._answers[decision_id] = HumanDecision(option_id=option_id, responder=responder, reason=reason)
+        self._store_answer(decision_id, HumanDecision(option_id=option_id, responder=responder, reason=reason))
 
     def parent_of(self, work_item: str) -> str | None:
         """Test helper: what parent a fake work item was created with."""
         return self._parents[work_item]
+
+    # -- Answer persistence ----------------------------------------------------------------
+    #
+    # A real platform's "a human answered" state lives on a server, not in the process that
+    # happened to open the decision — that is the whole premise `pending_decisions()` and
+    # `resume_human_decision` are built on (ADR-0002 amendment). An in-memory dict scoped to
+    # one `FakeAdapter` instance cannot honor that: a second instance, constructed fresh in a
+    # second process from nothing but the trail path, saw a pending handle but could never
+    # resolve it (PRO-13 finding 1, reproduced with two real subprocesses). A plain JSON file
+    # next to the trail — written and read under the same file lock `evidence.py` uses for the
+    # trail itself — is this adapter's stand-in for "the platform", durable across processes
+    # and visible to any `FakeAdapter` pointed at the same trail path.
+
+    @property
+    def _answers_path(self) -> Path:
+        return self._trail_path.with_name(self._trail_path.name + ".fake-answers.json")
+
+    def _load_answers(self) -> dict[str, HumanDecision]:
+        path = self._answers_path
+        if not path.exists():
+            return {}
+        raw: dict[str, dict[str, str | None]] = json.loads(path.read_text(encoding="utf-8") or "{}")
+        return {
+            decision_id: HumanDecision(
+                option_id=fields["option_id"], responder=fields.get("responder"), reason=fields.get("reason")
+            )
+            for decision_id, fields in raw.items()
+        }
+
+    def _store_answer(self, decision_id: str, answer: HumanDecision) -> None:
+        path = self._answers_path
+        with evidence_mod.file_lock(path.with_name(path.name + ".lock")):
+            raw: dict[str, dict[str, str | None]] = {}
+            if path.exists():
+                raw = json.loads(path.read_text(encoding="utf-8") or "{}")
+            raw[decision_id] = {
+                "option_id": answer.option_id,
+                "responder": answer.responder,
+                "reason": answer.reason,
+            }
+            path.write_text(json.dumps(raw), encoding="utf-8")

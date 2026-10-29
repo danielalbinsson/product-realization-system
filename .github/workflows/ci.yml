@@ -51,6 +51,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tools/test_orchestration_port.py
 
+      - name: The two-phase decision contract holds under cross-process and concurrent use (ADR-0002, PRO-13)
+        if: ${{ !cancelled() }}
+        run: python tools/test_two_phase_adversarial.py
+
       - name: The containment check rejects and accepts correctly (ADR-0002)
         if: ${{ !cancelled() }}
         run: python tools/test_containment.py

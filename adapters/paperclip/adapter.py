@@ -25,7 +25,7 @@ class PaperclipAdapter(OrchestrationPort):
     #: open across that gap, so this adapter declares that it cannot block and
     #: `await_human_decision` refuses rather than degrading into a sleep loop — which is
     #: what this adapter did before the M1-10 amendment, and what the M1-3 finding was about.
-    supports_blocking = False
+    _supports_blocking = False
 
     def __init__(
         self,
