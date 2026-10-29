@@ -41,16 +41,31 @@ Paperclip-hosted agent in this company actually runs against):
 
 **What is verified against documentation versus inferred by convention.** The request shape
 above — kind, idempotencyKey, payload.questionSet — has worked examples in the installed
-skill docs and `tools/test_paperclip_transport.py` asserts the exact body sent. The *answered*
-result shape does not: `request_confirmation`, `request_checkbox_confirmation`, and
-`request_item_verdicts` each have a documented result JSON in the skill reference, but
-`ask_user_questions` does not. The parsing below (`_parse_answered_result`) follows the same
-pattern those three documented kinds use (a `result` object keyed by the question/option ids),
-and raises a named, undisguised error if a real response doesn't match that shape, rather than
-silently misreading a field — but it has not been exercised against a real answered
-`ask_user_questions` interaction. That gap is real and is called out again on
-`PaperclipAdapter._do_request_human_decision`; closing it needs one live run before M2 wires
-a stage runner to this adapter.
+skill docs and `tools/test_paperclip_transport.py` asserts the exact body sent.
+
+The *answered* result shape was the open gap in the previous review pass: the skill docs have
+no worked example of an answered `ask_user_questions` interaction, and the first version of
+`_parse_answered_result` guessed a shape shared with the three kinds that *are* documented
+(`selectedOptionIds`, `resolvedByUserId` nested under `result`) — a guess, not a check, and the
+PRO-4 review caught it: the test fixture asserted against the parser's own invented field
+names, so a green suite proved nothing about compatibility.
+
+This pass corrects it against the actual persisted shape, read directly from the installed
+Paperclip control plane's interaction-resolution source (the `answerQuestions` transaction and
+`normalizeQuestionAnswers` in its issue-thread-interactions service). Two things were wrong:
+
+1. Each answer is `{"questionId", "optionIds", "otherText"?}` — the field is `optionIds`, not
+   `selectedOptionIds`, and it lives per-answer, matched by `questionId` against the question
+   this transport asked (`_DECISION_QUESTION_ID`), not blindly taken as `answers[0]`.
+2. `resolvedByAgentId` / `resolvedByUserId` are columns on the interaction row itself, set
+   outside the `result` transaction payload — not fields inside `result`. The previous code
+   read `result.get("resolvedByUserId")`, which the real response never populates.
+
+The server enforces at most one `optionIds` entry for a `single`-selection, `required`
+question (`normalizeQuestionAnswers` raises `"only allows one answer"` on the create/respond
+path if more than one is sent), so a well-formed response should carry exactly one — but this
+parser still checks that itself rather than assuming the server-side invariant always holds by
+the time it reaches here, and raises a named error if it does not.
 """
 
 from __future__ import annotations
@@ -94,6 +109,9 @@ def _env(name: str) -> str:
     if not value:
         raise RuntimeError(f"adapters.paperclip: environment variable {name} is not set")
     return value
+
+
+_DECISION_QUESTION_ID = "decision"
 
 
 def _stable_key(option_ids: Sequence[str], prompt: str) -> str:
@@ -143,7 +161,6 @@ class HttpPaperclipTransport:
         return result["id"]
 
     def create_decision(self, *, issue_id: str, prompt: str, options: Sequence[dict[str, str]]) -> str:
-        question_id = "decision"
         idempotency_key = "decision:{}:orchestration-port:{}".format(
             issue_id, _stable_key([o["id"] for o in options], prompt)
         )
@@ -160,7 +177,7 @@ class HttpPaperclipTransport:
                         "schema": "paperclip.question_set.v1",
                         "questions": [
                             {
-                                "id": question_id,
+                                "id": _DECISION_QUESTION_ID,
                                 "prompt": prompt,
                                 "answerMode": "single_select",
                                 "required": True,
@@ -184,7 +201,7 @@ class HttpPaperclipTransport:
         if status == "pending":
             return None
         if status == "answered":
-            return self._parse_answered_result(decision_id, interaction.get("result") or {})
+            return self._parse_answered_result(decision_id, interaction)
         if status == "withdrawn":
             reason = (interaction.get("result") or {}).get("reason")
             raise RuntimeError(
@@ -196,29 +213,40 @@ class HttpPaperclipTransport:
             "without an answer (issue closed, or the interaction expired)"
         )
 
-    def _parse_answered_result(self, decision_id: str, result: dict[str, Any]) -> dict[str, Any]:
-        """Parse an `ask_user_questions` answered result.
+    def _parse_answered_result(self, decision_id: str, interaction: dict[str, Any]) -> dict[str, Any]:
+        """Parse an answered `ask_user_questions` interaction — see this module's docstring
+        for what this is checked against (the installed control plane's own
+        `answerQuestions`/`normalizeQuestionAnswers` persistence code) and what changed from
+        the previous, unverified version.
 
-        Not confirmed against a real response — see this module's docstring. Follows the
-        shape `request_item_verdicts` and `request_checkbox_confirmation` document: results
-        keyed by the ids the request named (`questionId`, `selectedOptionIds`). Raises by
-        name rather than guessing when a real response doesn't match.
+        `interaction` is the full interaction row, not just its `result`: `resolvedByAgentId`
+        and `resolvedByUserId` are resolved on the row itself, not nested under `result`.
         """
+        result = interaction.get("result") or {}
         answers = result.get("answers")
         if not isinstance(answers, list) or not answers:
             raise RuntimeError(
                 f"adapters.paperclip: decision {decision_id!r} answered with no parseable "
                 f"'answers' in its result ({sorted(result.keys())})"
             )
-        answer = answers[0]
-        selected = answer.get("selectedOptionIds")
-        if not isinstance(selected, list) or not selected:
+        matching = [a for a in answers if isinstance(a, dict) and a.get("questionId") == _DECISION_QUESTION_ID]
+        if len(matching) != 1:
+            present = [a.get("questionId") for a in answers if isinstance(a, dict)]
             raise RuntimeError(
-                f"adapters.paperclip: decision {decision_id!r} answer carried no "
-                f"'selectedOptionIds' ({sorted(answer.keys())})"
+                f"adapters.paperclip: decision {decision_id!r} expected exactly one answer for "
+                f"questionId {_DECISION_QUESTION_ID!r}, found {len(matching)} (questionIds present: {present})"
+            )
+        answer = matching[0]
+        option_ids = answer.get("optionIds")
+        if not isinstance(option_ids, list) or len(option_ids) != 1:
+            found = option_ids if isinstance(option_ids, list) else None
+            raise RuntimeError(
+                f"adapters.paperclip: decision {decision_id!r} answer must carry exactly one "
+                f"selected option in 'optionIds' for a single-select decision, found {found!r} "
+                f"({sorted(answer.keys())})"
             )
         return {
-            "option_id": selected[0],
-            "responder": result.get("resolvedByUserId") or result.get("resolvedByAgentId"),
-            "reason": answer.get("reason") or result.get("reason"),
+            "option_id": option_ids[0],
+            "responder": interaction.get("resolvedByUserId") or interaction.get("resolvedByAgentId"),
+            "reason": answer.get("otherText") or None,
         }

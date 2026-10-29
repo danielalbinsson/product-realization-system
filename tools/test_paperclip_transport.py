@@ -16,6 +16,15 @@ Fixtures are modeled on this agent's own installed `paperclip` skill docs
 the control plane this adapter actually talks to — see transport.py's module docstring for
 which parts are a documented worked example versus an inferred-by-convention guess.
 
+The `answered` fixtures specifically (`case_poll_decision_answered*`) are modeled on the
+installed control plane's own interaction-resolution source for `ask_user_questions`
+(`answerQuestions`'s persisted `result: {version, answers, summaryMarkdown}` plus the
+interaction row's own `resolvedByAgentId`/`resolvedByUserId` columns), not on this parser's
+own inferred field names — the PRO-4 review caught exactly that circularity in the previous
+version of this file (`selectedOptionIds` nested under `result.resolvedByUserId`, a shape the
+real response never produces), so these fixtures now carry the real `optionIds`-per-answer,
+row-level-resolver shape instead.
+
 Same discipline as tools/test_negative.py, tools/test_apply.py and tools/test_containment.py:
 reject and accept cases are both mandatory.
 
@@ -188,6 +197,7 @@ def case_create_decision_request_shape(fake: FakeUrlopen) -> None:
     questions = question_set["questions"]
     record(len(questions) == 1, "create_decision sends exactly one question")
     q = questions[0]
+    record(q["id"] == "decision", "create_decision's question id is the one poll_decision later matches answers against")
     record(q["answerMode"] == "single_select", "create_decision uses single_select for a pick-one-of-N decision")
     record(q["required"] is True, "create_decision marks the decision question required")
     record(
@@ -234,31 +244,151 @@ def case_poll_decision_pending(fake: FakeUrlopen) -> None:
     record(result is None, "poll_decision returns None while pending")
 
 
+def _answered_interaction(
+    *,
+    answers: list[dict[str, Any]],
+    resolved_by_user_id: str | None = None,
+    resolved_by_agent_id: str | None = None,
+) -> dict[str, Any]:
+    """The real persisted shape `answerQuestions` writes for an `ask_user_questions`
+    interaction, taken from the installed control plane's interaction-resolution source —
+    not from this transport's own parsing code. `result` carries only
+    `{version, answers, summaryMarkdown}` (no `outcome` key: that only appears on the other
+    interaction kinds' results); the resolver identity is a column on the row itself.
+    """
+    return {
+        "id": "interaction-1",
+        "status": "answered",
+        "result": {"version": 1, "answers": answers, "summaryMarkdown": None},
+        "resolvedByAgentId": resolved_by_agent_id,
+        "resolvedByRunId": None,
+        "resolvedByUserId": resolved_by_user_id,
+        "resolvedAt": "2026-10-29T12:00:00.000Z",
+    }
+
+
 @with_fake_transport
-def case_poll_decision_answered(fake: FakeUrlopen) -> None:
+def case_poll_decision_answered_real_persisted_shape(fake: FakeUrlopen) -> None:
+    """Regression test for the PRO-4 review finding: the previous fixture asserted against
+    `selectedOptionIds` nested under `result.resolvedByUserId` — the parser's own guessed
+    shape, not the real one. This uses the actual persisted shape instead (per-answer
+    `optionIds`, row-level `resolvedByUserId`).
+    """
     fake.script(
         "GET",
         "/api/issues/issue-1/interactions",
         body={
             "interactions": [
-                {
-                    "id": "interaction-1",
-                    "status": "answered",
-                    "result": {
-                        "version": 1,
-                        "outcome": "answered",
-                        "resolvedByUserId": "local-board",
-                        "answers": [{"questionId": "decision", "selectedOptionIds": ["approve"]}],
-                    },
-                }
+                _answered_interaction(
+                    answers=[{"questionId": "decision", "optionIds": ["approve"]}],
+                    resolved_by_user_id="local-board",
+                )
             ]
         },
     )
     transport = HttpPaperclipTransport()
     result = transport.poll_decision(decision_id="interaction-1", issue_id="issue-1")
     record(result is not None, "poll_decision returns a result once answered")
-    record(result["option_id"] == "approve", "poll_decision parses the selected option id")
-    record(result["responder"] == "local-board", "poll_decision parses the resolving user")
+    record(result["option_id"] == "approve", "poll_decision reads the selected option from 'optionIds', not 'selectedOptionIds'")
+    record(result["responder"] == "local-board", "poll_decision reads resolvedByUserId from the interaction row, not from result")
+
+
+@with_fake_transport
+def case_poll_decision_answered_resolved_by_agent(fake: FakeUrlopen) -> None:
+    """An agent (not a human) can resolve an `anyone`-policy interaction; the parser must
+    fall back to `resolvedByAgentId` when `resolvedByUserId` is absent — both are row-level
+    columns, neither nested under `result`."""
+    fake.script(
+        "GET",
+        "/api/issues/issue-1/interactions",
+        body={
+            "interactions": [
+                _answered_interaction(
+                    answers=[{"questionId": "decision", "optionIds": ["reject"]}],
+                    resolved_by_agent_id="agent-42",
+                )
+            ]
+        },
+    )
+    transport = HttpPaperclipTransport()
+    result = transport.poll_decision(decision_id="interaction-1", issue_id="issue-1")
+    record(result["responder"] == "agent-42", "poll_decision falls back to resolvedByAgentId when resolvedByUserId is absent")
+
+
+@with_fake_transport
+def case_poll_decision_answer_matched_by_question_id(fake: FakeUrlopen) -> None:
+    """`answers` is an array keyed by `questionId`; the parser must find the decision's own
+    question rather than assuming it is first, in case a future payload ever carries more
+    than one question on the same card."""
+    fake.script(
+        "GET",
+        "/api/issues/issue-1/interactions",
+        body={
+            "interactions": [
+                _answered_interaction(
+                    answers=[
+                        {"questionId": "some-other-question", "optionIds": ["decoy"]},
+                        {"questionId": "decision", "optionIds": ["approve"]},
+                    ],
+                    resolved_by_user_id="local-board",
+                )
+            ]
+        },
+    )
+    transport = HttpPaperclipTransport()
+    result = transport.poll_decision(decision_id="interaction-1", issue_id="issue-1")
+    record(
+        result["option_id"] == "approve",
+        "poll_decision matches the answer by questionId rather than taking answers[0]",
+    )
+
+
+@with_fake_transport
+def case_poll_decision_answer_wrong_question_id_rejected(fake: FakeUrlopen) -> None:
+    fake.script(
+        "GET",
+        "/api/issues/issue-1/interactions",
+        body={
+            "interactions": [
+                _answered_interaction(
+                    answers=[{"questionId": "some-other-question", "optionIds": ["approve"]}],
+                    resolved_by_user_id="local-board",
+                )
+            ]
+        },
+    )
+    transport = HttpPaperclipTransport()
+    try:
+        transport.poll_decision(decision_id="interaction-1", issue_id="issue-1")
+        record(False, "poll_decision raises when the answers array has no entry for its own questionId")
+    except RuntimeError as exc:
+        record("decision" in str(exc), "poll_decision names the expected questionId in its error", str(exc))
+
+
+@with_fake_transport
+def case_poll_decision_answer_multiple_option_ids_rejected(fake: FakeUrlopen) -> None:
+    """Defensive check, not a server round-trip: the control plane itself refuses more than
+    one `optionIds` entry for a `single`-selection required question, but this parser does
+    not take that invariant on faith — it is the same posture as the missing-field check
+    below, applied to the other way a response can fail to be a clean single-select."""
+    fake.script(
+        "GET",
+        "/api/issues/issue-1/interactions",
+        body={
+            "interactions": [
+                _answered_interaction(
+                    answers=[{"questionId": "decision", "optionIds": ["approve", "reject"]}],
+                    resolved_by_user_id="local-board",
+                )
+            ]
+        },
+    )
+    transport = HttpPaperclipTransport()
+    try:
+        transport.poll_decision(decision_id="interaction-1", issue_id="issue-1")
+        record(False, "poll_decision raises rather than silently pick one of several selected options")
+    except RuntimeError as exc:
+        record("exactly one" in str(exc), "poll_decision states the single-select requirement in its error", str(exc))
 
 
 @with_fake_transport
@@ -327,26 +457,25 @@ def case_poll_decision_answered_with_unparseable_result(fake: FakeUrlopen) -> No
 
 
 @with_fake_transport
-def case_poll_decision_answer_missing_selected_option_ids(fake: FakeUrlopen) -> None:
+def case_poll_decision_answer_missing_option_ids(fake: FakeUrlopen) -> None:
     fake.script(
         "GET",
         "/api/issues/issue-1/interactions",
         body={
             "interactions": [
-                {
-                    "id": "interaction-1",
-                    "status": "answered",
-                    "result": {"outcome": "answered", "answers": [{"questionId": "decision"}]},
-                }
+                _answered_interaction(
+                    answers=[{"questionId": "decision", "optionIds": []}],
+                    resolved_by_user_id="local-board",
+                )
             ]
         },
     )
     transport = HttpPaperclipTransport()
     try:
         transport.poll_decision(decision_id="interaction-1", issue_id="issue-1")
-        record(False, "poll_decision raises rather than mis-parse an answer missing 'selectedOptionIds'")
+        record(False, "poll_decision raises rather than mis-parse an answer with empty 'optionIds'")
     except RuntimeError as exc:
-        record("selectedOptionIds" in str(exc), "poll_decision names the missing field", str(exc))
+        record("optionIds" in str(exc), "poll_decision names the offending field", str(exc))
 
 
 # ---------------------------------------------------------------------------
@@ -395,12 +524,16 @@ CASES = [
     case_create_decision_request_shape,
     case_create_decision_idempotency_key_is_stable,
     case_poll_decision_pending,
-    case_poll_decision_answered,
+    case_poll_decision_answered_real_persisted_shape,
+    case_poll_decision_answered_resolved_by_agent,
+    case_poll_decision_answer_matched_by_question_id,
+    case_poll_decision_answer_wrong_question_id_rejected,
+    case_poll_decision_answer_multiple_option_ids_rejected,
     case_poll_decision_withdrawn_is_cancelled,
     case_poll_decision_issue_closed_is_expired,
     case_poll_decision_not_found,
     case_poll_decision_answered_with_unparseable_result,
-    case_poll_decision_answer_missing_selected_option_ids,
+    case_poll_decision_answer_missing_option_ids,
     case_http_error_is_reported_without_leaking_the_token,
     case_missing_env_var_names_the_variable_not_a_value,
 ]
