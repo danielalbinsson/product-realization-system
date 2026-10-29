@@ -55,6 +55,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tools/test_two_phase_adversarial.py
 
+      - name: PRO-17 follow-up -- the answer sidecar has the trail's durability story (ADR-0002, PRO-17)
+        if: ${{ !cancelled() }}
+        run: python tools/test_two_phase_adversarial_followup.py
+
       - name: The containment check rejects and accepts correctly (ADR-0002)
         if: ${{ !cancelled() }}
         run: python tools/test_containment.py
