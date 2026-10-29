@@ -463,9 +463,170 @@ def case_concurrent_opens_of_one_attempt_record_one_request() -> None:
         record(not _trail_problems(trail), "concurrency: the trail stays valid", str(_trail_problems(trail)))
 
 
+def _race_two_opens(
+    trail: Path, key: str, asks: list[tuple[str, list[Any]]]
+) -> tuple[list[Any], list[BaseException | None], int]:
+    """Open one request key from two threads at once. Returns (handles, errors, platform opens).
+
+    `slow_lookup` is the same device `case_concurrent_opens_of_one_attempt_record_one_request`
+    uses, and widens the same window: both callers finish the pre-append trail check before
+    either appends, so one of them is guaranteed to lose the append race and take the
+    reconciliation path. The platform-open count is returned so the caller can *assert* that
+    guarantee held rather than assume it — if both calls ever resolved on the retry fast path
+    instead, the count would be 1 and the case would be quietly testing nothing.
+    """
+    import threading
+    import time
+
+    from adapters.fake.adapter import FakeAdapter
+    from delivery.orchestration import port as port_mod
+
+    opens: list[str] = []
+    counter_lock = threading.Lock()
+
+    class CountingFake(FakeAdapter):
+        def _do_open_human_decision(self, **kwargs: Any) -> str:
+            with counter_lock:
+                opens.append(kwargs["request_key"])
+            return super()._do_open_human_decision(**kwargs)
+
+    original = port_mod.recorded_request
+
+    def slow_lookup(trail_path: Path, request_key: str):
+        result = original(trail_path, request_key)
+        time.sleep(0.3)
+        return result
+
+    handles: list[Any] = [None] * len(asks)
+    errors: list[BaseException | None] = [None] * len(asks)
+
+    def open_it(idx: int) -> None:
+        prompt, options = asks[idx]
+        adapter = CountingFake(trail_path=trail, decide=lambda p, o: None)
+        try:
+            handles[idx] = adapter.open_human_decision(
+                request_key=key, prompt=prompt, options=options, stage="release"
+            )
+        except Exception as exc:  # noqa: BLE001 — the refusal is the thing under test
+            errors[idx] = exc
+
+    port_mod.recorded_request = slow_lookup
+    try:
+        threads = [threading.Thread(target=open_it, args=(i,)) for i in range(len(asks))]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+    finally:
+        port_mod.recorded_request = original
+
+    return handles, errors, len(opens)
+
+
+def case_concurrent_opens_of_one_key_asking_different_things_are_refused() -> None:
+    """One key, two questions, asked at the same instant: the conflict must still be raised.
+
+    Reusing a key for a *different* decision is the one caller mistake the key cannot catch by
+    itself, and the port refuses it — but it only refused the sequential order of the two. The
+    retry fast path checked the question before returning the recorded handle; the
+    reconciliation after a lost append race returned the winner's handle unchecked. So whether
+    a caller's key collision was caught depended on scheduling: a day apart it raised, a
+    microsecond apart the loser silently received a handle to a question it had not asked, and
+    would have gone on to record the human's answer to *that* question as the answer to its
+    own. Concurrent reuse is the same mistake as sequential reuse and now raises the same
+    conflict.
+
+    Run three ways, because the property has two halves and the rejecting half has two shapes:
+    concurrent callers asking the same thing must converge on one decision, and callers asking
+    different things must be refused whether they differ in the prompt or in the options.
+    """
+    from adapters.fake.adapter import FakeAdapter
+    from delivery.orchestration.port import DecisionOption
+
+    prompt = "Approve the release?"
+    approve_reject = [DecisionOption(id="approve", label="Approve"), DecisionOption(id="reject", label="Reject")]
+    approve_hold = [DecisionOption(id="approve", label="Approve"), DecisionOption(id="hold", label="Hold")]
+    key = "approve-release:commit-aaa:attempt-1"
+
+    arrangements: list[tuple[str, tuple[str, list[Any]], bool]] = [
+        ("same question", (prompt, approve_reject), True),
+        ("reworded prompt", ("Approve the release? (pack regenerated)", approve_reject), False),
+        ("different options", (prompt, approve_hold), False),
+    ]
+
+    for label, second_ask, should_converge in arrangements:
+        with tempfile.TemporaryDirectory() as tmp:
+            trail = Path(tmp) / "trail.jsonl"
+            FakeAdapter(trail_path=trail).record_evidence({"type": "stage.entered", "stage": "release"})
+
+            handles, errors, platform_opens = _race_two_opens(
+                trail, key, [(prompt, approve_reject), second_ask]
+            )
+
+            record(
+                platform_opens == 2,
+                f"race/{label}: both runs opened on the platform, so the loser really did take "
+                "the reconciliation path and not the retry fast path",
+                f"{platform_opens} platform open(s)",
+            )
+            requested = _events(trail, "human.decision_requested")
+            record(
+                len(requested) == 1,
+                f"race/{label}: one attempt, one human.decision_requested",
+                f"got {len(requested)}: {[e['decision']['id'] for e in requested]}",
+            )
+
+            if should_converge:
+                record(
+                    not any(errors) and handles[0] is not None and handles[0] == handles[1],
+                    f"race/{label}: concurrent callers asking the same thing converge on the "
+                    "one recorded handle",
+                    f"handles={handles!r} errors={errors!r}",
+                )
+            else:
+                survivors = [h for h in handles if h is not None]
+                refused = [e for e in errors if e is not None]
+                record(
+                    len(survivors) == 1 and len(refused) == 1,
+                    f"race/{label}: exactly one caller gets the decision and the other is refused",
+                    f"handles={handles!r} errors={errors!r}",
+                )
+                if refused:
+                    message = str(refused[0])
+                    record(
+                        isinstance(refused[0], ValueError)
+                        and key in message
+                        and "different decision" in message,
+                        f"race/{label}: the refusal is the conflict sequential reuse raises, "
+                        "naming the key — not a bare race error and not silence",
+                        f"{type(refused[0]).__name__}: {message[-300:]}",
+                    )
+                if survivors and requested:
+                    recorded = requested[0]["decision"]
+                    record(
+                        recorded["id"] == survivors[0].id,
+                        f"race/{label}: the single request event belongs to the caller that was "
+                        "not refused",
+                        f"recorded {recorded['id']!r}, survivor {survivors[0].id!r}",
+                    )
+                    record(
+                        recorded["prompt"] == survivors[0].prompt
+                        and tuple(recorded["options"]) == survivors[0].option_ids,
+                        f"race/{label}: and records the question that caller actually asked",
+                        str(recorded),
+                    )
+
+            record(
+                not _trail_problems(trail),
+                f"race/{label}: the trail stays valid",
+                str(_trail_problems(trail)),
+            )
+
+
 CASES = [
     case_retry_across_runs_is_one_handle_and_one_request,
     case_concurrent_opens_of_one_attempt_record_one_request,
+    case_concurrent_opens_of_one_key_asking_different_things_are_refused,
     case_retry_after_the_answer_still_resolves_to_the_same_decision,
     case_a_new_attempt_with_identical_wording_requires_a_fresh_answer,
     case_the_same_attempt_reworded_is_still_the_same_attempt,

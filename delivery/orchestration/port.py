@@ -361,6 +361,19 @@ class OrchestrationPort(ABC):
                     f"open_human_decision: request_key {request_key!r} was reported as already "
                     "recorded but cannot be read back from the trail"
                 )
+            # And it is checked here exactly as it is on the fast path above. Whether a key
+            # collision is caught cannot depend on scheduling: two callers sharing one key for
+            # two different questions is the same caller mistake whether the second arrives a
+            # day later or a microsecond later, and only the sequential order of the two was
+            # ever refused. Concurrently, the loser silently received a handle to a question it
+            # had not asked — and would then have recorded the human's answer to *that* question
+            # as the answer to its own.
+            #
+            # Unlike the fast path this raises after the platform call, so the loser's own
+            # decision is left open on the platform with no request event behind it. That is the
+            # right trade and not a leak worth avoiding: an extra card a human can ignore costs
+            # a glance, while the alternative is an answer attributed to the wrong question.
+            self._check_retry_matches(winner, prompt=prompt, option_ids=option_ids)
             return winner
         self._mirror_evidence(full_event)
         return handle
@@ -375,6 +388,11 @@ class OrchestrationPort(ABC):
         human who was asked something else. The key is caller-chosen, so this is a mistake a
         caller can make — one scope too coarse to tell two decisions apart — and it is the
         one failure the key itself cannot detect. Hence a check rather than a comment.
+
+        Called from both places `open_human_decision` can resolve a key to an already-recorded
+        handle: the retry fast path, and the reconciliation after losing the append race. The
+        two differ only in timing, so a mismatch has to raise from either — a guard that one
+        interleaving slips past is not a guard.
         """
         if existing.prompt == prompt and existing.option_ids == tuple(option_ids):
             return

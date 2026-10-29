@@ -123,10 +123,17 @@ Three properties this has to hold, and does:
   all (the in-memory fake is deliberately one such). The transport makes it the
   *idempotencyKey*, so a retry that gets past the trail check — a run that died before
   writing, two runs racing — still lands on one interaction and leaves the human one card.
-- **Checked against its own collisions.** A key too coarse to tell two decisions apart would
-  hand the second caller the first one's handle, and a human would answer a question nobody
-  asked them. The key cannot detect that itself, so reopening one key with a different
-  question raises rather than silently returning the wrong decision.
+- **Checked against its own collisions, whatever the timing.** A key too coarse to tell two
+  decisions apart would hand the second caller the first one's handle, and a human would
+  answer a question nobody asked them. The key cannot detect that itself, so reopening one key
+  with a different question raises rather than silently returning the wrong decision — and it
+  raises whether the two opens are a day apart or concurrent. The first version of this check
+  only covered the sequential order: two runs racing one key both got past the pre-open trail
+  check, and the one that lost the append race was handed the winner's handle unexamined. A
+  guard whose reach depends on scheduling is not a guard, so the reconciliation path applies
+  the same check before it returns. The cost of raising there is a decision already opened on
+  the platform with no request event behind it — one stray card a human can ignore, against an
+  answer recorded as the answer to a question it was not given.
 
 **Choosing the key belongs to the caller**, and to the caller's own notion of what makes an
 attempt distinct — for `approve-release` that is the commit being released and the rework
