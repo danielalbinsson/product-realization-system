@@ -31,6 +31,9 @@ jobs:
       - name: Repository identity has not leaked into the core (ADR-0004)
         run: python tools/check_identity.py
 
+      - name: Orchestration platform access stays inside adapters/ (ADR-0002)
+        run: python tools/check_containment.py
+
       - name: Lifecycle, config and evidence contracts hold (ADR-0001, ADR-0003)
         run: python tools/validate.py
 
@@ -43,6 +46,18 @@ jobs:
       - name: delivery apply installs cleanly and refuses what it must refuse (ADR-0001)
         if: ${{ !cancelled() }}
         run: python tools/test_apply.py
+
+      - name: The orchestration port contract holds across every adapter (ADR-0002)
+        if: ${{ !cancelled() }}
+        run: python tools/test_orchestration_port.py
+
+      - name: The containment check rejects and accepts correctly (ADR-0002)
+        if: ${{ !cancelled() }}
+        run: python tools/test_containment.py
+
+      - name: The Paperclip transport speaks the real control-plane contract (ADR-0002)
+        if: ${{ !cancelled() }}
+        run: python tools/test_paperclip_transport.py
 
       - name: Evidence events that pass the schema are still structurally usable (ADR-0003)
         if: ${{ !cancelled() }}
