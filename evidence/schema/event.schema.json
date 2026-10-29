@@ -4,10 +4,19 @@
   "title": "Delivery evidence event",
   "description": "One line of a .delivery/evidence/*.jsonl trail. Append-only; never rewritten. Fixed at M0 so that validation projects produce comparable data (ADR-0003).",
   "type": "object",
-  "required": ["schema_version", "event_id", "at", "project", "run", "type"],
+  "required": [
+    "schema_version",
+    "event_id",
+    "at",
+    "project",
+    "run",
+    "type"
+  ],
   "additionalProperties": false,
   "properties": {
-    "schema_version": { "const": 1 },
+    "schema_version": {
+      "const": 1
+    },
     "event_id": {
       "type": "string",
       "description": "Unique per event. ULID or UUID.",
@@ -34,16 +43,38 @@
     },
     "stage": {
       "type": "string",
-      "enum": ["discovery", "requirements", "architecture", "implementation", "verification", "release", "outcomes"]
+      "enum": [
+        "discovery",
+        "requirements",
+        "architecture",
+        "implementation",
+        "verification",
+        "release",
+        "outcomes"
+      ]
     },
     "actor": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["kind"],
+      "required": [
+        "kind"
+      ],
       "properties": {
-        "kind": { "type": "string", "enum": ["agent", "human", "system"] },
-        "role": { "type": "string", "description": "Role id from roles/, e.g. implementer." },
-        "model": { "type": "string" }
+        "kind": {
+          "type": "string",
+          "enum": [
+            "agent",
+            "human",
+            "system"
+          ]
+        },
+        "role": {
+          "type": "string",
+          "description": "Role id from roles/, e.g. implementer."
+        },
+        "model": {
+          "type": "string"
+        }
       }
     },
     "type": {
@@ -53,20 +84,31 @@
         "stage.exited",
         "gate.evaluated",
         "human.intervened",
+        "human.decision_requested",
+        "human.decision_answered",
         "rework.started",
         "cost.sampled",
         "artifact.produced",
         "release.published",
         "core.override_used",
         "core.generated_file_overwritten"
-      ]
+      ],
+      "description": "Event type. This list is additive-only: a new type may be appended without bumping schema_version, because a reader that does not know a type skips it. Removing a type, renaming one, or adding a required field to an existing one is a breaking change and needs a version bump and an ADR-0003 revision."
     },
     "outcome": {
       "type": "string",
-      "enum": ["pass", "fail", "skipped", "blocked"],
+      "enum": [
+        "pass",
+        "fail",
+        "skipped",
+        "blocked"
+      ],
       "description": "Required for gate.evaluated; the defect-escape and rework measures read it."
     },
-    "gate": { "type": "string", "description": "Gate id from lifecycle/stages.yaml." },
+    "gate": {
+      "type": "string",
+      "description": "Gate id from lifecycle/stages.yaml."
+    },
     "reason": {
       "type": "string",
       "description": "Required for human.intervened and rework.started. Free text; this is the field that tells us what to automate next."
@@ -74,55 +116,274 @@
     "artifact": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["kind", "path"],
+      "required": [
+        "kind",
+        "path"
+      ],
       "properties": {
-        "kind": { "type": "string" },
-        "path": { "type": "string", "description": "Repo-relative. Never an absolute path or URL with an owner in it." },
-        "digest": { "type": "string" }
+        "kind": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string",
+          "description": "Repo-relative. Never an absolute path or URL with an owner in it."
+        },
+        "digest": {
+          "type": "string"
+        }
       }
     },
     "cost": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["amount", "currency"],
+      "required": [
+        "amount",
+        "currency"
+      ],
       "properties": {
-        "amount": { "type": "number", "minimum": 0 },
-        "currency": { "type": "string", "enum": ["USD"] },
-        "source": { "type": "string", "description": "Which orchestration adapter reported it." }
+        "amount": {
+          "type": "number",
+          "minimum": 0
+        },
+        "currency": {
+          "type": "string",
+          "enum": [
+            "USD"
+          ]
+        },
+        "source": {
+          "type": "string",
+          "description": "Which orchestration adapter reported it."
+        }
       }
     },
-    "core_version": { "type": "string", "description": "Core version that emitted the event." },
-    "override": { "type": "string", "description": "Required for core.override_used: the overridden core path." },
-    "note": { "type": "string" }
+    "core_version": {
+      "type": "string",
+      "description": "Core version that emitted the event."
+    },
+    "override": {
+      "type": "string",
+      "description": "Required for core.override_used: the overridden core path."
+    },
+    "note": {
+      "type": "string"
+    },
+    "decision": {
+      "type": "object",
+      "description": "The human decision this event is about (ADR-0002). Written by the orchestration port, not by hand: `human.decision_requested` carries the handle a later run resumes from, and `human.decision_answered` carries the same handle plus the option chosen.",
+      "required": [
+        "id",
+        "prompt",
+        "options"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Platform-stable decision id. Correlates the requested and answered events."
+        },
+        "prompt": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What the human was asked."
+        },
+        "options": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "The option ids offered, so a resuming run can validate the answer without re-stating the question."
+        },
+        "selected_option_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Required on human.decision_answered; always one of `options`."
+        },
+        "responder": {
+          "type": "string",
+          "description": "Who answered, if the platform reports it."
+        },
+        "work_item": {
+          "type": "string",
+          "description": "Work item the decision belongs to, mirrored from the event."
+        },
+        "stage": {
+          "type": "string",
+          "description": "Stage the decision was opened in, mirrored from the event."
+        }
+      }
+    }
   },
   "allOf": [
     {
-      "if": { "properties": { "type": { "const": "gate.evaluated" } }, "required": ["type"] },
-      "then": { "required": ["gate", "outcome", "stage"] }
+      "if": {
+        "properties": {
+          "type": {
+            "const": "gate.evaluated"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "then": {
+        "required": [
+          "gate",
+          "outcome",
+          "stage"
+        ]
+      }
     },
     {
-      "if": { "properties": { "type": { "const": "human.intervened" } }, "required": ["type"] },
-      "then": { "required": ["reason", "stage"] }
+      "if": {
+        "properties": {
+          "type": {
+            "const": "human.intervened"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "then": {
+        "required": [
+          "reason",
+          "stage"
+        ]
+      }
     },
     {
-      "if": { "properties": { "type": { "const": "rework.started" } }, "required": ["type"] },
-      "then": { "required": ["reason", "stage"] }
+      "if": {
+        "properties": {
+          "type": {
+            "const": "rework.started"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "then": {
+        "required": [
+          "reason",
+          "stage"
+        ]
+      }
     },
     {
-      "if": { "properties": { "type": { "const": "cost.sampled" } }, "required": ["type"] },
-      "then": { "required": ["cost"] }
+      "if": {
+        "properties": {
+          "type": {
+            "const": "cost.sampled"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "then": {
+        "required": [
+          "cost"
+        ]
+      }
     },
     {
-      "if": { "properties": { "type": { "const": "artifact.produced" } }, "required": ["type"] },
-      "then": { "required": ["artifact"] }
+      "if": {
+        "properties": {
+          "type": {
+            "const": "artifact.produced"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "then": {
+        "required": [
+          "artifact"
+        ]
+      }
     },
     {
-      "if": { "properties": { "type": { "const": "core.override_used" } }, "required": ["type"] },
-      "then": { "required": ["override"] }
+      "if": {
+        "properties": {
+          "type": {
+            "const": "core.override_used"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "then": {
+        "required": [
+          "override"
+        ]
+      }
     },
     {
-      "if": { "properties": { "type": { "const": "core.generated_file_overwritten" } }, "required": ["type"] },
-      "then": { "required": ["artifact"] }
+      "if": {
+        "properties": {
+          "type": {
+            "const": "core.generated_file_overwritten"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "then": {
+        "required": [
+          "artifact"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "human.decision_requested"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "then": {
+        "required": [
+          "decision"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "human.decision_answered"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "then": {
+        "required": [
+          "decision"
+        ],
+        "properties": {
+          "decision": {
+            "required": [
+              "id",
+              "prompt",
+              "options",
+              "selected_option_id"
+            ]
+          }
+        }
+      }
     }
   ]
 }

@@ -68,7 +68,10 @@ Clearing it releases nothing. It assembles the pack for the decision.
 **A human decision is required: `approve-release`.** It is the one guarantee this system
 makes unconditionally.
 
-Request it through `requestHumanDecision` (ADR-0002) with the full pack
+Open it through `requestHumanDecision` (ADR-0002), which is two-phase: you open the
+decision, **the stage pauses and your run ends**, and the answer is picked up by a later run
+(`pending_decisions` + `resume_human_decision`). Do not wait for it. Open it with the full
+pack
 ([`policies/human-decisions.yaml`](../policies/human-decisions.yaml)):
 
 - the release note

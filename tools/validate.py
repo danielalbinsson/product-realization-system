@@ -624,7 +624,15 @@ _STAGE_REQUIRED_TYPES = {"stage.entered", "stage.exited"}
 # every multi-run stage; requiring only that the stage was entered *at some point* still catches
 # what referential integrity exists to catch: a gate, intervention or rework recorded against a
 # stage the trail never shows entering at all.
-_REQUIRES_PRIOR_ENTRY = {"gate.evaluated", "human.intervened", "rework.started"}
+_REQUIRES_PRIOR_ENTRY = {
+    "gate.evaluated",
+    "human.intervened",
+    "rework.started",
+    # Both carry `stage` optionally — the check below only fires when one is present — but a
+    # decision that names a stage the trail never entered is the same referential hole.
+    "human.decision_requested",
+    "human.decision_answered",
+}
 
 
 def evidence_problems(lines: list[str], rel: str, validator: Draft202012Validator) -> list[str]:
@@ -638,6 +646,14 @@ def evidence_problems(lines: list[str], rel: str, validator: Draft202012Validato
     # since closed, which is what `_REQUIRES_PRIOR_ENTRY` events are checked against.
     stage_open: dict[str, bool] = {}
     stage_entered: set[str] = set()
+    # Human decisions are two events correlated by `decision.id` (ADR-0002). The asymmetry is
+    # deliberate and mirrors stage.entered/exited: requested-and-never-answered is legal — it
+    # is a decision a human has not got to yet — while answered-without-requested is not, and
+    # a second answer for the same decision is the double-count the port's own guard exists to
+    # prevent. Checking it here as well means a trail assembled by hand, or by a future
+    # adapter that skips the port, cannot carry the defect the port refuses to emit.
+    decision_options: dict[str, list[str]] = {}
+    decision_answered: set[str] = set()
     for lineno, line in enumerate(lines, 1):
         if not line.strip():
             continue
@@ -673,6 +689,37 @@ def evidence_problems(lines: list[str], rel: str, validator: Draft202012Validato
                     f"{rel}:{lineno}: gate.evaluated names gate {gate!r}, which no stage in "
                     "lifecycle/stages.yaml declares"
                 )
+
+        if etype in {"human.decision_requested", "human.decision_answered"}:
+            decision = event.get("decision") or {}
+            decision_id = decision.get("id")
+            if isinstance(decision_id, str):
+                if etype == "human.decision_requested":
+                    if decision_id in decision_options:
+                        problems.append(
+                            f"{rel}:{lineno}: human.decision_requested reuses decision id "
+                            f"{decision_id!r} — ids correlate the two halves and must be unique"
+                        )
+                    decision_options[decision_id] = [str(o) for o in (decision.get("options") or [])]
+                else:
+                    if decision_id not in decision_options:
+                        problems.append(
+                            f"{rel}:{lineno}: human.decision_answered for decision "
+                            f"{decision_id!r} has no prior human.decision_requested"
+                        )
+                    elif decision_id in decision_answered:
+                        problems.append(
+                            f"{rel}:{lineno}: decision {decision_id!r} is answered twice — the "
+                            "human-intervention count would double-count it"
+                        )
+                    selected = decision.get("selected_option_id")
+                    offered = decision_options.get(decision_id, [])
+                    if offered and isinstance(selected, str) and selected not in offered:
+                        problems.append(
+                            f"{rel}:{lineno}: decision {decision_id!r} was answered "
+                            f"{selected!r}, which was not among the options offered {offered}"
+                        )
+                    decision_answered.add(decision_id)
 
         if isinstance(stage, str):
             if etype == "stage.entered":

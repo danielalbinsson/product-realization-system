@@ -28,7 +28,14 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from adapters.fake.adapter import FakeAdapter  # noqa: E402
 from adapters.paperclip.adapter import PaperclipAdapter  # noqa: E402
-from delivery.orchestration.port import DecisionOption, HumanDecision, OrchestrationPort  # noqa: E402
+from delivery.orchestration.port import (  # noqa: E402
+    BlockingNotSupported,
+    DecisionHandle,
+    DecisionOption,
+    HumanDecision,
+    OrchestrationPort,
+    pending_decisions,
+)
 from validate import load_schema  # noqa: E402
 
 failures: list[str] = []
@@ -110,8 +117,6 @@ def make_paperclip(trail_path: Path, **transport_kwargs: Any) -> OrchestrationPo
         project="contract-case",
         run="run-1",
         core_version="0.0.0-test",
-        poll_interval_seconds=0.001,
-        timeout_seconds=0.05,
     )
 
 
@@ -146,43 +151,149 @@ def case_reject_create_work_item_empty_title(tmp: Path, make: Callable[[Path], O
         record(False, f"{label}: create_work_item('') must raise ValueError, not crash", f"raised {type(exc).__name__}: {exc}")
 
 
-def case_accept_request_human_decision_returns_offered_option(tmp: Path, make: Callable[[Path], OrchestrationPort], label: str) -> None:
-    port = make(tmp / "trail.jsonl")
+def _trail_events(trail_path: Path, event_type: str | None = None) -> list[dict[str, Any]]:
+    if not trail_path.exists():
+        return []
+    events = [json.loads(line) for line in trail_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return [e for e in events if event_type is None or e.get("type") == event_type]
+
+
+def case_accept_open_then_resume_returns_offered_option(tmp: Path, make: Callable[[Path], OrchestrationPort], label: str) -> None:
+    """The amended contract (ADR-0002, M1-10): open returns a handle without blocking, and
+    resume returns the answer."""
+    trail_path = tmp / "trail.jsonl"
+    port = make(trail_path)
     options = [DecisionOption(id="ship", label="Ship it"), DecisionOption(id="hold", label="Hold")]
-    decision = port.request_human_decision(prompt="Ship the release?", options=options)
-    record(isinstance(decision, HumanDecision), f"{label}: request_human_decision returns a HumanDecision")
+    handle = port.open_human_decision(prompt="Ship the release?", options=options, stage="release")
+    record(isinstance(handle, DecisionHandle), f"{label}: open_human_decision returns a DecisionHandle")
+    record(bool(handle.id), f"{label}: the handle carries a non-empty decision id")
+    record(handle.option_ids == ("ship", "hold"), f"{label}: the handle carries the offered option ids", str(handle.option_ids))
+
+    decision = port.resume_human_decision(handle)
+    record(isinstance(decision, HumanDecision), f"{label}: resume_human_decision returns a HumanDecision once answered")
+    if decision is not None:
+        record(
+            decision.option_id in {"ship", "hold"},
+            f"{label}: the returned option_id is one of the offered options",
+            f"got {decision.option_id!r}",
+        )
+
+
+def case_accept_open_and_answer_are_each_recorded_once(tmp: Path, make: Callable[[Path], OrchestrationPort], label: str) -> None:
+    """Both halves land in the trail, exactly once each, and both satisfy the schema.
+
+    The "once" half is the point: `resume_human_decision` is designed to be called on every
+    later run until the answer arrives, so recording the answered event per call would make
+    the ledger's human-intervention count measure polling frequency. Same defect shape as
+    the override count that counted apply runs (ADR-0001)."""
+    trail_path = tmp / "trail.jsonl"
+    port = make(trail_path)
+    handle = port.open_human_decision(
+        prompt="Approve?",
+        options=[DecisionOption(id="yes", label="Yes"), DecisionOption(id="no", label="No")],
+        stage="release",
+    )
+    requested = _trail_events(trail_path, "human.decision_requested")
+    record(len(requested) == 1, f"{label}: open_human_decision records exactly one human.decision_requested", f"got {len(requested)}")
+
+    port.resume_human_decision(handle)
+    port.resume_human_decision(handle)
+    port.resume_human_decision(handle)
+    answered = _trail_events(trail_path, "human.decision_answered")
     record(
-        decision.option_id in {"ship", "hold"},
-        f"{label}: the returned option_id is one of the offered options",
-        f"got {decision.option_id!r}",
+        len(answered) == 1,
+        f"{label}: three resume calls after the answer record human.decision_answered exactly once",
+        f"got {len(answered)}",
     )
 
+    validator = load_schema("evidence/schema/event.schema.json")
+    for event in requested + answered:
+        errors = list(validator.iter_errors(event))
+        record(not errors, f"{label}: {event.get('type')} satisfies evidence/schema/event.schema.json", str(errors))
+    if answered:
+        record(
+            answered[0]["decision"].get("selected_option_id") in {"yes", "no"},
+            f"{label}: the answered event names the option the human chose",
+            str(answered[0].get("decision")),
+        )
+        record(
+            answered[0]["decision"]["id"] == requested[0]["decision"]["id"],
+            f"{label}: requested and answered share one decision id, so they correlate",
+        )
 
-def case_reject_request_human_decision_no_options(tmp: Path, make: Callable[[Path], OrchestrationPort], label: str) -> None:
+
+def case_accept_handle_round_trips_through_the_trail(tmp: Path, make: Callable[[Path], OrchestrationPort], label: str) -> None:
+    """The handle must survive the process that created it — that is the whole reason the
+    split exists. `pending_decisions` reads the trail, not memory."""
+    trail_path = tmp / "trail.jsonl"
+    port = make(trail_path)
+    handle = port.open_human_decision(prompt="Proceed?", options=[DecisionOption(id="go", label="Go")], stage="release")
+
+    recovered = pending_decisions(trail_path)
+    record(len(recovered) == 1, f"{label}: an opened, unanswered decision is pending in the trail", f"got {len(recovered)}")
+    if recovered:
+        record(recovered[0] == handle, f"{label}: the recovered handle equals the one open returned", f"{recovered[0]} != {handle}")
+        # Resuming from the *recovered* handle, not the original: this is what a later run has.
+        decision = port.resume_human_decision(recovered[0])
+        record(decision is not None and decision.option_id == "go", f"{label}: a recovered handle resumes to the answer")
+
+    record(pending_decisions(trail_path) == [], f"{label}: an answered decision is no longer pending", str(pending_decisions(trail_path)))
+
+
+def case_reject_open_human_decision_no_options(tmp: Path, make: Callable[[Path], OrchestrationPort], label: str) -> None:
     port = make(tmp / "trail.jsonl")
     try:
-        port.request_human_decision(prompt="Anything?", options=[])
-        record(False, f"{label}: request_human_decision with no options must raise", "it returned normally")
+        port.open_human_decision(prompt="Anything?", options=[])
+        record(False, f"{label}: open_human_decision with no options must raise", "it returned normally")
     except ValueError:
-        record(True, f"{label}: request_human_decision with no options must raise")
+        record(True, f"{label}: open_human_decision with no options must raise")
     except Exception as exc:  # noqa: BLE001 — a crash is a failure, not a rejection
         record(
             False,
-            f"{label}: request_human_decision with no options must raise ValueError, not crash",
+            f"{label}: open_human_decision with no options must raise ValueError, not crash",
             f"raised {type(exc).__name__}: {exc}",
         )
+
+
+def case_reject_open_human_decision_duplicate_option_ids(tmp: Path, make: Callable[[Path], OrchestrationPort], label: str) -> None:
+    """Two options sharing an id makes the answer ambiguous, and the handle's option list is
+    what a resuming run validates against."""
+    port = make(tmp / "trail.jsonl")
+    try:
+        port.open_human_decision(
+            prompt="Which?",
+            options=[DecisionOption(id="same", label="First"), DecisionOption(id="same", label="Second")],
+        )
+        record(False, f"{label}: duplicate option ids must raise", "it returned normally")
+    except ValueError:
+        record(True, f"{label}: duplicate option ids must raise")
+    except Exception as exc:  # noqa: BLE001
+        record(False, f"{label}: duplicate option ids must raise ValueError, not crash", f"raised {type(exc).__name__}: {exc}")
+
+
+def case_reject_open_human_decision_empty_prompt(tmp: Path, make: Callable[[Path], OrchestrationPort], label: str) -> None:
+    port = make(tmp / "trail.jsonl")
+    try:
+        port.open_human_decision(prompt="   ", options=[DecisionOption(id="a", label="A")])
+        record(False, f"{label}: an empty prompt must raise", "it returned normally")
+    except ValueError:
+        record(True, f"{label}: an empty prompt must raise")
+    except Exception as exc:  # noqa: BLE001
+        record(False, f"{label}: an empty prompt must raise ValueError, not crash", f"raised {type(exc).__name__}: {exc}")
 
 
 def case_reject_adapter_returning_unknown_option_id(tmp: Path, make: Callable[[Path], OrchestrationPort], label: str) -> None:
     # Exercises the port's own validation, not adapter-specific misbehaviour: a FakeAdapter
     # with an injected `decide` lets us prove the base class actually checks the answer it
     # gets back, for every adapter, rather than trusting it.
+    trail_path = tmp / "trail.jsonl"
     port = FakeAdapter(
-        trail_path=tmp / "trail.jsonl",
+        trail_path=trail_path,
         decide=lambda _p, _opts: HumanDecision(option_id="not-an-offered-option"),
     )
+    handle = port.open_human_decision(prompt="x", options=[DecisionOption(id="a", label="A")])
     try:
-        port.request_human_decision(prompt="x", options=[DecisionOption(id="a", label="A")])
+        port.resume_human_decision(handle)
         record(False, "port: an adapter returning an unoffered option_id must raise", "it returned normally")
     except ValueError:
         record(True, "port: an adapter returning an unoffered option_id must raise")
@@ -192,6 +303,10 @@ def case_reject_adapter_returning_unknown_option_id(tmp: Path, make: Callable[[P
             "port: an adapter returning an unoffered option_id must raise ValueError, not crash",
             f"raised {type(exc).__name__}: {exc}",
         )
+    record(
+        _trail_events(trail_path, "human.decision_answered") == [],
+        "port: a rejected answer records no human.decision_answered event",
+    )
 
 
 def case_accept_record_evidence_appends_one_valid_line(tmp: Path, make: Callable[[Path], OrchestrationPort], label: str) -> None:
@@ -247,34 +362,75 @@ def case_reject_report_cost_without_a_work_item(tmp: Path, make: Callable[[Path]
 CASES: list[Callable[[Path, Callable[[Path], OrchestrationPort], str], None]] = [
     case_accept_create_work_item_returns_stable_distinct_ids,
     case_reject_create_work_item_empty_title,
-    case_accept_request_human_decision_returns_offered_option,
-    case_reject_request_human_decision_no_options,
+    case_accept_open_then_resume_returns_offered_option,
+    case_accept_open_and_answer_are_each_recorded_once,
+    case_accept_handle_round_trips_through_the_trail,
+    case_reject_open_human_decision_no_options,
+    case_reject_open_human_decision_duplicate_option_ids,
+    case_reject_open_human_decision_empty_prompt,
     case_accept_record_evidence_appends_one_valid_line,
     case_accept_report_cost_uses_current_work_item,
     case_reject_report_cost_without_a_work_item,
 ]
 
 
-def case_paperclip_blocks_until_the_stub_answers_after_polling(tmp: Path) -> None:
-    """Not a cross-adapter contract case — it asserts the specific poll behaviour described
-    in the finding on PaperclipAdapter._do_request_human_decision: the adapter only returns
-    once the transport reports the decision resolved, however many polls that takes within
-    the timeout."""
-    port = make_paperclip(tmp / "trail.jsonl", resolve_after_polls=3)
-    decision = port.request_human_decision(
+def case_pending_decision_resumes_to_none_then_to_the_answer(
+    tmp: Path, port: OrchestrationPort, settle: Callable[[DecisionHandle], None], label: str
+) -> None:
+    """The state the old contract could not express: asked, not yet answered.
+
+    `resume` returning None is an ordinary outcome, not an error and not a timeout. Nothing
+    is recorded for it — a decision nobody has answered is not a human intervention."""
+    trail_path = Path(port._trail_path)  # noqa: SLF001 — asserting on the trail this port writes
+    handle = port.open_human_decision(
         prompt="Proceed?",
         options=[DecisionOption(id="yes", label="Yes"), DecisionOption(id="no", label="No")],
+        stage="release",
     )
-    record(decision.option_id == "yes", "paperclip: returns the stub's answer after polling", str(decision))
+    first = port.resume_human_decision(handle)
+    record(first is None, f"{label}: resume before the human answers returns None", f"got {first!r}")
+    record(
+        _trail_events(trail_path, "human.decision_answered") == [],
+        f"{label}: an unanswered decision records no human.decision_answered event",
+    )
+    record(len(pending_decisions(trail_path)) == 1, f"{label}: it stays pending in the trail")
+
+    settle(handle)
+
+    second = port.resume_human_decision(handle)
+    record(second is not None, f"{label}: resume after the human answers returns the decision")
+    record(len(_trail_events(trail_path, "human.decision_answered")) == 1, f"{label}: now exactly one answered event exists")
+    record(pending_decisions(trail_path) == [], f"{label}: and it is no longer pending")
 
 
-def case_paperclip_times_out_if_never_answered(tmp: Path) -> None:
-    port = make_paperclip(tmp / "trail.jsonl", resolve_after_polls=10_000)
+def case_paperclip_refuses_to_pretend_it_can_block(tmp: Path) -> None:
+    """The M1-3 finding, now a control instead of a docstring: an adapter whose platform
+    answers on a later run must refuse `await_human_decision` rather than degrade into a
+    sleep loop."""
+    port = make_paperclip(tmp / "trail.jsonl")
+    record(port.supports_blocking is False, "paperclip: declares supports_blocking = False")
     try:
-        port.request_human_decision(prompt="Proceed?", options=[DecisionOption(id="yes", label="Yes")])
-        record(False, "paperclip: an unanswered decision must eventually raise TimeoutError", "it returned normally")
-    except TimeoutError:
-        record(True, "paperclip: an unanswered decision must eventually raise TimeoutError")
+        port.await_human_decision(prompt="Proceed?", options=[DecisionOption(id="yes", label="Yes")])
+        record(False, "paperclip: await_human_decision must be refused", "it returned normally")
+    except BlockingNotSupported:
+        record(True, "paperclip: await_human_decision raises BlockingNotSupported")
+    except Exception as exc:  # noqa: BLE001
+        record(False, "paperclip: await_human_decision must raise BlockingNotSupported", f"raised {type(exc).__name__}: {exc}")
+    record(
+        _trail_events(tmp / "trail.jsonl", "human.decision_requested") == [],
+        "paperclip: a refused await opens no decision — nothing is left dangling on the platform",
+    )
+
+
+def case_fake_may_block_because_it_honestly_can(tmp: Path) -> None:
+    port = make_fake(tmp / "trail.jsonl")
+    record(port.supports_blocking is True, "fake: declares supports_blocking = True")
+    decision = port.await_human_decision(prompt="Proceed?", options=[DecisionOption(id="yes", label="Yes")])
+    record(decision.option_id == "yes", "fake: await_human_decision returns the answer", str(decision))
+    record(
+        len(_trail_events(tmp / "trail.jsonl", "human.decision_answered")) == 1,
+        "fake: the blocking helper still records exactly one answered event",
+    )
 
 
 def main() -> int:
@@ -286,12 +442,34 @@ def main() -> int:
                 case_dir.mkdir()
                 case(case_dir, factory, adapter_label)
 
+        (tmp / "unknown-option").mkdir()
         case_reject_adapter_returning_unknown_option_id(tmp / "unknown-option", make_fake, "fake")
 
-        (tmp / "pc-blocks").mkdir()
-        case_paperclip_blocks_until_the_stub_answers_after_polling(tmp / "pc-blocks")
-        (tmp / "pc-timeout").mkdir()
-        case_paperclip_times_out_if_never_answered(tmp / "pc-timeout")
+        # The pending case, once per adapter, with the adapter-specific way a human answers.
+        (tmp / "pending-fake").mkdir()
+        fake_pending = FakeAdapter(
+            trail_path=tmp / "pending-fake" / "trail.jsonl",
+            project="contract-case",
+            run="run-1",
+            core_version="0.0.0-test",
+            decide=lambda _p, _opts: None,
+        )
+        case_pending_decision_resumes_to_none_then_to_the_answer(
+            tmp / "pending-fake", fake_pending, lambda h: fake_pending.answer(h.id, "yes"), "fake"
+        )
+
+        (tmp / "pending-paperclip").mkdir()
+        # resolve_after_polls=1: the stub reports unanswered on the first poll and answered
+        # on the second, which is the two-run shape this whole amendment is about.
+        paperclip_pending = make_paperclip(tmp / "pending-paperclip" / "trail.jsonl", resolve_after_polls=1)
+        case_pending_decision_resumes_to_none_then_to_the_answer(
+            tmp / "pending-paperclip", paperclip_pending, lambda _h: None, "paperclip (stub transport)"
+        )
+
+        (tmp / "pc-no-block").mkdir()
+        case_paperclip_refuses_to_pretend_it_can_block(tmp / "pc-no-block")
+        (tmp / "fake-block").mkdir()
+        case_fake_may_block_because_it_honestly_can(tmp / "fake-block")
 
     if failures:
         print(f"test_orchestration_port: {len(failures)} failure(s), {passes} passed\n")

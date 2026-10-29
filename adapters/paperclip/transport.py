@@ -99,8 +99,10 @@ class PaperclipTransport(Protocol):
 
         Raises if the interaction reached a terminal state that will never produce an
         answer (withdrawn, or the issue closed out from under it) — those are not "still
-        pending" and silently returning `None` forever would hang `request_human_decision`'s
-        poll loop until its timeout for a decision that is already known to be dead.
+        pending", and since the M1-10 amendment removed the poll loop, `None` no longer
+        times out: a dead decision returning `None` forever would leave the stage waiting
+        for an answer nobody can give, on every run, indefinitely. Raising is the only thing
+        that distinguishes "not answered yet" from "never will be".
         """
 
 

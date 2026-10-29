@@ -3,9 +3,18 @@
 | Operation                | Contract                                                             |
 |---------------------------|-----------------------------------------------------------------------|
 | `create_work_item`        | create a unit of work with a parent, return a stable id              |
-| `request_human_decision`  | put a decision with options in front of a human; block until answered |
+| `request_human_decision`  | **two-phase.** `open_human_decision` puts a decision in front of a    |
+|                           | human and returns a durable handle without blocking;                 |
+|                           | `resume_human_decision` returns the answer, or `None` if still open  |
 | `record_evidence`         | append an event to the evidence trail (ADR-0003)                     |
 | `report_cost`             | attach a cost sample to the current work item                        |
+
+`request_human_decision` was a single blocking call until M1-10 (ADR-0002, *Amendment*). It
+is two phases because the platforms behind it do not keep a call stack alive while a human
+thinks: a Paperclip agent runs in short heartbeats, and the answer arrives by waking a
+*later run*, not by a function call returning. A handle that only exists in one process's
+memory cannot be resumed by the process that is actually given the answer, so the handle is
+written to the evidence trail and `pending_decisions()` reads it back.
 
 Two of these are genuinely platform-specific and stay abstract: creating a work item and
 putting a decision in front of a human both require reaching an actual orchestration
@@ -23,6 +32,8 @@ definitions, role prompts, gates, and templates may depend on.
 
 from __future__ import annotations
 
+import json
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,9 +42,19 @@ from typing import Any, Sequence
 from delivery import evidence as evidence_mod
 
 
+class BlockingNotSupported(RuntimeError):
+    """Raised when `await_human_decision` is called on an adapter that cannot block.
+
+    Not a convenience error. The whole point of the M1-10 amendment is that an adapter whose
+    platform answers on a later run must not pretend to block, so the blocking helper is
+    refused rather than quietly degraded into a sleep loop — which is exactly what the
+    Paperclip adapter used to do.
+    """
+
+
 @dataclass(frozen=True)
 class DecisionOption:
-    """One choice offered to the human in `request_human_decision`."""
+    """One choice offered to the human in `open_human_decision`."""
 
     id: str
     label: str
@@ -48,15 +69,92 @@ class HumanDecision:
     reason: str | None = None
 
 
+@dataclass(frozen=True)
+class DecisionHandle:
+    """A decision that has been opened and may not be answered yet.
+
+    This is the thing that makes the two-phase split real rather than cosmetic. It carries
+    everything `resume_human_decision` needs — including the option ids, so a resuming
+    process can validate the answer without having to re-state the question — and it round
+    trips through the evidence trail, so the process that resumes a decision need not be the
+    process that opened it.
+    """
+
+    id: str
+    prompt: str
+    option_ids: tuple[str, ...]
+    work_item: str | None = None
+    stage: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "id": self.id,
+            "prompt": self.prompt,
+            "options": list(self.option_ids),
+        }
+        if self.work_item is not None:
+            payload["work_item"] = self.work_item
+        if self.stage is not None:
+            payload["stage"] = self.stage
+        return payload
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> "DecisionHandle":
+        missing = [k for k in ("id", "prompt", "options") if k not in raw]
+        if missing:
+            raise ValueError(f"DecisionHandle.from_dict: missing {', '.join(missing)}")
+        return cls(
+            id=str(raw["id"]),
+            prompt=str(raw["prompt"]),
+            option_ids=tuple(str(o) for o in raw["options"]),
+            work_item=raw.get("work_item"),
+            stage=raw.get("stage"),
+        )
+
+
+def pending_decisions(trail_path: Path) -> list[DecisionHandle]:
+    """Every decision in the trail that was opened and has not been answered.
+
+    A stage runner that paused on a human decision resumes by reading this, not by holding a
+    handle in memory it no longer has. Order is the order they were opened.
+    """
+    if not trail_path.exists():
+        return []
+    opened: dict[str, DecisionHandle] = {}
+    answered: set[str] = set()
+    for line in trail_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        event = json.loads(line)
+        decision = event.get("decision") or {}
+        decision_id = decision.get("id")
+        if not decision_id:
+            continue
+        if event.get("type") == "human.decision_requested":
+            opened.setdefault(str(decision_id), DecisionHandle.from_dict(decision))
+        elif event.get("type") == "human.decision_answered":
+            answered.add(str(decision_id))
+    return [handle for decision_id, handle in opened.items() if decision_id not in answered]
+
+
 class OrchestrationPort(ABC):
-    """Base class for every orchestration adapter. Four operations; no fifth without a new
-    ADR entry (ADR-0002). Subclasses implement `_do_create_work_item` and
-    `_do_request_human_decision`; `record_evidence` and `report_cost` are final here.
+    """Base class for every orchestration adapter. Four operations, one of them two-phase;
+    no fifth operation without a new ADR entry (ADR-0002). Subclasses implement
+    `_do_create_work_item`, `_do_open_human_decision` and `_do_resume_human_decision`;
+    `record_evidence` and `report_cost` are final here.
     """
 
     #: Short, stable identifier for this adapter. Used as `cost.source` in evidence events
     #: and nowhere else — it is not a config value and must not be read from one (ADR-0004).
     name: str
+
+    #: Whether this adapter can honestly hold a call open until a human answers. False by
+    #: default, because the default should be the honest one: most platforms, including
+    #: Paperclip, answer on a later run. An adapter sets this True only if waiting inside
+    #: one process is how its platform actually works (the in-memory fake, and an
+    #: interactive CLI adapter with a person at the keyboard). `await_human_decision`
+    #: refuses to run when it is False.
+    supports_blocking: bool = False
 
     def __init__(self, *, trail_path: Path, project: str, run: str, core_version: str) -> None:
         self._trail_path = trail_path
@@ -81,40 +179,155 @@ class OrchestrationPort(ABC):
     def _do_create_work_item(self, *, title: str, parent: str | None) -> str:
         """Create a unit of work with a parent, return a stable id. Platform-specific."""
 
-    # -- requestHumanDecision -------------------------------------------------------------
+    # -- requestHumanDecision, phase 1: open ----------------------------------------------
 
-    def request_human_decision(
+    def open_human_decision(
         self,
         *,
         prompt: str,
         options: Sequence[DecisionOption],
         work_item: str | None = None,
-    ) -> HumanDecision:
+        stage: str | None = None,
+    ) -> DecisionHandle:
+        """Put a decision in front of a human and return immediately.
+
+        Never blocks, for any adapter. The returned handle is also written to the evidence
+        trail as `human.decision_requested`, which is what lets a different process — a
+        later heartbeat, a resumed run — pick the decision up via `pending_decisions()`.
+        """
+        if not prompt or not prompt.strip():
+            raise ValueError("open_human_decision: prompt is required")
         if not options:
-            raise ValueError("request_human_decision: at least one option is required")
-        target = work_item or self._current_work_item
-        decision = self._do_request_human_decision(prompt=prompt, options=options, work_item=target)
-        valid_ids = {o.id for o in options}
-        if decision.option_id not in valid_ids:
+            raise ValueError("open_human_decision: at least one option is required")
+        option_ids = [o.id for o in options]
+        if any(not o.id or not o.id.strip() for o in options):
+            raise ValueError("open_human_decision: every option needs a non-empty id")
+        if len(set(option_ids)) != len(option_ids):
             raise ValueError(
-                f"request_human_decision: {self.name} adapter returned option_id "
-                f"{decision.option_id!r}, not one of {sorted(valid_ids)}"
+                f"open_human_decision: duplicate option ids {sorted(option_ids)} — the "
+                "answer would be ambiguous"
             )
-        return decision
+
+        target = work_item or self._current_work_item
+        decision_id = self._do_open_human_decision(prompt=prompt, options=options, work_item=target)
+        if not decision_id or not str(decision_id).strip():
+            raise ValueError(f"open_human_decision: {self.name} adapter returned an empty decision id")
+
+        handle = DecisionHandle(
+            id=str(decision_id),
+            prompt=prompt,
+            option_ids=tuple(option_ids),
+            work_item=target,
+            stage=stage,
+        )
+        event: dict[str, Any] = {"type": "human.decision_requested", "decision": handle.to_dict()}
+        if target is not None:
+            event["work_item"] = target
+        if stage is not None:
+            event["stage"] = stage
+        self.record_evidence(event)
+        return handle
 
     @abstractmethod
-    def _do_request_human_decision(
+    def _do_open_human_decision(
         self,
         *,
         prompt: str,
         options: Sequence[DecisionOption],
         work_item: str | None,
-    ) -> HumanDecision:
-        """Put a decision with options in front of a human; block until answered.
+    ) -> str:
+        """Create the decision on the platform and return its stable id. Must not block."""
 
-        See `adapters/paperclip/adapter.py` for the finding on what "block" means when the
-        platform behind this call does not keep a call stack alive between heartbeats.
+    # -- requestHumanDecision, phase 2: resume --------------------------------------------
+
+    def resume_human_decision(self, handle: DecisionHandle) -> HumanDecision | None:
+        """The answer to an open decision, or `None` if the human has not answered yet.
+
+        Safe to call repeatedly, including after the answer has arrived: the
+        `human.decision_answered` event is recorded exactly once per decision. Recording it
+        per call would make the ledger's human-intervention count measure how often the
+        runner polled, which is the same defect shape as the override count that counted
+        apply runs instead of overrides (ADR-0001).
         """
+        decision = self._do_resume_human_decision(handle)
+        if decision is None:
+            return None
+        if decision.option_id not in handle.option_ids:
+            raise ValueError(
+                f"resume_human_decision: {self.name} adapter returned option_id "
+                f"{decision.option_id!r} for decision {handle.id!r}, not one of "
+                f"{sorted(handle.option_ids)}"
+            )
+        if not self._decision_already_answered(handle.id):
+            payload = {**handle.to_dict(), "selected_option_id": decision.option_id}
+            if decision.responder is not None:
+                payload["responder"] = decision.responder
+            event: dict[str, Any] = {"type": "human.decision_answered", "decision": payload}
+            if handle.work_item is not None:
+                event["work_item"] = handle.work_item
+            if handle.stage is not None:
+                event["stage"] = handle.stage
+            if decision.reason is not None:
+                event["reason"] = decision.reason
+            self.record_evidence(event)
+        return decision
+
+    @abstractmethod
+    def _do_resume_human_decision(self, handle: DecisionHandle) -> HumanDecision | None:
+        """The platform's answer to an open decision, or `None` if still open. Must not block."""
+
+    def _decision_already_answered(self, decision_id: str) -> bool:
+        if not self._trail_path.exists():
+            return False
+        for line in self._trail_path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            event = json.loads(line)
+            if event.get("type") != "human.decision_answered":
+                continue
+            if str((event.get("decision") or {}).get("id")) == str(decision_id):
+                return True
+        return False
+
+    # -- requestHumanDecision: the blocking convenience, for adapters that may have one ----
+
+    def await_human_decision(
+        self,
+        *,
+        prompt: str,
+        options: Sequence[DecisionOption],
+        work_item: str | None = None,
+        stage: str | None = None,
+        poll_interval_seconds: float = 0.0,
+        timeout_seconds: float | None = None,
+    ) -> HumanDecision:
+        """Open a decision and wait for the answer in this process.
+
+        Refused unless the adapter sets `supports_blocking = True`. Lifecycle stage runners
+        must not call this even on an adapter that allows it: a runner that blocks is a
+        runner that cannot be resumed, which is the thing the amendment exists to prevent.
+        It is here for the in-memory fake and for an interactive CLI adapter, where waiting
+        in-process is what actually happens.
+        """
+        if not self.supports_blocking:
+            raise BlockingNotSupported(
+                f"await_human_decision: the {self.name} adapter answers decisions on a later "
+                "run, so it cannot block. Use open_human_decision(), return, and resume with "
+                "pending_decisions() + resume_human_decision() on a later run (ADR-0002)."
+            )
+        handle = self.open_human_decision(prompt=prompt, options=options, work_item=work_item, stage=stage)
+        deadline = None if timeout_seconds is None else time.monotonic() + timeout_seconds
+        while True:
+            decision = self.resume_human_decision(handle)
+            if decision is not None:
+                return decision
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError(
+                    f"await_human_decision: decision {handle.id!r} was not answered within "
+                    f"{timeout_seconds}s"
+                )
+            if poll_interval_seconds:
+                time.sleep(poll_interval_seconds)
 
     # -- recordEvidence --------------------------------------------------------------------
 

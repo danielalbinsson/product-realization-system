@@ -1,8 +1,10 @@
 # ADR-0002 — The orchestration port
 
-- **Status:** accepted
+- **Status:** accepted — **amended 2026-10-29 (M1-10)**, see *Amendment: human decisions are
+  two-phase*. The amendment changes one operation's contract; the decision to have a narrow
+  port, and the rest of its shape, stand.
 - **Date:** 2026-10-28
-- **Milestone:** M0
+- **Milestone:** M0 (amended at M1)
 
 ## Context
 
@@ -24,7 +26,7 @@ definition, role prompt, gate, or template may call an orchestration platform di
 | Operation | Contract |
 |---|---|
 | `createWorkItem` | create a unit of work with a parent, return a stable id |
-| `requestHumanDecision` | put a decision with options in front of a human; block until answered |
+| `requestHumanDecision` | put a decision with options in front of a human; ~~block until answered~~ **two-phase since M1-10 — see the amendment below** |
 | `recordEvidence` | append an event to the evidence trail (see ADR-0003) |
 | `reportCost` | attach a cost sample to the current work item |
 
@@ -38,6 +40,92 @@ guess; the port's shape is not knowable until something real has run through it.
 **M2 ships a minimal local/CLI adapter** — files and terminal prompts, no platform — once
 project B has shown which parts of the port were wishful thinking. That adapter is what
 converts "portable" from a claim into a demonstration.
+
+## Amendment: human decisions are two-phase (M1-10, 2026-10-29)
+
+**What was wrong.** `requestHumanDecision` said *block until answered*. The Engineer that
+built the Paperclip adapter at M1-3 reported that it could not honour that, and it was
+right. Paperclip has no call that blocks: an agent runs in short heartbeats, asking a human
+something means saving a decision record and returning control, and the answer arrives by
+**waking a later run**, not by a function call returning. There is no call stack to suspend
+across that gap.
+
+What the adapter shipped instead was a poll loop with a sleep and a one-hour timeout, which
+reproduces "blocks until answered" only for the slice of cases where the human answers
+while that one process happens to still be alive. The Reviewer measured it: up to ~1,800
+HTTP polls holding a thread open for a question a person might answer tomorrow.
+
+The leak is in the port, not the adapter. "Block until answered" is true of a hypothetical
+synchronous platform and of nothing we are going to build against — the M2 local/CLI
+adapter has the same shape the moment the person at the keyboard is not there right now.
+
+**The amended contract.** `requestHumanDecision` is one operation in two phases:
+
+| Phase | Contract |
+|---|---|
+| `open_human_decision` | put the decision in front of a human; return a **durable handle** immediately. Never blocks, for any adapter |
+| `resume_human_decision` | the answer, or `None` if the human has not answered yet. One call, no loop. Never blocks |
+
+Three things make this more than a renaming:
+
+1. **The handle is durable, not in-memory.** `open_human_decision` writes it to the evidence
+   trail as `human.decision_requested`, and `pending_decisions(trail)` reads it back. A
+   handle that only exists in the memory of the process that asked cannot be resumed by the
+   process that is actually handed the answer, which is every process that matters here.
+   This is the whole amendment; the rest is bookkeeping.
+2. **`resume` is idempotent.** It is designed to be called on every later run until the
+   answer arrives, so `human.decision_answered` is recorded exactly once per decision.
+   Recording it per call would make the ledger's human-intervention count measure polling
+   frequency — the same defect shape as the override count that counted `apply` runs
+   instead of overrides (ADR-0001), which this programme has now shipped twice.
+3. **Blocking is refused, not merely discouraged.** `OrchestrationPort.supports_blocking`
+   is `False` by default and `await_human_decision` raises `BlockingNotSupported` unless an
+   adapter opts in. The in-memory fake opts in because it honestly can; the Paperclip
+   adapter does not. A rule that lives only in a docstring is the thing this programme keeps
+   finding out the hard way, so this one is a control.
+
+**Lifecycle consequence, which belongs to the stage runners and is recorded here because
+nothing else exists to record it in yet:** a stage that reaches a human decision point
+**pauses and returns**. It does not wait. Resuming is re-entry on a later run —
+`pending_decisions` → `resume_human_decision` → carry on — not continuation of a suspended
+call. A runner that blocks is a runner that cannot be resumed, which is the thing this
+amendment exists to prevent. Whichever ADR covers the runners should restate this as its
+own decision rather than inherit it by reference.
+
+**Is this a fifth operation?** It is five methods and four operations, and the distinction
+is worth defending rather than asserting: `open` and `resume` are two halves of one
+question put to one human, not two capabilities. Splitting one operation into the two
+phases a platform actually has is the opposite of widening the port — the floor of four is
+there to stop us absorbing Paperclip's model, and this amendment removes an assumption that
+was never Paperclip's to begin with. A genuine fifth operation still needs its own entry.
+
+**Evidence consequence.** Two event types are added to `evidence/schema/event.schema.json`:
+`human.decision_requested` and `human.decision_answered`, correlated by `decision.id`.
+`tools/validate.py` enforces the correlation: an answer with no request is rejected, a
+decision answered twice is rejected, an answer naming an option that was never offered is
+rejected, and requested-with-no-answer is **accepted** because that is what a paused run
+looks like. The asymmetry mirrors `stage.entered`/`stage.exited`.
+
+`human.intervened` keeps its existing meaning and is *not* emitted for these. A decision the
+system was designed to stop and ask for is a `decision_*` pair; `human.intervened` is a
+human stepping in where the system did not ask. ADR-0006 draws that line in policy and
+PRO-9's classifier reads it from `policies/human-decisions.yaml`; this makes the same line
+structural. **The ledger must count an answered decision as a designed-in intervention and
+must not double-count it alongside a `human.intervened` event** — that work lands with the
+stage runners, because until a runner emits one of these no trail contains any.
+
+**On the schema being "fixed at M0".** This is the third additive change to a schema whose
+freeze was supposed to make projects A and B comparable, and two prior findings noted it has
+a history of edits rather than a versioning story. The rule, stated here and to be written
+properly into ADR-0003 at M2: **appending an event type does not bump `schema_version`,
+because a reader that does not know a type skips it. Removing a type, renaming one, or
+adding a required field to an existing one does.** That rule is now in the schema's own
+description.
+
+**What this costs.** Every caller of a human decision gets more complicated: two calls, a
+handle to persist, and a pause the caller has to be able to come back from. That is a real
+price and it is the correct one — the alternative was a contract that one adapter faked and
+the next one would have faked differently.
 
 ## Consequences
 

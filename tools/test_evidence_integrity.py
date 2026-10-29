@@ -240,6 +240,109 @@ def test_reject_stage_entered_with_no_stage() -> None:
     )
 
 
+# ---------------------------------------------------------------------------
+# M1-10: human decisions are two correlated events (ADR-0002 amendment).
+# ---------------------------------------------------------------------------
+
+
+def _decision_line(event_id: str, etype: str, decision: dict, *, stage: str = "release") -> str:
+    import json as _json
+
+    event = {
+        "schema_version": 1,
+        "event_id": event_id,
+        "at": "2026-10-29T12:00:00Z",
+        "project": "pilot-a",
+        "run": "run-1",
+        "type": etype,
+        "stage": stage,
+        "decision": decision,
+    }
+    return _json.dumps(event, sort_keys=True)
+
+
+_ENTERED_RELEASE = (
+    '{"schema_version": 1, "event_id": "evt-enter-release", "at": "2026-10-29T11:59:00Z", '
+    '"project": "pilot-a", "run": "run-1", "type": "stage.entered", "stage": "release"}'
+)
+
+_OPEN_DECISION = {"id": "dec-1", "prompt": "Ship it?", "options": ["yes", "no"]}
+
+
+def test_accept_decision_requested_and_answered() -> None:
+    validator = load_schema("evidence/schema/event.schema.json")
+    lines = [
+        _ENTERED_RELEASE,
+        _decision_line("evt-dec-req", "human.decision_requested", _OPEN_DECISION),
+        _decision_line("evt-dec-ans", "human.decision_answered", {**_OPEN_DECISION, "selected_option_id": "yes"}),
+    ]
+    problems = evidence_problems(lines, "fixtures/trail.jsonl", validator)
+    record(not problems, "accept: a requested decision followed by its answer is valid", str(problems))
+
+
+def test_accept_decision_requested_and_never_answered() -> None:
+    """A decision nobody has answered yet is the normal state of a paused run, not a defect.
+    Same asymmetry as stage.entered with no stage.exited."""
+    validator = load_schema("evidence/schema/event.schema.json")
+    lines = [_ENTERED_RELEASE, _decision_line("evt-dec-req", "human.decision_requested", _OPEN_DECISION)]
+    problems = evidence_problems(lines, "fixtures/trail.jsonl", validator)
+    record(not problems, "accept: a decision opened and not yet answered is valid", str(problems))
+
+
+def test_reject_decision_answered_with_no_request() -> None:
+    validator = load_schema("evidence/schema/event.schema.json")
+    lines = [
+        _ENTERED_RELEASE,
+        _decision_line("evt-dec-ans", "human.decision_answered", {**_OPEN_DECISION, "selected_option_id": "yes"}),
+    ]
+    problems = evidence_problems(lines, "fixtures/trail.jsonl", validator)
+    record(bool(problems), "reject: an answer with no prior request must be flagged", str(problems))
+
+
+def test_reject_decision_answered_twice() -> None:
+    """The double-count the port's own guard prevents, checked again at the trail, because a
+    trail can also be written by hand or by an adapter that bypasses the port."""
+    validator = load_schema("evidence/schema/event.schema.json")
+    answered = {**_OPEN_DECISION, "selected_option_id": "yes"}
+    lines = [
+        _ENTERED_RELEASE,
+        _decision_line("evt-dec-req", "human.decision_requested", _OPEN_DECISION),
+        _decision_line("evt-dec-ans-1", "human.decision_answered", answered),
+        _decision_line("evt-dec-ans-2", "human.decision_answered", answered),
+    ]
+    problems = evidence_problems(lines, "fixtures/trail.jsonl", validator)
+    record(bool(problems), "reject: the same decision answered twice must be flagged", str(problems))
+
+
+def test_reject_decision_answered_with_an_unoffered_option() -> None:
+    validator = load_schema("evidence/schema/event.schema.json")
+    lines = [
+        _ENTERED_RELEASE,
+        _decision_line("evt-dec-req", "human.decision_requested", _OPEN_DECISION),
+        _decision_line("evt-dec-ans", "human.decision_answered", {**_OPEN_DECISION, "selected_option_id": "maybe"}),
+    ]
+    problems = evidence_problems(lines, "fixtures/trail.jsonl", validator)
+    record(bool(problems), "reject: an answer naming an option that was never offered must be flagged", str(problems))
+
+
+def test_reject_decision_requested_for_a_stage_never_entered() -> None:
+    validator = load_schema("evidence/schema/event.schema.json")
+    lines = [_decision_line("evt-dec-req", "human.decision_requested", _OPEN_DECISION, stage="release")]
+    problems = evidence_problems(lines, "fixtures/trail.jsonl", validator)
+    record(bool(problems), "reject: a decision in a stage the trail never entered must be flagged", str(problems))
+
+
+def test_reject_duplicate_decision_id() -> None:
+    validator = load_schema("evidence/schema/event.schema.json")
+    lines = [
+        _ENTERED_RELEASE,
+        _decision_line("evt-dec-req-1", "human.decision_requested", _OPEN_DECISION),
+        _decision_line("evt-dec-req-2", "human.decision_requested", _OPEN_DECISION),
+    ]
+    problems = evidence_problems(lines, "fixtures/trail.jsonl", validator)
+    record(bool(problems), "reject: two decisions sharing one id must be flagged — ids are the correlation key", str(problems))
+
+
 def main() -> int:
     test_reject_non_timestamp_at_field()
     test_reject_gate_evaluated_with_unknown_gate_id()
@@ -249,6 +352,13 @@ def main() -> int:
     test_reject_stage_entered_twice_without_exit()
     test_reject_rework_for_a_stage_never_entered()
     test_reject_stage_entered_with_no_stage()
+    test_accept_decision_requested_and_answered()
+    test_accept_decision_requested_and_never_answered()
+    test_reject_decision_answered_with_no_request()
+    test_reject_decision_answered_twice()
+    test_reject_decision_answered_with_an_unoffered_option()
+    test_reject_decision_requested_for_a_stage_never_entered()
+    test_reject_duplicate_decision_id()
 
     if failures:
         print(f"test_evidence_integrity: {len(failures)} failure(s), {passes} passed\n")
