@@ -1,0 +1,266 @@
+# Where a human is required, where one is optional, and what they are handed to decide with.
+#
+# This file is the machine-readable half of ADR-0006. The reasoning is there; the list is
+# here, so that an intervention can be classified by a program rather than by a reader.
+#
+# The point of writing the intended intervention points down is to make the UNintended ones
+# visible. ADR-0003 makes `human.intervened.reason` the field that answers "what should we
+# automate next" — that only works if a reader can tell a planned approval apart from a
+# human rescuing the system, and both show up on the trail as the same event type.
+#
+# tools/validate.py checks this file against lifecycle/stages.yaml: every stage declaring a
+# human_decision must appear below, and every stage_decision below must exist there.
+
+schema_version: 1
+
+# ---------------------------------------------------------------------------------------
+# 1. Stage decisions — required at a fixed point in the lifecycle.
+#    Declared in lifecycle/stages.yaml as `human_decision`. The stage does not exit until
+#    the decision is answered; this is a stop, not a notification.
+# ---------------------------------------------------------------------------------------
+stage_decisions:
+  - id: approve-measures
+    stage: requirements
+    gate: definition-of-ready
+    required: true
+    requested_via: requestHumanDecision        # the port operation, ADR-0002
+    reason_code: "decision:approve-measures"
+    decides: >-
+      Whether these are the measures the work will be judged against. Everything downstream
+      inherits them: the verification gate counts coverage of the acceptance conditions, and
+      the outcome report reports against the success measures.
+    options: [approve, approve-with-changes, reject]
+    evidence_pack:
+      - artifact: requirements
+      - artifact: success-measures
+      - artifact: problem-brief
+        why: the condition the measures are supposed to move
+      - gate_result: definition-of-ready
+        why: what the system already checked, so the human is not re-reading for typos
+    on_reject: >-
+      Stage re-runs. Record `rework.started` with the reason, so a measure set rejected
+      twice is visible as rework rather than as a slow first attempt.
+    why_a_human: >-
+      An agent can check that a measure has a source, a baseline and a direction. It cannot
+      check that the measure is the one the sponsor actually cares about, and a system
+      optimising a measure nobody wanted is worse than one that asked.
+
+  - id: approve-release
+    stage: release
+    gate: release-readiness
+    required: true
+    configurable: false                        # ADR-0005 — not weakenable by any project
+    requested_via: requestHumanDecision
+    reason_code: "decision:approve-release"
+    decides: >-
+      Whether this change ships. Agents open pull requests; a human merges and deploys.
+    options: [approve, reject]
+    evidence_pack:
+      - artifact: release-note
+      - artifact: test-report
+      - artifact: security-review
+      - gate_result: verification
+      - gate_result: release-readiness
+      - trail_slice: gate.evaluated
+        scope: every blocking gate, on the commit being released
+        why: >-
+          So "all prior gates passed" is something the human can see rather than something
+          they are told.
+      - diff_summary: true
+        why: files changed and scale, against the paths the plan declared
+    on_reject: >-
+      No merge, no deploy. Record `rework.started` on the stage the rejection points at —
+      which is usually not `release`, and recording it there would hide where the defect
+      actually was.
+    why_a_human: >-
+      The one guarantee this system makes unconditionally. The proposition of an
+      agent-operated lifecycle rests on a human holding the decision to ship; if that is
+      negotiable, the system is not what it claims to be (ADR-0005).
+
+# ---------------------------------------------------------------------------------------
+# 2. Policy decisions — required whenever the action is attempted, at any stage.
+#    Sourced from policies/guardrails.yaml `external_actions.require_human_decision`.
+#    These are not lifecycle points: they fire on an action, and an agent that needs one
+#    stops where it stands.
+# ---------------------------------------------------------------------------------------
+policy_decisions:
+  - id: merge-and-ship
+    triggers: [merge_pull_request, deploy_or_release]
+    required: true
+    satisfied_by: approve-release
+    note: >-
+      Not a second decision. These two guardrail actions are the execution of
+      `approve-release`; listing them as their own approval would double-count the single
+      most important human decision in the system and inflate the intervention measure.
+
+  - id: spend-beyond-cap
+    triggers: [spend_beyond_cap]
+    required: true
+    reason_code: "decision:spend-beyond-cap"
+    decides: Whether to continue past the agreed spend.
+    options: [raise-cap, stop]
+    evidence_pack:
+      - ledger_section: cost
+        why: spend so far, and against what shipped
+      - statement: what remains to be done and the estimate to finish
+    why_a_human: Budget is the sponsor's, not the system's.
+
+  - id: access-client-data
+    triggers: [access_client_data]
+    required: true
+    reason_code: "decision:access-client-data"
+    decides: Whether an agent may read data belonging to a real client.
+    options: [permit-scoped, refuse]
+    evidence_pack:
+      - statement: exactly which data, for what purpose, and for how long
+      - statement: what the work would look like without it
+    why_a_human: >-
+      Consent to use someone's data is not a technical property and cannot be inferred from
+      the task.
+
+  - id: external-commitment
+    triggers: [external_commitment]
+    required: true
+    reason_code: "decision:external-commitment"
+    decides: >-
+      Whether to make a commitment outside this programme — a date, a scope promise, a
+      message to a third party.
+    options: [make-commitment, decline]
+    evidence_pack:
+      - statement: the exact wording and the recipient
+      - statement: what the system would have to be true for it to hold
+    why_a_human: An agent cannot be bound by a promise; the person it speaks for can.
+
+  - id: structural-repository-change
+    triggers: [create_repository, change_repository_settings]
+    required: true
+    reason_code: "decision:structural-repository-change"
+    decides: Whether to create or reconfigure a repository.
+    options: [permit, refuse]
+    evidence_pack:
+      - statement: what is created or changed, where, and whether it is reversible
+    why_a_human: >-
+      Structural changes are the ones that cannot be quietly undone. The credential this
+      system runs under deliberately does not hold the permission for them yet (ADR-0004).
+
+# ---------------------------------------------------------------------------------------
+# 3. Optional consultations — a human MAY be invited; the lifecycle proceeds without one.
+#    These exist so that a human appearing here is "expected but not required" rather than
+#    unplanned. Without the list, every one of them would be counted as a system failure.
+# ---------------------------------------------------------------------------------------
+optional_consultations:
+  - id: discovery-evidence
+    stage: discovery
+    reason_code: "consult:discovery-evidence"
+    invite_when: >-
+      The evidence base rests on sources the sponsor owns, or an assumption would be
+      expensive to carry into requirements.
+    evidence_pack:
+      - artifact: problem-brief
+      - artifact: evidence-log
+
+  - id: architecture-approach
+    stage: architecture
+    reason_code: "consult:architecture-approach"
+    invite_when: >-
+      An ADR chooses something hard to reverse, commits to a dependency, or decides
+      something the sponsor has an opinion about.
+    evidence_pack:
+      - artifact: adr
+      - artifact: plan
+    becomes_required_when: >-
+      The decision would be expensive to reverse after release. This is a judgement the
+      architect makes and records; if M1 shows it is being made the same way every time,
+      the condition is a candidate for promotion to a stage decision in M2.
+
+  - id: outcome-interpretation
+    stage: outcomes
+    reason_code: "consult:outcome-interpretation"
+    invite_when: >-
+      A measure moved in a direction the report cannot explain, or the honest next intake is
+      "stop".
+    evidence_pack:
+      - artifact: outcome-report
+
+# ---------------------------------------------------------------------------------------
+# 4. The intervention taxonomy.
+#    Every human.intervened event's `reason` starts with one of the codes above, or with an
+#    `unplanned:` category below. The ledger counts by prefix; a human reads what follows it.
+# ---------------------------------------------------------------------------------------
+intervention_reason:
+  format: "<code> — <free text>"
+  codes:
+    planned: "decision:<decision-id>"
+    expected: "consult:<consultation-id>"
+    unplanned: "unplanned:<category>"
+  rules:
+    - The prefix is a classification; the free text after the em dash is for a human and is
+      never parsed.
+    - An unprefixed reason is legal and is counted as `unplanned:uncategorised`. The trail
+      is append-only, so a convention introduced later cannot be applied retroactively, and
+      refusing the event would lose the intervention entirely.
+    - A planned code may only be used for the decision it names. An approval recorded under
+      the wrong code is worse than an unclassified one.
+
+  # These are the automation backlog, in priority order of what they tell us. Each category
+  # exists because the response to it differs; a category whose response is the same as
+  # another's should be merged rather than kept for tidiness.
+  unplanned_categories:
+    - id: gate-false-positive
+      means: A gate passed something a human then caught.
+      tells_us: The gate's criteria are wrong or unenforced. This is a defect escape.
+      response: Strengthen or add a criterion in gates/, with the case as the test.
+      severity: highest
+
+    - id: gate-false-negative
+      means: A gate failed something that was in fact fine, and a human had to override it.
+      tells_us: The criterion is miscalibrated, or its method is guessing.
+      response: Narrow the criterion, or change its method to one that can actually decide.
+      severity: high
+
+    - id: quality-rejection
+      means: A human rejected agent output on quality grounds outside a declared gate.
+      tells_us: A standard is being applied that no gate or template encodes.
+      response: Encode it — usually a template section, sometimes a new criterion.
+      severity: high
+
+    - id: ambiguous-input
+      means: A stage could not proceed because a prior stage's artifact was insufficient.
+      tells_us: The upstream template or gate let something incomplete through.
+      response: Tighten the upstream template, not the downstream prompt.
+      severity: high
+
+    - id: missing-capability
+      means: The system could not do something, and a human did it by hand.
+      tells_us: A real gap in the system's reach.
+      response: Build it, or record it as out of scope with the cost of the manual step.
+      severity: medium
+
+    - id: tooling-failure
+      means: CI, the forge, a credential or the platform failed and needed a human.
+      tells_us: Operational fragility, not a design error.
+      response: Retry logic, a clearer failure, or a recorded constraint. Rarely a redesign.
+      severity: medium
+
+    - id: policy-escalation
+      means: A guardrail fired on an action not listed in `policy_decisions` above.
+      tells_us: The guardrail list is incomplete.
+      response: Add the action to policies/guardrails.yaml and a decision here.
+      severity: medium
+
+    - id: scope-change
+      means: A human changed the goal mid-flight.
+      tells_us: Nothing about the system. This is the work being work.
+      response: >-
+        None. Counted separately precisely so it does not inflate the measures above — a
+        system judged on interventions it could never have avoided gets optimised against
+        the wrong thing.
+      severity: none
+
+    - id: uncategorised
+      means: The reason carries no recognised prefix.
+      tells_us: >-
+        Either the taxonomy is missing a case or the convention was not followed. A rising
+        count here is a finding about this file, not about the system it describes.
+      response: Read the free text and either categorise it or add a category.
+      severity: review

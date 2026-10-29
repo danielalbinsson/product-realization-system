@@ -40,6 +40,9 @@ jobs:
       - name: core_version accepts SemVer-with-prerelease and rejects malformed versions
         run: python tools/test_core_version.py
 
+      - name: Declared roles, templates, gates and decisions exist and agree (ADR-0006)
+        run: python tools/test_content.py
+
       - name: delivery apply installs cleanly and refuses what it must refuse (ADR-0001)
         run: python tools/test_apply.py
 
@@ -54,7 +57,8 @@ jobs:
             docs/adr/0002-orchestration-port.md \
             docs/adr/0003-evidence-trail.md \
             docs/adr/0004-no-hardcoded-identity.md \
-            docs/adr/0005-release-decision-is-non-configurable.md
+            docs/adr/0005-release-decision-is-non-configurable.md \
+            docs/adr/0006-human-decision-points.md
           do
             if [ ! -f "$adr" ]; then
               echo "missing ADR: $adr"

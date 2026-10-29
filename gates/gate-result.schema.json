@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://product-realization.dev/schemas/gate-result/1",
+  "title": "Gate result",
+  "description": "One evaluation of one gate: a verdict per criterion plus the rolled-up outcome. Written to .delivery/artifacts/gates/<stage>-<gate>.json and referenced by digest from the gate.evaluated event on the evidence trail. The event schema is fixed at M0 and cannot carry per-criterion verdicts inline (ADR-0003); this file is where they live.",
+  "type": "object",
+  "required": ["schema_version", "gate", "stage", "at", "outcome", "criteria"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": 1 },
+    "gate": {
+      "type": "string",
+      "description": "Gate id. Must match a file in gates/ and the gate declared on this stage in lifecycle/stages.yaml."
+    },
+    "stage": {
+      "type": "string",
+      "enum": ["discovery", "requirements", "architecture", "implementation", "verification", "release", "outcomes"]
+    },
+    "at": { "type": "string", "format": "date-time", "description": "RFC 3339 UTC. When the gate was evaluated." },
+    "commit": {
+      "type": "string",
+      "description": "Head SHA the gate was evaluated against, where the gate reads code or CI. A gate result with no commit cannot later be shown to apply to the thing that shipped.",
+      "pattern": "^[0-9a-f]{7,40}$"
+    },
+    "blocking": {
+      "type": "boolean",
+      "description": "Whether this gate blocked, as resolved for this project — the core gate file's value with .delivery/config.yaml overlaid (delivery/stages.py effective_gate), never the gate file read on its own. Recorded with the result so the trail is readable without the config that produced it, and checked against that resolution: the roll-up differs between the two columns, so a result that disagrees here is not cosmetically wrong."
+    },
+    "evaluated_by": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["agent", "human", "system"] },
+        "role": { "type": "string", "description": "Role id from roles/." }
+      }
+    },
+    "outcome": {
+      "type": "string",
+      "enum": ["pass", "fail", "skipped", "blocked"],
+      "description": "The roll-up, computed in delivery/gates.py — never chosen. Any fail -> fail; else any blocked -> blocked; else any skipped -> blocked on a blocking gate and skipped on an advisory one; else pass. A skipped criterion never produces pass: a gate that could not evaluate a criterion has not been passed, it has been left unfinished. The same value goes on the gate.evaluated event, so the two can be cross-checked."
+    },
+    "criteria": {
+      "type": "array",
+      "minItems": 1,
+      "description": "One entry per criterion the gate file declares. Omitting a criterion is not a way to pass it.",
+      "items": {
+        "type": "object",
+        "required": ["id", "verdict"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "description": "Criterion id from the gate file. Must exist there." },
+          "verdict": { "type": "string", "enum": ["pass", "fail", "skipped", "blocked"] },
+          "note": {
+            "type": "string",
+            "description": "Why. Required for any verdict other than pass — an unexplained fail cannot be acted on and an unexplained skip cannot be reviewed."
+          },
+          "evidence": {
+            "type": "array",
+            "description": "Repo-relative paths, artifact ids, or anchors the verdict was read from. Never an absolute path or a URL with an owner in it (ADR-0004).",
+            "items": { "type": "string" }
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": { "verdict": { "enum": ["fail", "skipped", "blocked"] } },
+              "required": ["verdict"]
+            },
+            "then": { "required": ["note"] }
+          }
+        ]
+      }
+    }
+  }
+}

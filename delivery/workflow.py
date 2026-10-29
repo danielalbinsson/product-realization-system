@@ -10,8 +10,9 @@ not exist.
 
 What this does not attempt: mapping `ci.runtime` (a free-form string like `node-22`) to a
 concrete `actions/setup-*` step. `config/config.schema.json` does not constrain `runtime` to
-a known set, and `gates/` (CI workflow templates) does not exist yet in the core — see the
-gap noted in this PR's description. `ci.install` is assumed self-sufficient on `ubuntu-latest`.
+a known set, and there is no CI workflow template in the core to resolve it against —
+`gates/` now holds each gate's criteria, not workflow fragments. `ci.install` is assumed
+self-sufficient on `ubuntu-latest`.
 """
 
 from __future__ import annotations
@@ -65,7 +66,7 @@ def render(config: dict[str, Any], resolved_stages: list[dict[str, Any]]) -> str
         },
     }
 
-    body = yaml.safe_dump(workflow, sort_keys=False, default_flow_style=False)
+    body = yaml.safe_dump(workflow, sort_keys=False, default_flow_style=False, allow_unicode=True)
     body = body.replace("pull_request: null", "pull_request:").replace("workflow_dispatch: null", "workflow_dispatch:")
     if not body.endswith("\n"):
         body += "\n"

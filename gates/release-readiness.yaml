@@ -1,0 +1,75 @@
+# Gate: release readiness — the release stage's exit condition.
+#
+# This gate is blocking and cannot be made advisory, in the core or in any project's
+# configuration (ADR-0005). Clearing it does not release anything: it assembles the evidence
+# pack for the `approve-release` human decision, and a human merges and ships.
+#
+# The two tunables below are not invented here. tests/release-gate/accept-release-thresholds-tuned.yaml
+# has configured both since M0, against a gate that declared no knobs and read none of them.
+# Declaring them is what turns that fixture from a schema exercise into a connected setting.
+
+schema_version: 1
+id: release-readiness
+stage: release
+kind: checklist
+blocking: true
+
+evaluates: [pull-request, test-report, security-review, release-note]
+tunable:
+  - key: require_rollback_plan
+    type: boolean
+    default: true
+    description: >-
+      Whether a named rollback path is required. Default true. A project sets this false
+      only where rollback is structurally meaningless — a one-way data migration, a first
+      deployment with nothing to roll back to — and the release note says which.
+  - key: max_open_security_findings
+    type: integer
+    default: 0
+    description: >-
+      How many unresolved findings from the security review may be open at release. Zero is
+      the default. Above zero, each open finding must carry an accepted-risk note naming who
+      accepted it; this knob buys an explicit decision, not silence.
+
+criteria:
+  - id: prior-gates-passed-on-commit
+    statement: All prior gates passed on the commit being released.
+    method: agent_judgement
+    reads:
+      - artifact: pull-request
+    fails_when: >-
+      A gate result on the trail refers to a different commit than the one being released,
+      or a blocking gate has no `gate.evaluated` event at all for this change. Gates passing
+      on an earlier commit of the same branch is the common version of this failure and the
+      easiest to miss.
+
+  - id: rollback-path-named
+    statement: A rollback path is named.
+    method: agent_judgement
+    reads:
+      - artifact: release-note
+        section: Rollback
+    fails_when: >-
+      `require_rollback_plan` is true and the release note names no way back — or names one
+      that has never been exercised and does not say so.
+
+  - id: open-security-findings-within-limit
+    statement: Unresolved security findings are within the configured limit, each with an accepted-risk note.
+    method: agent_judgement
+    reads:
+      - artifact: security-review
+        section: Findings
+    fails_when: >-
+      More than `max_open_security_findings` findings are open, or an open finding has no
+      named human who accepted the risk.
+
+  - id: release-note-states-user-visible-change
+    statement: The release note states user-visible change.
+    method: agent_judgement
+    reads:
+      - artifact: release-note
+        section: What changed for users
+    fails_when: >-
+      The note describes the implementation rather than the change in what someone can now
+      do. "Nothing user-visible" is a valid answer for internal work and must be stated as
+      one rather than left for the reader to infer.
