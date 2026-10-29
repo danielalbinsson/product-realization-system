@@ -26,6 +26,13 @@ class FakeAdapter(OrchestrationPort):
     #: *not* being able to block has to be tested against something else (ADR-0002).
     _supports_blocking = True
 
+    #: False, deliberately, and for the same reason `_do_open_human_decision` below mints a
+    #: fresh id on every call: this adapter stands in for a platform with no idempotency
+    #: mechanism of its own, so it must not declare a guarantee it does not back with
+    #: behaviour. Declaring True here would hide the crash-window gap (PRO-19 finding 3) that
+    #: `OrchestrationPort.idempotent_request_key` exists to make visible instead of assumed.
+    _idempotent_request_key = False
+
     def __init__(
         self,
         *,

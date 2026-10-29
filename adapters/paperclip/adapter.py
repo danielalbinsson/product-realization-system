@@ -27,6 +27,14 @@ class PaperclipAdapter(OrchestrationPort):
     #: what this adapter did before the M1-10 amendment, and what the M1-3 finding was about.
     _supports_blocking = False
 
+    #: True: the transport derives the interaction's `idempotencyKey` deterministically from
+    #: `request_key` (and `issue_id`) — see transport.py's "Decision-attempt identity" section
+    #: — so two calls to `_do_open_human_decision` with the same `request_key` resolve to one
+    #: platform decision rather than minting two. That is what closes the crash window between
+    #: a successful platform call and the trail append (PRO-19 finding 3): a retry that reopens
+    #: after a crash in that window lands on the same interaction instead of orphaning it.
+    _idempotent_request_key = True
+
     def __init__(
         self,
         *,

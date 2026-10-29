@@ -59,6 +59,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tools/test_decision_request_key.py
 
+      - name: A corrupt trail line stops the decision hot path instead of being read as clean, and crash recovery matches what each adapter declares (ADR-0002, PRO-19)
+        if: ${{ !cancelled() }}
+        run: python tools/test_decision_trail_robustness.py
+
       - name: The containment check rejects and accepts correctly (ADR-0002)
         if: ${{ !cancelled() }}
         run: python tools/test_containment.py

@@ -134,11 +134,60 @@ Three properties this has to hold, and does:
   the same check before it returns. The cost of raising there is a decision already opened on
   the platform with no request event behind it — one stray card a human can ignore, against an
   answer recorded as the answer to a question it was not given.
+- **The whole context is identity, not just the words (PRO-19).** `work_item` and `stage` are
+  written to the handle exactly like `prompt` and `option_ids` are, and a key reused across two
+  different work items or stages is the same caller mistake as a key reused across two
+  different questions — `approve-release:attempt-1` naming two different releases, say, because
+  the caller forgot to fold the commit into the key. The collision check compares all four
+  fields, work item and stage included, against the *resolved* work item (`work_item or
+  self._current_work_item`), because that is what is actually recorded on the handle. The
+  comparison is exact, which settles a case worth stating rather than leaving implicit: a retry
+  that omits `stage` when the recorded attempt had one is a mismatch, not a match with a
+  wildcard — a caller that cannot repeat its own context has not shown it is replaying the same
+  attempt.
 
 **Choosing the key belongs to the caller**, and to the caller's own notion of what makes an
 attempt distinct — for `approve-release` that is the commit being released and the rework
 cycle, never the sentence put to the human. `policies/human-decisions.yaml` carries that
 guidance per decision point, so it is not left to each role prompt to invent.
+
+### Decision-attempt crash recovery: `idempotent_request_key` (PRO-19, 2026-10-29)
+
+The trail check above protects a *request event* from being duplicated. It does not protect
+the *platform decision* itself from being duplicated, and an earlier version of this document
+claimed it did — that claim is withdrawn here, because the gap it hid is real: `open_human_
+decision` calls the adapter, the adapter succeeds in creating a decision on the platform, and
+only then does the port append `human.decision_requested` to the trail. A crash in that window
+— the process killed, the machine lost — leaves a real decision on the platform with nothing
+in the trail recording it. A retry calls `recorded_request`, correctly finds nothing, and calls
+the adapter again. Whether that is safe depends entirely on the platform, not on anything the
+port does:
+
+- If the platform deduplicates on `request_key`, the second call resolves to the *same*
+  decision. The window closes without the port's help — this is what the Paperclip transport's
+  deterministic `idempotencyKey` (derived from `request_key` and the issue id) gives it.
+- If it does not, the second call mints a second, unrelated decision and orphans the first. If
+  a human had already answered the orphan, that answer is lost, unrecoverably, and the trail
+  that results still validates clean — nothing about it looks wrong.
+
+So this is a capability an adapter must *state*, not one the port may assume: `OrchestrationPort
+.idempotent_request_key` (backed by the class attribute `_idempotent_request_key`, same shape as
+`supports_blocking`/`_supports_blocking`) is `False` by default, and an adapter sets it `True`
+only if its platform actually guarantees dedup on `request_key`. `PaperclipAdapter` sets it
+`True` for the reason above. `FakeAdapter` deliberately leaves it `False` — it stands in for a
+platform with no idempotency mechanism at all, the weakest thing the port has to hold against,
+and a fake that deduped here would hide a port that did not (the same reason `FakeAdapter`
+mints a fresh decision id on every `_do_open_human_decision` call rather than keying off
+`request_key`).
+
+**Binding for the M2 local/CLI adapter**, since this is the ADR that commits to building it and
+no later document is guaranteed to be read first: it must either (a) declare
+`_idempotent_request_key = True` and back that with an actual dedup mechanism — for an adapter
+whose "platform" is the local filesystem, this plausibly means keying a decision file's name
+off `request_key` so creating it twice is a no-op — or (b) leave it `False` and accept that a
+crash between its platform call and the trail append can orphan a decision. Shipping it with
+no dedup mechanism *and* `True` is the one combination that is not acceptable, because it is
+the one that claims a guarantee it does not hold.
 
 **Lifecycle consequence, which belongs to the stage runners and is recorded here because
 nothing else exists to record it in yet:** a stage that reaches a human decision point

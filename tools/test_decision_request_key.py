@@ -99,14 +99,23 @@ _ENTER_RELEASE = """
 adapter().record_evidence({"type": "stage.entered", "stage": "release"})
 """
 
-def _open_run(trail: Path, request_key: str, *, prompt: str | None = None) -> str:
+def _open_run(
+    trail: Path,
+    request_key: str,
+    *,
+    prompt: str | None = None,
+    work_item: str | None = None,
+    stage: str | None = "release",
+) -> str:
     prompt_line = f"PROMPT = {prompt!r}\n" if prompt is not None else ""
+    stage_arg = f", stage={stage!r}" if stage is not None else ""
+    work_item_arg = f", work_item={work_item!r}" if work_item is not None else ""
     return run(
         trail,
         prompt_line
         + f"""
 print(adapter().open_human_decision(
-    request_key={request_key!r}, prompt=PROMPT, options=OPTIONS, stage="release",
+    request_key={request_key!r}, prompt=PROMPT, options=OPTIONS{stage_arg}{work_item_arg},
 ).id)
 """,
     )
@@ -336,6 +345,206 @@ def case_the_same_attempt_reworded_is_still_the_same_attempt() -> None:
 
 
 # ---------------------------------------------------------------------------
+# PRO-19 finding 1: retry identity is the whole context, not just the words. `prompt` and
+# `option_ids` were already checked; `work_item` and `stage` are written to the same handle
+# and were not. PRO-19's reproduction is exactly this: `approve-release:attempt-1` reused
+# across two different release commits because a caller forgot to parameterize the key, with
+# identical wording both times — which the pre-fix check waved straight through.
+# ---------------------------------------------------------------------------
+
+
+def case_retry_with_mismatched_work_item_is_refused() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        trail = Path(tmp) / "trail.jsonl"
+        run(trail, _ENTER_RELEASE)
+        key = "approve-release:attempt-1"  # the caller's mistake: not parameterized by commit
+
+        first_id = _open_run(trail, key, work_item="release-work-item-COMMIT-AAA")
+        try:
+            second = _open_run(trail, key, work_item="release-work-item-COMMIT-BBB")
+            record(
+                False,
+                "work-item-mismatch: reopening one key under a different work_item must be "
+                "refused, even though the words are identical",
+                f"it returned {second!r}",
+            )
+        except AssertionError as exc:
+            record(
+                "request_key" in str(exc) and "different decision" in str(exc),
+                "work-item-mismatch: refusal names the key",
+                str(exc)[-400:],
+            )
+        record(
+            len(_events(trail, "human.decision_requested")) == 1,
+            "work-item-mismatch: the refused reopen records nothing",
+        )
+        record(first_id, "work-item-mismatch: the original attempt is untouched")
+
+
+def case_retry_with_mismatched_stage_is_refused() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        trail = Path(tmp) / "trail.jsonl"
+        run(trail, _ENTER_RELEASE)
+        key = "approve-release:attempt-1"
+
+        first_id = _open_run(trail, key, stage="release")
+        try:
+            second = _open_run(trail, key, stage="verification")
+            record(
+                False,
+                "stage-mismatch: reopening one key under a different stage must be refused",
+                f"it returned {second!r}",
+            )
+        except AssertionError as exc:
+            record(
+                "request_key" in str(exc) and "different decision" in str(exc),
+                "stage-mismatch: refusal names the key",
+                str(exc)[-400:],
+            )
+        record(
+            len(_events(trail, "human.decision_requested")) == 1,
+            "stage-mismatch: the refused reopen records nothing",
+        )
+        record(first_id, "stage-mismatch: the original attempt is untouched")
+
+
+def case_retry_omitting_a_previously_recorded_stage_is_refused() -> None:
+    """The explicit decision PRO-19 asked be written down rather than inferred: a retry that
+    omits `stage` when the recorded attempt had one is a mismatch under exact comparison, not
+    an accepted 'unspecified, so skip the check'. A caller that cannot repeat its own context
+    has not demonstrated it is the same attempt."""
+    with tempfile.TemporaryDirectory() as tmp:
+        trail = Path(tmp) / "trail.jsonl"
+        run(trail, _ENTER_RELEASE)
+        key = "approve-release:attempt-1"
+
+        first_id = _open_run(trail, key, stage="release")
+        try:
+            second = _open_run(trail, key, stage=None)
+            record(
+                False,
+                "omitted-stage: retrying with no stage when the recorded attempt had one must "
+                "be refused, not silently accepted as a match",
+                f"it returned {second!r}",
+            )
+        except AssertionError as exc:
+            record(
+                "request_key" in str(exc) and "different decision" in str(exc),
+                "omitted-stage: refusal names the key",
+                str(exc)[-400:],
+            )
+        record(
+            len(_events(trail, "human.decision_requested")) == 1,
+            "omitted-stage: the refused reopen records nothing",
+        )
+        record(first_id, "omitted-stage: the original attempt is untouched")
+
+
+def case_retry_with_matching_work_item_and_stage_converges() -> None:
+    """The accept case alongside the three refusals above: repeating the same context, not just
+    the same words, still converges on one handle and one request event."""
+    with tempfile.TemporaryDirectory() as tmp:
+        trail = Path(tmp) / "trail.jsonl"
+        run(trail, _ENTER_RELEASE)
+        key = "approve-release:commit-aaa:attempt-1"
+
+        ids = [
+            _open_run(trail, key, work_item="release-work-item-COMMIT-AAA", stage="release")
+            for _ in range(3)
+        ]
+        record(
+            len(set(ids)) == 1 and all(ids),
+            "matching-context: three opens repeating the same work_item and stage still "
+            "converge on one handle",
+            f"got {sorted(set(ids))}",
+        )
+        record(
+            len(_events(trail, "human.decision_requested")) == 1,
+            "matching-context: and record exactly one request",
+        )
+        record(not _trail_problems(trail), "matching-context: the trail stays valid", str(_trail_problems(trail)))
+
+
+def case_concurrent_opens_of_one_key_with_mismatched_context_are_refused() -> None:
+    """The concurrent shape of finding 1: two runs racing one key whose collision is in
+    `work_item` or `stage`, with the prompt and options held identical throughout — the
+    collision the pre-fix check could not see at all, sequential or concurrent, because it
+    never looked at either field.
+
+    Same device as `case_concurrent_opens_of_one_key_asking_different_things_are_refused`:
+    `slow_lookup` widens the check-then-append window so both callers are guaranteed to reach
+    `_do_open_human_decision` before either appends, and `platform_opens == 2` is asserted so a
+    timing change can't silently turn this into a second test of the fast path."""
+    from adapters.fake.adapter import FakeAdapter
+    from delivery.orchestration.port import DecisionOption
+
+    prompt = "Approve the release?"
+    options = [DecisionOption(id="approve", label="Approve"), DecisionOption(id="reject", label="Reject")]
+    key = "approve-release:attempt-1"
+
+    arrangements: list[tuple[str, list[tuple[str | None, str | None]]]] = [
+        (
+            "work_item",
+            [("release-work-item-COMMIT-AAA", "release"), ("release-work-item-COMMIT-BBB", "release")],
+        ),
+        ("stage", [(None, "release"), (None, "verification")]),
+    ]
+
+    for label, contexts in arrangements:
+        with tempfile.TemporaryDirectory() as tmp:
+            trail = Path(tmp) / "trail.jsonl"
+            setup = FakeAdapter(trail_path=trail)
+            # Enter every stage either racing caller names, not just the first: which caller
+            # wins the append race is genuine thread-scheduling nondeterminism (that is the
+            # point of the race), so whichever context ends up recorded must still be one the
+            # trail has a prior stage.entered for — otherwise this case would flake on a
+            # schema complaint that has nothing to do with the collision under test.
+            for stage in {s for _, s in contexts if s is not None}:
+                setup.record_evidence({"type": "stage.entered", "stage": stage})
+
+            handles, errors, platform_opens = _race_two_opens(
+                trail, key, [(prompt, options), (prompt, options)], contexts=contexts
+            )
+
+            record(
+                platform_opens == 2,
+                f"race/{label}: both runs opened on the platform, so the loser took the "
+                "reconciliation path and not the retry fast path",
+                f"{platform_opens} platform open(s)",
+            )
+            requested = _events(trail, "human.decision_requested")
+            record(
+                len(requested) == 1,
+                f"race/{label}: one attempt, one human.decision_requested",
+                f"got {len(requested)}: {[e['decision']['id'] for e in requested]}",
+            )
+
+            survivors = [h for h in handles if h is not None]
+            refused = [e for e in errors if e is not None]
+            record(
+                len(survivors) == 1 and len(refused) == 1,
+                f"race/{label}: exactly one caller gets the decision and the other is refused",
+                f"handles={handles!r} errors={errors!r}",
+            )
+            if refused:
+                message = str(refused[0])
+                record(
+                    isinstance(refused[0], ValueError) and key in message and "different decision" in message,
+                    f"race/{label}: the refusal names the key, not a bare race error and not silence",
+                    f"{type(refused[0]).__name__}: {message[-300:]}",
+                )
+            if survivors and requested:
+                record(
+                    requested[0]["decision"]["id"] == survivors[0].id,
+                    f"race/{label}: the single request event belongs to the caller that was not "
+                    "refused",
+                    f"recorded {requested[0]['decision']['id']!r}, survivor {survivors[0].id!r}",
+                )
+
+            record(not _trail_problems(trail), f"race/{label}: the trail stays valid", str(_trail_problems(trail)))
+
+
+# ---------------------------------------------------------------------------
 # 4. Both paths leave a valid evidence trail — asserted above per case, and once more here
 #    against the two sequences side by side, because "valid" is the property a reviewer of
 #    this programme's evidence actually depends on.
@@ -464,7 +673,10 @@ def case_concurrent_opens_of_one_attempt_record_one_request() -> None:
 
 
 def _race_two_opens(
-    trail: Path, key: str, asks: list[tuple[str, list[Any]]]
+    trail: Path,
+    key: str,
+    asks: list[tuple[str, list[Any]]],
+    contexts: list[tuple[str | None, str | None]] | None = None,
 ) -> tuple[list[Any], list[BaseException | None], int]:
     """Open one request key from two threads at once. Returns (handles, errors, platform opens).
 
@@ -474,12 +686,20 @@ def _race_two_opens(
     reconciliation path. The platform-open count is returned so the caller can *assert* that
     guarantee held rather than assume it — if both calls ever resolved on the retry fast path
     instead, the count would be 1 and the case would be quietly testing nothing.
+
+    `contexts` is `(work_item, stage)` per caller, defaulting to `(None, "release")` for every
+    caller — what every prior caller of this helper implicitly asked for. PRO-19 finding 1's
+    concurrent case uses it to put the collision in `work_item` or `stage` instead of in the
+    words, which the original two-tuple shape (prompt, options) had no room to express.
     """
     import threading
     import time
 
     from adapters.fake.adapter import FakeAdapter
     from delivery.orchestration import port as port_mod
+
+    if contexts is None:
+        contexts = [(None, "release")] * len(asks)
 
     opens: list[str] = []
     counter_lock = threading.Lock()
@@ -502,10 +722,11 @@ def _race_two_opens(
 
     def open_it(idx: int) -> None:
         prompt, options = asks[idx]
+        work_item, stage = contexts[idx]
         adapter = CountingFake(trail_path=trail, decide=lambda p, o: None)
         try:
             handles[idx] = adapter.open_human_decision(
-                request_key=key, prompt=prompt, options=options, stage="release"
+                request_key=key, prompt=prompt, options=options, work_item=work_item, stage=stage
             )
         except Exception as exc:  # noqa: BLE001 — the refusal is the thing under test
             errors[idx] = exc
@@ -630,6 +851,11 @@ CASES = [
     case_retry_after_the_answer_still_resolves_to_the_same_decision,
     case_a_new_attempt_with_identical_wording_requires_a_fresh_answer,
     case_the_same_attempt_reworded_is_still_the_same_attempt,
+    case_retry_with_mismatched_work_item_is_refused,
+    case_retry_with_mismatched_stage_is_refused,
+    case_retry_omitting_a_previously_recorded_stage_is_refused,
+    case_retry_with_matching_work_item_and_stage_converges,
+    case_concurrent_opens_of_one_key_with_mismatched_context_are_refused,
     case_both_paths_validate_as_evidence,
 ]
 

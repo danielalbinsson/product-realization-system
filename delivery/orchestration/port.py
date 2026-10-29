@@ -69,9 +69,54 @@ import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Iterator, Sequence
 
 from delivery import evidence as evidence_mod
+
+
+class CorruptEvidenceTrail(RuntimeError):
+    """Raised when a line in the evidence trail cannot be parsed as JSON (PRO-19 finding 2).
+
+    Every scan a decision call depends on — `pending_decisions`, `recorded_request`, and
+    `_decision_already_answered` — raises this on the first unreadable line rather than
+    skipping it, because skipping is the wrong fix here specifically even though
+    `tools/validate.py`'s `evidence_problems` does exactly that and gets away with it.
+    `validate.py` is an audit: it reports every problem it can find and keeps going, which is
+    the right behaviour for a tool whose job is to list what is wrong. This code instead
+    answers "has a human been asked?" and "did they answer?", and skipping a damaged
+    `human.decision_requested` line would make a retry look new (opening a duplicate decision)
+    while skipping a damaged `human.decision_answered` line would make an answered decision
+    look pending (asking again) — both are the silent-wrong-answer failure this whole area of
+    the port exists to prevent, and both would leave a trail that still validates clean.
+
+    So a line that cannot be read must never be reported as "no such attempt" or "not yet
+    answered" — it must stop the call cold with something an operator can act on: which trail,
+    which line. `tools/validate.py` is the tool to reach for next, to find every other problem
+    the trail might have.
+    """
+
+
+def _read_trail_lines(trail_path: Path) -> Iterator[dict[str, Any]]:
+    """Yield every non-blank line of `trail_path`, parsed as JSON, in order.
+
+    Raises `CorruptEvidenceTrail` naming the trail and the 1-indexed line number on the first
+    line that is not valid JSON, instead of skipping it — see `CorruptEvidenceTrail` for why a
+    decision scan cannot afford the lenient behaviour `tools/validate.py` uses.
+    """
+    for lineno, line in enumerate(trail_path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            yield json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise CorruptEvidenceTrail(
+                f"{trail_path}: line {lineno} is not valid JSON ({exc}) — the evidence trail "
+                "cannot be scanned past this point, so whether any decision recorded at or "
+                "after this line was requested or has an answer is unknowable from here, and "
+                "must not be read as a clean no-such-attempt or still-pending result. Fix or "
+                "remove the line before retrying; tools/validate.py can help locate every "
+                "problem in the trail, not just this one."
+            ) from exc
 
 
 class BlockingNotSupported(RuntimeError):
@@ -157,15 +202,15 @@ def pending_decisions(trail_path: Path) -> list[DecisionHandle]:
 
     A stage runner that paused on a human decision resumes by reading this, not by holding a
     handle in memory it no longer has. Order is the order they were opened.
+
+    Raises `CorruptEvidenceTrail` if a line cannot be parsed — see that class's docstring for
+    why this does not skip the line and carry on (PRO-19 finding 2).
     """
     if not trail_path.exists():
         return []
     opened: dict[str, DecisionHandle] = {}
     answered: set[str] = set()
-    for line in trail_path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        event = json.loads(line)
+    for event in _read_trail_lines(trail_path):
         decision = event.get("decision") or {}
         decision_id = decision.get("id")
         if not decision_id:
@@ -185,13 +230,14 @@ def recorded_request(trail_path: Path, request_key: str) -> DecisionHandle | Non
     attempts are included deliberately: a retry of an answered attempt must still resolve to
     the same handle, and the `None` case has to mean "never opened" rather than "opened and
     since settled", or every rediscovered retry would open a duplicate (PRO-18).
+
+    Raises `CorruptEvidenceTrail` if a line cannot be parsed, rather than returning `None` —
+    `None` means "never opened", and a line this call cannot read is not evidence of that
+    (PRO-19 finding 2).
     """
     if not trail_path.exists():
         return None
-    for line in trail_path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        event = json.loads(line)
+    for event in _read_trail_lines(trail_path):
         if event.get("type") != "human.decision_requested":
             continue
         decision = event.get("decision") or {}
@@ -232,6 +278,42 @@ class OrchestrationPort(ABC):
         `_supports_blocking = True`, not by overriding this property.
         """
         return type(self)._supports_blocking
+
+    #: Whether this adapter's platform deduplicates `open_human_decision` on `request_key` —
+    #: whether calling `_do_open_human_decision` twice with the same `request_key` is
+    #: guaranteed to resolve to one platform-side decision rather than mint two. False by
+    #: default, same reasoning as `_supports_blocking`: the honest default is "no", and the
+    #: crash window this declares (PRO-19 finding 3) is one an adapter must not be assumed to
+    #: close just because it would be convenient if it did. A subclass sets this True only if
+    #: its platform actually guarantees it — the Paperclip transport's idempotency key is
+    #: derived from `request_key`, so `PaperclipAdapter` does; `FakeAdapter` deliberately does
+    #: not, because it stands in for a platform with no idempotency at all. Declared as a class
+    #: attribute, not the public name below — see `idempotent_request_key`'s docstring for why.
+    _idempotent_request_key: bool = False
+
+    @property
+    def idempotent_request_key(self) -> bool:
+        """Whether this adapter's platform deduplicates `open_human_decision` on `request_key`.
+
+        This is what the crash window between `_do_open_human_decision` succeeding and the
+        trail's `human.decision_requested` append (PRO-19 finding 3) depends on. If the process
+        dies in that window, nothing is in the trail; a retry calls `recorded_request`, correctly
+        finds nothing, and calls `_do_open_human_decision` again. When the platform is
+        idempotent on `request_key`, that second call resolves to the *same* platform decision —
+        the window closes. When it is not, the second call mints a second, unrelated decision
+        and orphans the first; if a human had already answered the orphan, that answer is
+        unrecoverably lost, and the resulting trail still validates clean. The port's trail
+        check (`recorded_request` before opening) does not close this window by itself — it
+        only prevents a *second request event*, not a second platform decision — so this
+        property, not a comment, is what an adapter must state honestly.
+
+        Read-only by construction, for the same reason `supports_blocking` is: a capability
+        that could be flipped on an already-built instance is a capability the port cannot
+        trust when deciding what guarantee a given adapter actually provides. Subclasses opt in
+        by setting the class attribute `_idempotent_request_key = True`, not by overriding this
+        property.
+        """
+        return type(self)._idempotent_request_key
 
     def __init__(self, *, trail_path: Path, project: str, run: str, core_version: str) -> None:
         self._trail_path = trail_path
@@ -311,7 +393,9 @@ class OrchestrationPort(ABC):
         # an adapter whose platform has no idempotency at all still gets one decision here.
         existing = recorded_request(self._trail_path, request_key)
         if existing is not None:
-            self._check_retry_matches(existing, prompt=prompt, option_ids=option_ids)
+            self._check_retry_matches(
+                existing, prompt=prompt, option_ids=option_ids, work_item=target, stage=stage
+            )
             return existing
 
         decision_id = self._do_open_human_decision(
@@ -373,15 +457,23 @@ class OrchestrationPort(ABC):
             # decision is left open on the platform with no request event behind it. That is the
             # right trade and not a leak worth avoiding: an extra card a human can ignore costs
             # a glance, while the alternative is an answer attributed to the wrong question.
-            self._check_retry_matches(winner, prompt=prompt, option_ids=option_ids)
+            self._check_retry_matches(
+                winner, prompt=prompt, option_ids=option_ids, work_item=target, stage=stage
+            )
             return winner
         self._mirror_evidence(full_event)
         return handle
 
     def _check_retry_matches(
-        self, existing: DecisionHandle, *, prompt: str, option_ids: Sequence[str]
+        self,
+        existing: DecisionHandle,
+        *,
+        prompt: str,
+        option_ids: Sequence[str],
+        work_item: str | None,
+        stage: str | None,
     ) -> None:
-        """Refuse a retry that is not actually a retry of the same question.
+        """Refuse a retry that is not actually a retry of the same attempt.
 
         A request key that two different decisions share is worse than no key at all: the
         second caller silently receives the first one's handle, and is then answered by a
@@ -389,19 +481,43 @@ class OrchestrationPort(ABC):
         caller can make — one scope too coarse to tell two decisions apart — and it is the
         one failure the key itself cannot detect. Hence a check rather than a comment.
 
+        The whole *context* is retry identity, not just the words (PRO-19 finding 1):
+        `work_item` and `stage` are written to the trail on the handle exactly like `prompt`
+        and `option_ids` are, and a caller that reuses a key across two different work items or
+        stages has made the same mistake as one that reuses it across two different questions —
+        `approve-release:attempt-1` is not a valid key shape on its own if two releases can both
+        reach for it. `work_item` here is the *resolved* target (`target` in
+        `open_human_decision`, i.e. `work_item or self._current_work_item`), not the raw
+        argument the caller passed, because the resolved value is what actually gets recorded
+        on the handle — comparing against the raw argument would let an explicit `None` collide
+        with whatever `_current_work_item` happened to resolve it to the first time.
+
+        Every field compares exactly, including `stage`. A retry that omits `stage` when the
+        recorded attempt had one is therefore a mismatch, not a silent match: a caller that
+        cannot repeat its own context has not demonstrated it is replaying the same attempt, and
+        treating a missing field as a wildcard would reopen exactly the hole this check exists
+        to close, just one field at a time.
+
         Called from both places `open_human_decision` can resolve a key to an already-recorded
         handle: the retry fast path, and the reconciliation after losing the append race. The
         two differ only in timing, so a mismatch has to raise from either — a guard that one
         interleaving slips past is not a guard.
         """
-        if existing.prompt == prompt and existing.option_ids == tuple(option_ids):
+        if (
+            existing.prompt == prompt
+            and existing.option_ids == tuple(option_ids)
+            and existing.work_item == work_item
+            and existing.stage == stage
+        ):
             return
         raise ValueError(
             f"open_human_decision: request_key {existing.request_key!r} was already used for a "
             f"different decision (recorded prompt {existing.prompt!r} with options "
-            f"{list(existing.option_ids)}, now asked {prompt!r} with options "
-            f"{list(option_ids)}). A retry must repeat its question; a different question is a "
-            "different attempt and needs its own key."
+            f"{list(existing.option_ids)}, work_item {existing.work_item!r}, stage "
+            f"{existing.stage!r}; now asked {prompt!r} with options {list(option_ids)}, "
+            f"work_item {work_item!r}, stage {stage!r}). A retry must repeat its question and "
+            "its context (work item and stage); a different context is a different attempt and "
+            "needs its own key."
         )
 
     @abstractmethod
@@ -417,9 +533,19 @@ class OrchestrationPort(ABC):
 
         `request_key` is passed down so an adapter whose platform *has* an idempotency
         mechanism can use it as that key — then a retry that races past the port's own trail
-        check still resolves to one platform-side decision rather than two. An adapter whose
-        platform has no such mechanism may ignore it; the port's trail check already makes
-        the contract hold either way.
+        check still resolves to one platform-side decision rather than two.
+
+        That "races past" case is a live one, not theoretical: this call can succeed and then
+        the process can die *before* the trail records it, in the window between this method
+        returning and `open_human_decision`'s `append_if_absent` running. A retry then finds
+        nothing in the trail and calls this method again (PRO-19 finding 3). **The port's trail
+        check does not make the contract hold either way** — that claim was false and is
+        withdrawn. It holds only for an adapter whose platform is idempotent on `request_key`
+        and says so by setting `_idempotent_request_key = True`: the second call then resolves
+        to the first decision instead of minting a second, orphaning the first, and possibly
+        losing an answer a human already gave it. An adapter that cannot make that guarantee
+        must leave `_idempotent_request_key` at its default `False` rather than paper over the
+        gap — see `idempotent_request_key`.
         """
 
     # -- requestHumanDecision, phase 2: resume --------------------------------------------
@@ -480,12 +606,12 @@ class OrchestrationPort(ABC):
         """The platform's answer to an open decision, or `None` if still open. Must not block."""
 
     def _decision_already_answered(self, decision_id: str) -> bool:
+        """Raises `CorruptEvidenceTrail` rather than returning `False` for an unreadable line —
+        `False` means "not yet answered", and this call cannot tell that from a line it could
+        not parse (PRO-19 finding 2)."""
         if not self._trail_path.exists():
             return False
-        for line in self._trail_path.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
-            event = json.loads(line)
+        for event in _read_trail_lines(self._trail_path):
             if event.get("type") != "human.decision_answered":
                 continue
             if str((event.get("decision") or {}).get("id")) == str(decision_id):
