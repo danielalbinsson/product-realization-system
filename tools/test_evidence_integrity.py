@@ -64,16 +64,26 @@ def test_reject_non_timestamp_at_field() -> None:
 
 
 def test_reject_gate_evaluated_with_unknown_gate_id() -> None:
+    """A `stage.entered` for the same run and stage precedes the `gate.evaluated` here so the
+    only thing this line can be flagged for is the unknown gate id — without it, M1-6's
+    cross-event referential-integrity check (a gate.evaluated needs a prior stage.entered in
+    its own run) would also flag the line, for an unrelated reason, and this test would pass
+    for the wrong reason if the gate-id check itself ever regressed."""
     validator = load_schema("evidence/schema/event.schema.json")
     gates = known_gate_ids()
     assert "no-such-gate-id-exists" not in gates
+    entered = (
+        '{"schema_version": 1, "event_id": "evt-0002-entered", '
+        '"at": "2026-10-28T09:59:00Z", "project": "pilot-a", "run": "run-1", '
+        '"type": "stage.entered", "stage": "discovery"}'
+    )
     line = (
         '{"schema_version": 1, "event_id": "evt-0002-unknown-gate", '
         '"at": "2026-10-28T10:00:00Z", "project": "pilot-a", "run": "run-1", '
         '"type": "gate.evaluated", "stage": "discovery", '
         '"gate": "no-such-gate-id-exists", "outcome": "pass"}'
     )
-    problems = evidence_problems([line], "fixtures/trail.jsonl", validator)
+    problems = evidence_problems([entered, line], "fixtures/trail.jsonl", validator)
     record(
         bool(problems),
         "reject: gate.evaluated naming a gate id that exists in no stage must be flagged",
@@ -98,10 +108,32 @@ def test_reject_stage_exited_with_no_matching_entered() -> None:
     )
 
 
+def test_reject_stage_entered_with_no_stage() -> None:
+    """M1-6 follow-up: the schema's `allOf` requires `stage` for gate.evaluated,
+    human.intervened and rework.started, but not for stage.entered/stage.exited — the two
+    event types whose whole purpose is naming a stage. Tightening the schema's `required`
+    needs a version bump (ADR-0003: M0 is a compatibility surface), so this is enforced in
+    evidence_problems() instead."""
+    validator = load_schema("evidence/schema/event.schema.json")
+    line = (
+        '{"schema_version": 1, "event_id": "evt-0004-no-stage", '
+        '"at": "2026-10-28T10:00:00Z", "project": "pilot-a", "run": "run-1", '
+        '"type": "stage.entered"}'
+    )
+    problems = evidence_problems([line], "fixtures/trail.jsonl", validator)
+    record(
+        bool(problems),
+        "reject: stage.entered with no 'stage' field must be flagged",
+        "evidence_problems() accepted a stage.entered naming no stage — the schema does not "
+        "require 'stage' for stage.entered/stage.exited, so nothing else catches this",
+    )
+
+
 def main() -> int:
     test_reject_non_timestamp_at_field()
     test_reject_gate_evaluated_with_unknown_gate_id()
     test_reject_stage_exited_with_no_matching_entered()
+    test_reject_stage_entered_with_no_stage()
 
     if failures:
         print(f"test_evidence_integrity: {len(failures)} failure(s), {passes} passed\n")

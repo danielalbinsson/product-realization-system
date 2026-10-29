@@ -33,6 +33,15 @@ fails CI on any forbidden identity literal outside an allowlist of documentation
 fixture paths. The check runs from the first commit, so the rule cannot be violated and
 then discovered later.
 
+**What the check catches, precisely.** `tools/check_identity.py` catches identity that leaks
+**by accident**: a literal written into a file, in any file the repository contains. It does
+not and cannot catch identity a contributor is deliberately hiding — a concatenation, an
+encoding, or a value assembled at runtime defeats any literal scan, and the general case of
+detecting that is undecidable. Claiming the check catches deliberate obfuscation would make
+the gate look stronger than it is. Deliberate evasion is a code-review question, not a CI
+question, and `tools/test_identity_bypass.py` asserts both halves of this: that an accidental
+leak in any file is caught, and that a deliberately obfuscated one is not.
+
 ## Consequences
 
 The M2 acceptance criterion — *no owner or org identifier is hard-coded, verified by

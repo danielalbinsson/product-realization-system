@@ -221,6 +221,27 @@ def test_reject_symlinked_override_escapes_target(tmp: Path) -> None:
     )
 
 
+def test_reject_override_names_no_real_core_file(tmp: Path) -> None:
+    """PRO-5 adversarial review, M1-6 follow-up: the namespace bound used to be a directory
+    allowlist only — any path under roles/, templates/ or skills/ was accepted as a legitimate
+    override, even one naming a role, template or skill the core does not actually have.
+    ADR-0001 calls the override escape hatch "bounded and visible"; an override of a file that
+    does not exist overrides nothing, silently, which is neither.
+    """
+    target = fresh_target(tmp)
+    overrides = target / ".delivery" / "overrides" / "roles"
+    overrides.mkdir(parents=True)
+    (overrides / "not-a-role.md").write_text("# nothing to override\n", encoding="utf-8")
+
+    before = snapshot(target)
+    rc, out = Capture(lambda: run_apply(target, force=False))()
+    after = snapshot(target)
+
+    record(rc != 0, "reject: override names a role/template/skill the core does not have — apply must fail", f"got rc={rc}")
+    record(before == after, "reject: override of a nonexistent core file — nothing must be written", "filesystem changed")
+    record("roles/not-a-role.md" in out, "reject: message must name the overridden path", out)
+
+
 def test_accept_override_cycling_back_to_a_prior_value_does_not_inflate_the_count(tmp: Path) -> None:
     """PRO-5 adversarial review finding: the M1-1 fix (commit 890f722) only compares an
     override's current digest against the *single most recent* `core.override_used` event for
@@ -461,6 +482,7 @@ def main() -> int:
         test_reject_symlinked_workflow_dir_escapes_target(tmp)
         test_reject_symlinked_evidence_dir_escapes_target(tmp)
         test_reject_symlinked_override_escapes_target(tmp)
+        test_reject_override_names_no_real_core_file(tmp)
         test_reject_hardlinked_generated_destination_does_not_write_through(tmp)
         test_accept_fixture_applies_cleanly(tmp)
         test_accept_second_apply_is_a_noop(tmp)

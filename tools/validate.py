@@ -36,7 +36,10 @@ pure and return problems rather than printing, so tools/test_negative.py can ass
 from __future__ import annotations
 
 import json
+import re
 import sys
+from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -556,9 +559,72 @@ def config_problems(
     return problems
 
 
+_RFC3339_RE = re.compile(
+    r"^(?P<year>\d{4})-(?P<month>\d{2})-(?P<day>\d{2})"
+    r"[Tt](?P<hour>\d{2}):(?P<minute>\d{2}):(?P<second>\d{2})(?:\.\d+)?"
+    r"(?P<offset>[Zz]|[+-]\d{2}:\d{2})$"
+)
+
+
+def is_rfc3339(value: str) -> bool:
+    """True if `value` is an RFC 3339 date-time — what the event schema's `at` field claims.
+
+    The schema declares `"format": "date-time"`, but `Draft202012Validator` treats `format` as
+    annotation-only unless given a `FormatChecker`, so a garbage string passes shape validation
+    silently. Pulling in `rfc3339-validator` for this one field is not worth a third pinned
+    dependency (the core has exactly two); this is the whole of the date-time production: a
+    calendar date, a literal 'T', a time, an optional fraction, and 'Z' or a numeric offset.
+    """
+    match = _RFC3339_RE.match(value)
+    if not match:
+        return False
+    year, month, day, hour, minute, second = (
+        int(match.group(g)) for g in ("year", "month", "day", "hour", "minute", "second")
+    )
+    if not (1 <= month <= 12 and hour <= 23 and minute <= 59 and second <= 60):
+        return False
+    try:
+        datetime(year, month, day)
+    except ValueError:
+        return False
+    offset = match.group("offset")
+    if offset not in ("Z", "z"):
+        off_hour, off_minute = (int(p) for p in offset[1:].split(":"))
+        if off_hour > 23 or off_minute > 59:
+            return False
+    return True
+
+
+@lru_cache(maxsize=1)
+def _known_gate_ids() -> frozenset[str]:
+    """Every gate id the core's own `lifecycle/stages.yaml` declares, via `gate_specs_by_id`.
+
+    Cached: `evidence_problems` runs once per line of every trail it validates, and the core's
+    own lifecycle does not change within a single run of this process.
+    """
+    stages_doc = yaml.safe_load((ROOT / "lifecycle/stages.yaml").read_text(encoding="utf-8"))
+    return frozenset(gate_specs_by_id(stages_doc.get("stages") or [], ROOT).keys())
+
+
+# Event types whose whole purpose is naming a stage. The schema's `allOf` requires `stage` for
+# gate.evaluated, human.intervened and rework.started, but not for these two — an oversight,
+# not a deliberate gap. The M0 schema is a compatibility surface (ADR-0003), so tightening
+# `required` there needs a version bump; enforcing it here instead carries no such promise.
+_STAGE_REQUIRED_TYPES = {"stage.entered", "stage.exited"}
+
+# Event types that only make sense inside a stage some prior event in the same run opened.
+_CORRELATED_TYPES = {"stage.exited", "gate.evaluated", "human.intervened", "rework.started"}
+
+
 def evidence_problems(lines: list[str], rel: str, validator: Draft202012Validator) -> list[str]:
     problems: list[str] = []
     seen: set[str] = set()
+    # (run, stage) -> True while that run has entered that stage and not yet exited it. Two
+    # events pair only within the same `run` (schema: "events produced by one agent run or CI
+    # job") — a stage entered and never exited is a run in progress or a dead run, and that is
+    # legal; a stage.exited/gate.evaluated/human.intervened/rework.started with no prior entry
+    # for its own run and stage, or a second entry before the first exits, is not.
+    open_stage_runs: dict[tuple[str, str], bool] = {}
     for lineno, line in enumerate(lines, 1):
         if not line.strip():
             continue
@@ -574,6 +640,45 @@ def evidence_problems(lines: list[str], rel: str, validator: Draft202012Validato
         if eid in seen:
             problems.append(f"{rel}:{lineno}: duplicate event_id '{eid}' — the trail is append-only")
         seen.add(eid)
+
+        at = event.get("at")
+        if isinstance(at, str) and not is_rfc3339(at):
+            problems.append(f"{rel}:{lineno}: at: {at!r} is not an RFC 3339 timestamp")
+
+        etype = event.get("type")
+        run = event.get("run")
+        stage = event.get("stage")
+
+        if etype in _STAGE_REQUIRED_TYPES and not isinstance(stage, str):
+            problems.append(f"{rel}:{lineno}: '{etype}' has no 'stage' — the schema does not "
+                             "require one here, but a stage.entered/exited that names no stage "
+                             "names nothing")
+
+        if etype == "gate.evaluated":
+            gate = event.get("gate")
+            if isinstance(gate, str) and gate not in _known_gate_ids():
+                problems.append(
+                    f"{rel}:{lineno}: gate.evaluated names gate {gate!r}, which no stage in "
+                    "lifecycle/stages.yaml declares"
+                )
+
+        if isinstance(run, str) and isinstance(stage, str):
+            key = (run, stage)
+            if etype == "stage.entered":
+                if open_stage_runs.get(key):
+                    problems.append(
+                        f"{rel}:{lineno}: stage.entered for run {run!r}/{stage!r} with no "
+                        "stage.exited since the previous stage.entered for that run and stage"
+                    )
+                open_stage_runs[key] = True
+            elif etype in _CORRELATED_TYPES:
+                if not open_stage_runs.get(key):
+                    problems.append(
+                        f"{rel}:{lineno}: {etype} for run {run!r}/{stage!r} has no prior "
+                        "stage.entered for that run and stage"
+                    )
+                if etype == "stage.exited":
+                    open_stage_runs[key] = False
     return problems
 
 
