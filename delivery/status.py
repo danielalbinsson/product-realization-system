@@ -26,7 +26,7 @@ def run_status(target: Path) -> int:
     core_stages_doc = yaml.safe_load((CORE_ROOT / "lifecycle/stages.yaml").read_text(encoding="utf-8"))
     resolved = stage_resolve.resolve(core_stages_doc["stages"], doc.get("stages") or {})
 
-    valid, violations = overrides.scan(target / OVERRIDES_REL)
+    valid, violations = overrides.scan(target / OVERRIDES_REL, target=target, core_root=CORE_ROOT)
 
     project_key = (doc.get("project") or {}).get("key", "<unknown>")
     print(f"project:      {project_key}")

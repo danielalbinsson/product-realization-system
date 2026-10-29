@@ -10,7 +10,9 @@ overwriting it silently would destroy that edit without a trace (ADR-0001).
 from __future__ import annotations
 
 import hashlib
+import os
 import re
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -106,5 +108,20 @@ def plan_write(path: Path, body: str, core_version: str, *, force: bool) -> Writ
 
 
 def commit(plan: WritePlan) -> None:
+    """Write `plan.rendered` to `plan.path` by create-temp-then-atomic-replace.
+
+    Never opens `plan.path` directly: if it is a hardlink, writing into it would write through
+    to every other name sharing its inode (`delivery/safety.py` refuses that case before this
+    runs, but writing a fresh file and `os.replace`-ing it into place closes the whole class
+    rather than relying only on that check having run first). It also means an apply
+    interrupted mid-write leaves either the old file or the new one, never a half-written one.
+    """
     plan.path.parent.mkdir(parents=True, exist_ok=True)
-    plan.path.write_text(plan.rendered, encoding="utf-8")
+    fd, tmp_name = tempfile.mkstemp(dir=plan.path.parent, prefix=f".{plan.path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(plan.rendered)
+        os.replace(tmp_name, plan.path)
+    except BaseException:
+        os.unlink(tmp_name)
+        raise

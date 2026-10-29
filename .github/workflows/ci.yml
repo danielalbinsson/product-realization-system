@@ -41,9 +41,19 @@ jobs:
         run: python tools/test_content.py
 
       - name: delivery apply installs cleanly and refuses what it must refuse (ADR-0001)
+        if: ${{ !cancelled() }}
         run: python tools/test_apply.py
 
+      - name: Evidence events that pass the schema are still structurally usable (ADR-0003)
+        if: ${{ !cancelled() }}
+        run: python tools/test_evidence_integrity.py
+
+      - name: Identity check catches more than a literal substring on one line (ADR-0004)
+        if: ${{ !cancelled() }}
+        run: python tools/test_identity_bypass.py
+
       - name: Architecture decisions are recorded
+        if: ${{ !cancelled() }}
         run: |
           missing=0
           for adr in \

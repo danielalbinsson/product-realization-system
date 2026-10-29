@@ -56,6 +56,16 @@ agent) wherever something acted.
 that silently restarts leaves the trail showing one long stage instead of two attempts, and
 rework becomes invisible in exactly the measure built to find it.
 
+**A stage execution is not one `run`.** `run` groups the events one agent run or CI job
+produced; it says nothing about how long a stage takes to close. A CI job can resume a stage
+under a new `run`, a human can review or intervene on a stage after the run that worked it has
+ended, and the standard failure handoff — `stage.entered`, then `stage.exited` with
+`outcome: fail`, then `rework.started` — records `rework.started` *after* the stage has
+already closed, naming the stage being redone. None of that needs to share a `run` with the
+`stage.entered` that opened the stage. `tools/validate.py` checks only that the stage a
+`gate.evaluated`, `human.intervened` or `rework.started` names has been entered at some point
+in the trail — not that it is still open, and not in the same run.
+
 ## The reason field
 
 `human.intervened` and `rework.started` require `reason`, and it is the field that answers

@@ -16,6 +16,7 @@ Run: python tools/test_apply.py
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -172,6 +173,148 @@ def test_reject_symlinked_evidence_dir_escapes_target(tmp: Path) -> None:
     record(before_target == after_target, "reject: evidence path escape — target repo must be unchanged", "target changed")
     record(before_outside == after_outside, "reject: evidence path escape — nothing written outside the target", "outside directory changed")
     record("outside the target repository" in out, "reject: evidence escape message must explain the escape", out)
+
+
+def test_reject_symlinked_override_escapes_target(tmp: Path) -> None:
+    """PRO-5 adversarial review finding: `overrides.scan()` and `apply.py` bound an override
+    by the directory it is *namespaced* under (roles/templates/skills) but never check whether
+    the file itself resolves inside the target repository. A symlink placed at
+    `.delivery/overrides/roles/<name>` and pointing anywhere on disk is accepted as a
+    legitimate override: `evidence.digest_of_file` reads the bytes on the other end of the
+    symlink and apply records that digest into the project's evidence trail. ADR-0001 calls
+    the override escape hatch "bounded and visible" — a symlinked override is neither, and this
+    is the exact class of bug already fixed once for the generated-file write destinations
+    (safety.ensure_contained), just unguarded here on the override read path.
+    """
+    target = fresh_target(tmp)
+    outside = tmp / "outside-override-secret"
+    outside.mkdir()
+    secret = outside / "leaked.txt"
+    secret.write_text("content that lives outside the target repository entirely\n", encoding="utf-8")
+
+    overrides = target / ".delivery" / "overrides" / "roles"
+    overrides.mkdir(parents=True)
+    (overrides / "implementer.md").symlink_to(secret)
+
+    before_outside = secret.read_text(encoding="utf-8")
+
+    rc, out = Capture(lambda: run_apply(target, force=False))()
+
+    trail_path = target / ".delivery" / "evidence" / "trail.jsonl"
+    events = []
+    if trail_path.is_file():
+        events = [json.loads(line) for line in trail_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    recorded_the_escape = any(
+        e.get("type") == "core.override_used" and e.get("override") == "roles/implementer.md" for e in events
+    )
+
+    record(rc != 0, "reject: a symlinked override escaping the target repository — apply must refuse", f"got rc={rc}")
+    record(
+        not recorded_the_escape,
+        "reject: a symlinked override must not have the content on the other end of the link "
+        "hashed and recorded into the evidence trail",
+        f"events recorded: {events}",
+    )
+    record(
+        secret.read_text(encoding="utf-8") == before_outside,
+        "reject: symlinked override — the file outside the target repository must be untouched",
+    )
+
+
+def test_reject_override_names_no_real_core_file(tmp: Path) -> None:
+    """PRO-5 adversarial review, M1-6 follow-up: the namespace bound used to be a directory
+    allowlist only — any path under roles/, templates/ or skills/ was accepted as a legitimate
+    override, even one naming a role, template or skill the core does not actually have.
+    ADR-0001 calls the override escape hatch "bounded and visible"; an override of a file that
+    does not exist overrides nothing, silently, which is neither.
+    """
+    target = fresh_target(tmp)
+    overrides = target / ".delivery" / "overrides" / "roles"
+    overrides.mkdir(parents=True)
+    (overrides / "not-a-role.md").write_text("# nothing to override\n", encoding="utf-8")
+
+    before = snapshot(target)
+    rc, out = Capture(lambda: run_apply(target, force=False))()
+    after = snapshot(target)
+
+    record(rc != 0, "reject: override names a role/template/skill the core does not have — apply must fail", f"got rc={rc}")
+    record(before == after, "reject: override of a nonexistent core file — nothing must be written", "filesystem changed")
+    record("roles/not-a-role.md" in out, "reject: message must name the overridden path", out)
+
+
+def test_accept_override_cycling_back_to_a_prior_value_does_not_inflate_the_count(tmp: Path) -> None:
+    """PRO-5 adversarial review finding: the M1-1 fix (commit 890f722) only compares an
+    override's current digest against the *single most recent* `core.override_used` event for
+    that path. Toggling an override's content between two values — A, B, A — makes three
+    `apply` runs each see a digest different from the immediately preceding event, so each one
+    emits a fresh event, even though only two distinct contents were ever used. This reopens
+    exactly the failure ADR-0001 names: "the override count measured how many times apply ran,
+    not how many overrides exist" — just via a loophole the fix's single-previous-event
+    comparison does not cover.
+    """
+    target = fresh_target(tmp)
+    overrides = target / ".delivery" / "overrides" / "roles"
+    overrides.mkdir(parents=True)
+    override_file = overrides / "implementer.md"
+
+    content_a = "# project-specific implementer prompt, version A\n"
+    content_b = "# project-specific implementer prompt, version B\n"
+
+    for content in (content_a, content_b, content_a):
+        override_file.write_text(content, encoding="utf-8")
+        rc, _ = Capture(lambda: run_apply(target, force=False))()
+        record(rc == 0, "setup: apply while cycling an override's content must succeed", f"rc={rc}")
+
+    trail = (target / ".delivery" / "evidence" / "trail.jsonl").read_text(encoding="utf-8").splitlines()
+    events = [json.loads(line) for line in trail if line.strip()]
+    override_events = [e for e in events if e.get("type") == "core.override_used"]
+
+    record(
+        len(override_events) == 2,
+        "accept: cycling an override back to a value it already held (A, B, A across three "
+        "applies) must not re-emit a third event — only two distinct contents were ever used, "
+        "and the count must track overrides, not apply runs",
+        f"got {len(override_events)} events (digests "
+        f"{[e.get('artifact', {}).get('digest', '?')[:8] for e in override_events]})",
+    )
+
+
+def test_reject_hardlinked_generated_destination_does_not_write_through(tmp: Path) -> None:
+    """PRO-5 adversarial review finding: `safety.ensure_contained` resolves the destination
+    path and compares it against the target root, which catches a *symlinked* parent directory
+    or destination file — the documented threat model in delivery/safety.py names exactly that.
+    It does not catch a *hardlink*: a hardlink at the destination path is a perfectly ordinary
+    directory entry inside the target repository (Path.resolve() shows nothing wrong), but it
+    shares an inode with a file that may live anywhere else on the same filesystem. Writing
+    through it — which `--force` does, once a conflicting file is detected — silently mutates
+    that other file too. ADR-0001's write-containment guarantee says nothing outside the target
+    repository should ever change as a side effect of apply; here it does, with --force and
+    zero indication.
+    """
+    target = fresh_target(tmp)
+    outside = tmp / "outside-hardlink-target"
+    outside.mkdir()
+    outside_file = outside / "unrelated-file-elsewhere.yml"
+    outside_file.write_text("content that belongs to a file outside the target repository\n", encoding="utf-8")
+
+    workflows_dir = target / ".github" / "workflows"
+    workflows_dir.mkdir(parents=True)
+    dest = workflows_dir / "delivery-gates.yml"
+    os.link(outside_file, dest)
+
+    before_outside = outside_file.read_text(encoding="utf-8")
+
+    Capture(lambda: run_apply(target, force=True))()
+
+    after_outside = outside_file.read_text(encoding="utf-8")
+
+    record(
+        after_outside == before_outside,
+        "reject: a hardlinked generated-file destination must not let --force write through to "
+        "a file outside the target repository",
+        f"the outside file's content changed from {before_outside!r} to {after_outside!r} — "
+        "same inode, different path, one of them is not inside the target repo",
+    )
 
 
 def test_reject_override_targets_a_policy(tmp: Path) -> None:
@@ -338,11 +481,15 @@ def main() -> int:
         test_reject_override_targets_a_policy(tmp)
         test_reject_symlinked_workflow_dir_escapes_target(tmp)
         test_reject_symlinked_evidence_dir_escapes_target(tmp)
+        test_reject_symlinked_override_escapes_target(tmp)
+        test_reject_override_names_no_real_core_file(tmp)
+        test_reject_hardlinked_generated_destination_does_not_write_through(tmp)
         test_accept_fixture_applies_cleanly(tmp)
         test_accept_second_apply_is_a_noop(tmp)
         test_accept_disabled_stage_drops_its_gate(tmp)
         test_accept_legitimate_override_emits_exactly_one_event(tmp)
         test_accept_repeated_apply_with_unchanged_override_is_a_noop(tmp)
+        test_accept_override_cycling_back_to_a_prior_value_does_not_inflate_the_count(tmp)
         test_accept_force_overwrites_and_emits_event(tmp)
 
     test_resolve_clamps_release_regardless_of_input()
