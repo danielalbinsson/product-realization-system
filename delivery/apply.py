@@ -39,6 +39,22 @@ def core_version() -> str:
     return (CORE_ROOT / "VERSION").read_text(encoding="utf-8").strip()
 
 
+def load_gate_specs(core_stages: list[dict]) -> dict[str, dict]:
+    """Load each stage's `gates/<id>.yaml` so the resolved dump can inline its criteria.
+
+    `validate_target` has already refused a stage whose spec is missing or malformed, so
+    this runs after that gate and reads files known to be there.
+    """
+    specs: dict[str, dict] = {}
+    for stage in core_stages:
+        gate = stage.get("gate") or {}
+        spec_rel = gate.get("spec")
+        if not spec_rel:
+            continue
+        specs[gate["id"]] = yaml.safe_load((CORE_ROOT / spec_rel).read_text(encoding="utf-8"))
+    return specs
+
+
 def run_apply(target: Path, *, force: bool) -> int:
     problems, config = validate_target(target)
     if problems:
@@ -68,7 +84,9 @@ def run_apply(target: Path, *, force: bool) -> int:
 
     cv = core_version()
     core_stages_doc = yaml.safe_load((CORE_ROOT / "lifecycle/stages.yaml").read_text(encoding="utf-8"))
-    resolved = stage_resolve.resolve(core_stages_doc["stages"], config.get("stages") or {})
+    resolved = stage_resolve.resolve(
+        core_stages_doc["stages"], config.get("stages") or {}, load_gate_specs(core_stages_doc["stages"])
+    )
 
     workflow_body = workflow_render.render(config, resolved)
     resolved_body = resolved_stages_render.render(resolved)

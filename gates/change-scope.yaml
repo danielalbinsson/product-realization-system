@@ -1,0 +1,46 @@
+# Gate: change scope — the implementation stage's exit condition.
+#
+# The only fully automated gate in the lifecycle. Both criteria are decidable from the diff
+# and the plan without anyone forming an opinion, which is why `method: automated` is honest
+# here and nowhere else in this directory except `verification/ci-green-on-head`.
+
+schema_version: 1
+id: change-scope
+stage: implementation
+kind: automated
+blocking: true
+
+evaluates: [pull-request, plan]
+tunable:
+  - key: max_paths_outside_plan
+    type: integer
+    default: 0
+    description: >-
+      How many changed paths outside the plan's declared list are tolerated. Zero is the
+      default and the recommendation. A project raises it only where the toolchain writes
+      files nobody chose — a lockfile, a generated client — and the honest fix for that is
+      to name those paths in the plan.
+
+criteria:
+  - id: paths-within-plan
+    statement: The change is confined to paths the plan named.
+    method: automated
+    reads:
+      - artifact: pull-request
+      - artifact: plan
+        section: Changes
+    fails_when: >-
+      The diff touches more than `max_paths_outside_plan` paths that the plan's change entry
+      did not declare. Scope creep found at review is scope creep found after the work; this
+      is the same finding, made at the moment it happened.
+
+  - id: conventions-satisfied
+    statement: Commit and PR conventions are satisfied.
+    method: automated
+    reads:
+      - artifact: pull-request
+    fails_when: >-
+      The pull request does not follow templates/pull-request.md, or it bundles more than
+      one planned change. One pull request per planned change is a core convention
+      (policies/guardrails.yaml), not a style preference: it is what keeps a review, a gate
+      result and an evidence trail pointing at the same unit of work.

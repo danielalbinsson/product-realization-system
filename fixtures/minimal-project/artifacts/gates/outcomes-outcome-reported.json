@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "gate": "outcome-reported",
+  "stage": "outcomes",
+  "at": "2026-03-18T10:05:00Z",
+  "blocking": false,
+  "evaluated_by": { "kind": "agent", "role": "product-analyst" },
+  "outcome": "skipped",
+  "criteria": [
+    {
+      "id": "every-measure-reported",
+      "verdict": "pass",
+      "evidence": ["artifacts/outcome-report.md#measures"]
+    },
+    {
+      "id": "ledger-attached",
+      "verdict": "pass",
+      "evidence": ["artifacts/outcome-report.md#process-ledger"]
+    },
+    {
+      "id": "next-intake-produced",
+      "verdict": "skipped",
+      "note": "Intake for the next iteration is not written until the sponsor's review on the 20th. Nothing blocks on this gate, and recording it as a pass would claim an intake that does not exist.",
+      "evidence": []
+    }
+  ]
+}
