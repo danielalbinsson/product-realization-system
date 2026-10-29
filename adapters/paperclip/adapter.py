@@ -81,7 +81,10 @@ class PaperclipAdapter(OrchestrationPort):
         is not there right now. Reported as the ADR-0002 finding this task asked for; not
         fixed here, because fixing it is a port-shape change (a two-phase `request` +
         separate `resume`/poll operation) and this task is explicitly scoped to not widen
-        the port or wire stage runners to it.
+        the port or wire stage runners to it. STILL UNRESOLVED after the PRO-4 review pass:
+        this finding is about the port's shape, not about whether the HTTP calls underneath
+        it are correct — fixing the wire contract (see transport.py) does not touch it, and
+        it must be resolved before any stage runner is wired to this adapter (M2+).
         """
         options_payload = [{"id": o.id, "label": o.label} for o in options]
         issue = work_item or self._issue_id
@@ -89,7 +92,7 @@ class PaperclipAdapter(OrchestrationPort):
 
         deadline = time.monotonic() + self._timeout
         while True:
-            result = self._transport.poll_decision(decision_id=decision_id)
+            result = self._transport.poll_decision(decision_id=decision_id, issue_id=issue)
             if result is not None:
                 return HumanDecision(
                     option_id=result["option_id"],

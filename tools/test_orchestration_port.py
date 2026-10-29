@@ -57,6 +57,7 @@ class StubTransport:
     ) -> None:
         self._next_work_item = 1
         self._decisions: dict[str, list[dict[str, str]]] = {}
+        self._decision_issue_ids: dict[str, str] = {}
         self._poll_counts: dict[str, int] = {}
         self._answer = answer
         self._resolve_after_polls = resolve_after_polls
@@ -69,10 +70,19 @@ class StubTransport:
     def create_decision(self, *, issue_id: str, prompt: str, options: Sequence[dict[str, str]]) -> str:
         decision_id = f"stub-decision-{len(self._decisions) + 1}"
         self._decisions[decision_id] = list(options)
+        self._decision_issue_ids[decision_id] = issue_id
         self._poll_counts[decision_id] = 0
         return decision_id
 
-    def poll_decision(self, *, decision_id: str) -> dict[str, Any] | None:
+    def poll_decision(self, *, decision_id: str, issue_id: str) -> dict[str, Any] | None:
+        # The real transport can only list interactions scoped to the issue they were opened
+        # against (adapters/paperclip/transport.py); a caller passing the wrong issue id is
+        # exactly the bug that shape prevents, so the stub holds the same line.
+        if self._decision_issue_ids[decision_id] != issue_id:
+            raise AssertionError(
+                f"poll_decision: decision {decision_id!r} was opened against issue "
+                f"{self._decision_issue_ids[decision_id]!r}, not {issue_id!r}"
+            )
         self._poll_counts[decision_id] += 1
         if self._poll_counts[decision_id] <= self._resolve_after_polls:
             return None

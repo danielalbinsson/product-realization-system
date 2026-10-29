@@ -47,6 +47,7 @@ ALLOWED_FILES = {
     "tools/test_orchestration_port.py",
     "tools/check_containment.py",
     "tools/test_containment.py",
+    "tools/test_paperclip_transport.py",
 }
 
 SKIP_DIRS = {
