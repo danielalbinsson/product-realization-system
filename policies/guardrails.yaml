@@ -64,6 +64,26 @@ pull_requests:
   conventions:
     - Agents open pull requests. A human merges.
     - One pull request per planned change; scope confined to paths the plan named.
+    # Found during PRO-16 (review of PR #8): every agent in this programme shares one
+    # GitHub account (noshitsherlock), because the fine-grained PAT model is per-account,
+    # not per-identity. GitHub refuses `request_changes` on a pull request authored by the
+    # same account reviewing it: "Can not request changes on your own pull request"
+    # (GraphQL addPullRequestReview). This is not a 403 on a missing scope — it is a
+    # same-account self-review rule GitHub enforces regardless of token permissions, and it
+    # fires even though a *different* agent role authored the PR than the one reviewing it.
+    # Verified 2026-10-29 against a real PR (#8) in this repository.
+    #
+    # Workaround: post the verdict with `gh pr review --comment` (allowed) instead of
+    # `--request-changes`, and say the verdict explicitly in the comment body ("changes
+    # requested" / "approved") since the GitHub review-state field cannot carry it here.
+  same_account_review_limit:
+    rule: >-
+      request_changes and approve on a pull request opened under the same shared GitHub
+      account always succeed or fail based on who authored the PR, not which agent role is
+      reviewing it. When the reviewing agent's PR would hit this, fall back to
+      `gh pr review --comment` and state the verdict in the body.
+    unavailable_when: pr_author_account == reviewer_account
+    fallback: review_comment_with_stated_verdict
 
 ci_status:
   # The verification gate reads "is CI green on the head commit". There are two APIs for
