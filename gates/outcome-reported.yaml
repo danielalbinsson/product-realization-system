@@ -1,0 +1,48 @@
+# Gate: outcome reported — the outcomes stage's exit condition.
+#
+# The only non-blocking gate in the lifecycle, and the one most likely to be quietly
+# skipped, because by the time it runs the change has already shipped and the next piece of
+# work is more interesting. It still records verdicts: a non-blocking gate changes what
+# happens next, not what is written down.
+
+schema_version: 1
+id: outcome-reported
+stage: outcomes
+kind: checklist
+blocking: false
+
+evaluates: [outcome-report, intake.brief]
+tunable: []
+
+criteria:
+  - id: every-measure-reported
+    statement: Each success measure is reported against, including those not yet observable.
+    method: agent_judgement
+    reads:
+      - artifact: outcome-report
+        section: Measures
+      - artifact: success-measures
+    fails_when: >-
+      A measure from the requirements stage is absent from the report. "Not yet observable,
+      next check on <date>" is a complete report line. Dropping the measure is how a target
+      that was missed stops being a target anyone remembers.
+
+  - id: ledger-attached
+    statement: The process ledger is attached.
+    method: agent_judgement
+    reads:
+      - artifact: outcome-report
+        section: Process ledger
+    fails_when: >-
+      The report carries no ledger generated from this project's evidence trail, or carries
+      numbers typed in by hand. The ledger is derived, never written (ADR-0003); a
+      hand-written one measures what the author remembered.
+
+  - id: next-intake-produced
+    statement: Next-iteration intake is produced, even if the conclusion is "stop".
+    method: agent_judgement
+    reads:
+      - artifact: intake.brief
+    fails_when: >-
+      No intake brief exists. "Stop, and here is why" is a complete intake and closes the
+      loop; silence leaves the lifecycle without a termination condition.

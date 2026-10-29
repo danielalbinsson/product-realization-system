@@ -1,0 +1,43 @@
+# Gate: decision record — the architecture stage's exit condition.
+
+schema_version: 1
+id: decision-record
+stage: architecture
+kind: checklist
+blocking: true
+
+evaluates: [adr, plan]
+tunable: []
+
+criteria:
+  - id: adr-exists
+    statement: At least one ADR exists for the chosen approach.
+    method: agent_judgement
+    reads:
+      - artifact: adr
+    fails_when: >-
+      The approach is described only in the plan. A plan says what will happen; an ADR says
+      why this and not the alternative, which is the part a reader in six months needs.
+
+  - id: alternatives-rejected-with-reason
+    statement: Each ADR names the alternatives rejected and why.
+    method: agent_judgement
+    reads:
+      - artifact: adr
+        section: Alternatives rejected
+    fails_when: >-
+      Alternatives are listed without the reason they lost, or the only alternative
+      considered is a straw one. An ADR with no credible rejected option recorded a
+      preference, not a decision.
+
+  - id: plan-decomposes-to-reviewable-changes
+    statement: The plan decomposes into changes a single review can carry.
+    method: agent_judgement
+    reads:
+      - artifact: plan
+        section: Changes
+    fails_when: >-
+      A planned change touches so much that a reviewer would have to approve it on trust.
+      Each change also names the paths it may touch — the implementation gate checks the
+      diff against exactly that list, so a change with no declared paths is unreviewable
+      and ungated at once.

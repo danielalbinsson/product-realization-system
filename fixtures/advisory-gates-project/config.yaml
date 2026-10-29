@@ -1,0 +1,76 @@
+# Fixture: a project that turns a core-BLOCKING gate advisory, which ADR-0001 permits for
+# every gate but `release`.
+#
+# `minimal-project` overrides nothing that changes a roll-up, so every gate result in this
+# repository was judged under the core's `blocking` and the two were never distinguishable.
+# They are not the same thing: with `discovery.gate.blocking: false` the discovery gate's
+# skipped criterion rolls up to `skipped`, not `blocked`, and a validator reading the core's
+# `true` rejects the result that honestly says so. This fixture is that case, standing.
+#
+# The release block is here on purpose too: a project may tune its thresholds and may not
+# touch its `blocking`. Both halves are asserted in tools/test_content.py.
+#
+# Fixtures may name a real repository; the core may not (ADR-0004).
+
+schema_version: 1
+core_version: 0.1.0
+
+project:
+  key: pilot-b
+  name: Validation project B (advisory discovery)
+  description: >-
+    Second disposable validation project. Exists to exercise the per-project gate policy:
+    discovery advisory, verification left at the core's blocking default, release pinned.
+
+repository:
+  forge: github
+  owner: noshitsherlock
+  name: product-realization-pilot-b
+  default_branch: main
+
+orchestration:
+  adapter: local
+
+stages:
+  discovery:
+    enabled: true
+    gate:
+      # Advisory here. This project's discovery is a half-day of reading an existing
+      # incident log, and a gate that can stop the stage over a missing assumption costs
+      # more than it finds. The gate still runs and is still recorded — it just does not
+      # block, which is the whole distinction.
+      blocking: false
+  requirements:
+    enabled: true
+  architecture:
+    enabled: true
+  implementation:
+    enabled: true
+  verification:
+    enabled: true
+  release:
+    enabled: true
+    gate:
+      thresholds:
+        require_rollback_plan: true
+        max_open_security_findings: 0
+  outcomes:
+    enabled: true
+
+ci:
+  runtime: python-3.12
+  install: pip install -r requirements.txt
+  test: pytest
+  lint: ruff check .
+
+measures:
+  - id: placeholder
+    statement: >-
+      Replaced during the requirements stage. Illustrative: this project exists to exercise
+      the configuration surface, not to ship a product.
+    source: .delivery/evidence
+    baseline: null
+    direction: maintain
+
+owners:
+  human_sponsor: noshitsherlock

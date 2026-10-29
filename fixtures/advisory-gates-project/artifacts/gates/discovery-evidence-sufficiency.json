@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "gate": "evidence-sufficiency",
+  "stage": "discovery",
+  "at": "2026-04-02T09:12:40Z",
+  "blocking": false,
+  "evaluated_by": { "kind": "agent", "role": "discovery-analyst" },
+  "outcome": "skipped",
+  "criteria": [
+    {
+      "id": "problem-is-a-condition",
+      "verdict": "pass",
+      "evidence": ["artifacts/problem-brief.md#the-condition"]
+    },
+    {
+      "id": "evidence-per-claim",
+      "verdict": "pass",
+      "evidence": ["artifacts/problem-brief.md#claims", "artifacts/evidence-log.md"]
+    },
+    {
+      "id": "assumptions-declared",
+      "verdict": "skipped",
+      "note": "The brief declares assumptions but names no falsifier for two of them, and judging whether those are assumptions or unevidenced claims needs the incident log owner, who is out until the 6th. Recorded as skipped rather than passed: nobody checked it. This project runs discovery advisory, so the stage continues and this is a note for the requirements stage to pick up.",
+      "evidence": ["artifacts/problem-brief.md#assumptions"]
+    }
+  ]
+}
