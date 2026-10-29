@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "gate": "verification",
+  "stage": "verification",
+  "at": "2026-03-04T08:41:02Z",
+  "commit": "9f2c1ad",
+  "blocking": true,
+  "evaluated_by": { "kind": "agent", "role": "quality-security-reviewer" },
+  "outcome": "blocked",
+  "criteria": [
+    {
+      "id": "ci-green-on-head",
+      "verdict": "pass",
+      "evidence": ["artifacts/pull-request.md"]
+    },
+    {
+      "id": "acceptance-conditions-covered",
+      "verdict": "pass",
+      "evidence": [
+        "artifacts/requirements.md#requirements",
+        "artifacts/test-report.md#acceptance-condition-coverage"
+      ]
+    },
+    {
+      "id": "security-checklist-complete",
+      "verdict": "skipped",
+      "note": "The dependency scanner the S6 item reads was unavailable for this evaluation; no verdict could be reached for that item, so the checklist is not complete. Re-evaluate when it is back.",
+      "evidence": ["artifacts/security-review.md"]
+    }
+  ]
+}

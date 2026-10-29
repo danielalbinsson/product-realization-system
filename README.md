@@ -75,6 +75,13 @@ A gate result cites a criterion as `<gate-id>/<criterion-id>` —
 prompts cite the criteria they must clear, and an evaluation produces one verdict per
 criterion against [`gates/gate-result.schema.json`](gates/gate-result.schema.json).
 
+Those verdicts roll up to the gate's outcome in [`delivery/gates.py`](delivery/gates.py) —
+computed, never chosen, and `tools/validate.py` rejects a result whose outcome does not
+follow from its own criteria. **A skipped criterion never rolls up to `pass`.** A skip is
+recorded, with the reason, and the gate reports `blocked`; a gate that could not evaluate a
+criterion has not been passed, it has been left unfinished. The alternative makes every
+blocking gate optional — including the one whose verdicts the human release decision reads.
+
 ## What is deliberately not here yet
 
 M0 fixed the architecture, the evidence schema and the checks; building the implementations

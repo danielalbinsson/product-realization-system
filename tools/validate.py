@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Validate the core's own contracts against their fixtures.
 
-Five things, each of which would otherwise rot silently:
+Six things, each of which would otherwise rot silently:
 
   1. lifecycle/stages.yaml parses, declares the seven stages, and every gate is well formed.
   2. The release stage's human decision is intact in the core — gate blocking, decision
@@ -13,6 +13,9 @@ Five things, each of which would otherwise rot silently:
      stage ids that lifecycle/stages.yaml declares, tunes only thresholds some gate
      declares, and does not bypass the release decision (ADR-0005).
   5. Every line of every fixture evidence trail satisfies evidence/schema/event.schema.json.
+  6. Every gate-result artifact covers exactly the criteria its gate declares, and its
+     `outcome` is the roll-up of its own verdicts (delivery/gates.py) rather than a value
+     somebody chose. A gate whose result does not follow from its criteria is not a gate.
 
 Fixtures exist so these schemas are exercised from the first commit rather than from the
 first project that happens to break them.
@@ -35,6 +38,10 @@ import yaml
 from jsonschema import Draft202012Validator
 
 ROOT = Path(__file__).resolve().parent.parent
+
+sys.path.insert(0, str(ROOT))
+from delivery.gates import gate_result_problems  # noqa: E402 — the roll-up is computed in one place
+
 EXPECTED_STAGES = [
     "discovery",
     "requirements",
@@ -297,6 +304,77 @@ def gate_tunables_by_stage(stages: list[Any], root: Path) -> dict[str, set[str]]
     return tunables
 
 
+def gate_specs_by_id(stages: list[Any], root: Path = ROOT) -> dict[str, Any]:
+    """Gate id -> the parsed gates/*.yaml behind it. Missing or unreadable files are skipped.
+
+    `content_problems` is what complains about a gate spec that is absent or malformed; this
+    exists so a gate *result* can be judged against the gate it claims to be.
+    """
+    specs: dict[str, Any] = {}
+    for stage in stages:
+        if not isinstance(stage, dict):
+            continue
+        gate = stage.get("gate")
+        if not isinstance(gate, dict) or not gate.get("spec"):
+            continue
+        path = root / str(gate["spec"])
+        if not path.is_file():
+            continue
+        try:
+            spec = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except yaml.YAMLError:
+            continue
+        if isinstance(spec, dict) and spec.get("id"):
+            specs[spec["id"]] = spec
+    return specs
+
+
+def gate_results_problems(
+    results_dir: Path,
+    specs: dict[str, Any],
+    validator: Draft202012Validator,
+    rel_base: str,
+) -> tuple[list[str], int]:
+    """Validate every gate-result artifact under `artifacts/gates/`. Returns (problems, count).
+
+    Shape first, against `gates/gate-result.schema.json`; then the things the schema cannot
+    see, in `delivery.gates.gate_result_problems` — criterion coverage, and whether `outcome`
+    is the roll-up of the result's own verdicts. A missing directory is not a problem: a
+    project that has not evaluated a gate yet has nothing to be wrong about.
+    """
+    problems: list[str] = []
+    count = 0
+
+    if not results_dir.is_dir():
+        return problems, count
+
+    for path in sorted(results_dir.glob("*.json")):
+        count += 1
+        rel = f"{rel_base}/{path.name}"
+        try:
+            result = json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            problems.append(f"{rel}: not valid JSON — {exc}")
+            continue
+        shape = [
+            f"{rel}: {'/'.join(str(p) for p in e.path) or '(root)'}: {e.message}"
+            for e in sorted(validator.iter_errors(result), key=lambda e: list(e.path))
+        ]
+        if shape:
+            problems.extend(shape)
+            continue  # the roll-up check reads fields the schema just said are wrong
+        spec = specs.get(result.get("gate"))
+        if spec is None:
+            problems.append(
+                f"{rel}: gate {result.get('gate')!r} is not declared by any stage — a result "
+                "for a gate that does not exist records an evaluation that never happened"
+            )
+            continue
+        problems.extend(gate_result_problems(result, spec, rel))
+
+    return problems, count
+
+
 def content_problems(stages: list[Any], root: Path = ROOT) -> list[str]:
     """Every stage's declared role, outputs, gate spec and decision are backed by a file.
 
@@ -497,6 +575,15 @@ def validate_target(target: Path) -> tuple[list[str], Any]:
         lines = trail_path.read_text(encoding="utf-8").splitlines()
         problems.extend(evidence_problems(lines, str(trail_path), event_validator))
 
+    results_dir = target / ".delivery" / "artifacts" / "gates"
+    gate_problems, _ = gate_results_problems(
+        results_dir,
+        gate_specs_by_id(core_stages, ROOT),
+        load_schema("gates/gate-result.schema.json"),
+        str(results_dir),
+    )
+    problems.extend(gate_problems)
+
     return problems, doc
 
 
@@ -513,11 +600,21 @@ def main() -> int:
     errors.extend(content_problems(core_stages))
     checks += 1
 
-    # The gate-result schema is not exercised by a fixture yet — nothing produces one until
-    # the stage runners do. Checking that it is at least a valid schema stops it rotting
-    # into something unusable in the meantime.
-    load_schema("gates/gate-result.schema.json")
+    gate_result_validator = load_schema("gates/gate-result.schema.json")
     checks += 1
+
+    specs = gate_specs_by_id(core_stages, ROOT)
+    results_dirs = sorted(p for p in ROOT.glob("fixtures/*/artifacts/gates") if p.is_dir())
+    if not results_dirs:
+        errors.append(
+            "no fixture gate results under fixtures/*/artifacts/gates — the roll-up rule and "
+            "the gate-result schema are untested"
+        )
+    for results_dir in results_dirs:
+        rel_base = results_dir.relative_to(ROOT).as_posix()
+        found, seen = gate_results_problems(results_dir, specs, gate_result_validator, rel_base)
+        errors.extend(found)
+        checks += seen
 
     gate_tunables = gate_tunables_by_stage(core_stages, ROOT)
     config_validator = load_schema("config/config.schema.json")
@@ -546,7 +643,10 @@ def main() -> int:
             print(f"  {e}")
         return 1
 
-    print(f"validate: clean — {checks} check(s) across stages, content, config and evidence")
+    print(
+        f"validate: clean — {checks} check(s) across stages, content, config, evidence "
+        "and gate results"
+    )
     return 0
 
 

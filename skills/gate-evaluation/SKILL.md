@@ -55,18 +55,22 @@ basis is not recorded cannot be disputed, which sounds like a strength and is th
 
 ## 3. Roll up
 
-Mechanical, not a judgement:
+Mechanical, not a judgement — `delivery/gates.py` computes it and `tools/validate.py`
+rejects a result whose `outcome` disagrees with its own verdicts:
 
-| Criterion verdicts | Gate outcome |
-|---|---|
-| all `pass` | `pass` |
-| any `fail` | `fail` |
-| no `fail`, any `blocked` | `blocked` |
-| no `fail` or `blocked`, any `skipped` | `pass` |
+| Criterion verdicts | Blocking gate | Advisory gate |
+|---|---|---|
+| any `fail` | `fail` | `fail` |
+| no `fail`, any `blocked` | `blocked` | `blocked` |
+| no `fail` or `blocked`, any `skipped` | `blocked` | `skipped` |
+| all `pass` | `pass` | `pass` |
 
-A non-blocking gate rolls up identically. Blocking changes what happens next, not what is
-recorded — an advisory gate that writes `pass` because nothing depends on it destroys the
-only measure of whether it was worth having.
+**A skip never rolls up to `pass`.** If you could not evaluate a criterion, the gate has not
+been passed — it has not been finished. Skipping is still legal and still recorded, with the
+`note` saying what stopped you; what it cannot do is produce the same outcome as having
+checked. An advisory gate writes `skipped` rather than `pass` for the same reason: it blocks
+nothing either way, and a gate that records `pass` because nothing depended on it destroys
+the only measure of whether it was worth having.
 
 ## 4. Write the result, then the event
 
@@ -96,7 +100,12 @@ digested so it cannot be edited afterwards without the mismatch showing.
   the trail whether or not it stopped anything, and a non-blocking gate that keeps failing
   is an argument for making it blocking.
 - **`blocked`** — do not retry silently. Fix the input or the tooling, and if a human had to
-  intervene, that is `unplanned:tooling-failure` on the intervention taxonomy (ADR-0006).
+  intervene, that is `unplanned:tooling-failure` on the intervention taxonomy (ADR-0006). A
+  blocking gate with a skipped criterion lands here: the stage does not exit, and the way
+  out is to evaluate the criterion, not to re-roll the result.
+- **`skipped`, gate not blocking** — continue, and leave it on the trail. An advisory gate
+  that is skipped every time is either a gate nobody can run or a gate nobody needs, and
+  the trail is what tells those two apart.
 
 ## Never
 

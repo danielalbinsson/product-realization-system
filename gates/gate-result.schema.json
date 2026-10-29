@@ -38,7 +38,7 @@
     "outcome": {
       "type": "string",
       "enum": ["pass", "fail", "skipped", "blocked"],
-      "description": "The roll-up. Any fail -> fail; else any blocked -> blocked; else pass. The same value goes on the gate.evaluated event, so the two can be cross-checked."
+      "description": "The roll-up, computed in delivery/gates.py — never chosen. Any fail -> fail; else any blocked -> blocked; else any skipped -> blocked on a blocking gate and skipped on an advisory one; else pass. A skipped criterion never produces pass: a gate that could not evaluate a criterion has not been passed, it has been left unfinished. The same value goes on the gate.evaluated event, so the two can be cross-checked."
     },
     "criteria": {
       "type": "array",

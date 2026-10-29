@@ -66,18 +66,33 @@ the event, so the roll-up is on the trail and the detail is one dereference away
 it cannot be edited after the fact without the mismatch showing. No schema change was
 required to get per-item verdicts, and none was made.
 
-**The roll-up rule**, which is not a judgement call:
+**The roll-up rule**, which is not a judgement call, and is not prose either — it is
+computed in [`delivery/gates.py`](../delivery/gates.py) and `tools/validate.py` rejects any
+gate result whose `outcome` does not follow from its own verdicts:
 
-| Criterion verdicts | Gate outcome |
-|---|---|
-| every criterion `pass` | `pass` |
-| any criterion `fail` | `fail` |
-| no `fail`, any `blocked` | `blocked` |
-| no `fail` or `blocked`, any `skipped` | `pass`, and each skip carries a reason |
+| Criterion verdicts | Blocking gate | Advisory gate |
+|---|---|---|
+| any criterion `fail` | `fail` | `fail` |
+| no `fail`, any `blocked` | `blocked` | `blocked` |
+| no `fail` or `blocked`, any `skipped` | `blocked` | `skipped` |
+| every criterion `pass` | `pass` | `pass` |
 
-A non-blocking gate records the same verdicts and the same outcome. Blocking changes what
-happens next, not what is recorded — an advisory gate that quietly records `pass` would make
-the trail useless for exactly the measure it exists to support.
+**A skipped criterion never produces `pass`.** That row read `pass` in the first version of
+this document, which made every blocking gate in the system optional: skip a criterion, add
+a note, and the gate still reported `pass` to the trail — including `release-readiness`,
+whose criteria are the evidence the human release decision is handed (ADR-0005). "All prior
+gates passed on the commit being released" has to mean they were evaluated.
+
+A skip is not a failure, so `fail` would be wrong in the other direction and would feed the
+defect-escape and rework measures a defect that does not exist (ADR-0003). `blocked` already
+means *not evaluated; do not retry silently; fix the input or the tooling*, and it does not
+exit the stage. An advisory gate rolls up to `skipped` for the same reason — it blocks
+nothing either way, and recording `pass` for a criterion nobody checked destroys the only
+measure of whether that gate was worth having.
+
+Skips stay legal and stay visible: every verdict other than `pass` requires a `note`, so the
+trail carries what was not checked and why. Blocking changes what happens next, not what is
+recorded.
 
 The procedure is written once, for any role, in
 [`skills/gate-evaluation`](../skills/gate-evaluation/SKILL.md).

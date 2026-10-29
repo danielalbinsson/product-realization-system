@@ -20,6 +20,7 @@ Run: python tools/test_content.py
 from __future__ import annotations
 
 import copy
+import json
 import sys
 from pathlib import Path
 from typing import Any, Callable
@@ -32,12 +33,18 @@ from validate import (  # noqa: E402
     ROOT,
     config_problems,
     content_problems,
+    gate_results_problems,
     gate_spec_problems,
+    gate_specs_by_id,
     gate_tunables_by_stage,
     human_decision_problems,
     load_schema,
     stages_problems,
 )
+
+sys.path.insert(0, str(ROOT))
+
+from delivery.gates import gate_result_problems, roll_up  # noqa: E402
 
 DECISIONS_REL = "policies/human-decisions.yaml"
 
@@ -306,11 +313,173 @@ def run_threshold_cases() -> None:
     )
 
 
+# ---------------------------------------------------------------------------------------
+# The roll-up, and gate results that follow from their own verdicts
+# ---------------------------------------------------------------------------------------
+
+
+def run_roll_up_cases() -> None:
+    """The rule itself, including the one row that used to be wrong.
+
+    The first version of this document rolled `skipped` up to `pass`, which made every
+    blocking gate optional. These cases exist so that cannot come back silently.
+    """
+    for verdicts, blocking, expected, label in [
+        (["pass", "pass"], True, "pass", "all pass, blocking"),
+        (["pass", "pass"], False, "pass", "all pass, advisory"),
+        (["pass", "fail"], True, "fail", "any fail, blocking"),
+        (["pass", "fail"], False, "fail", "any fail, advisory"),
+        (["fail", "blocked", "skipped"], True, "fail", "fail outranks blocked and skipped"),
+        (["pass", "blocked"], True, "blocked", "any blocked, blocking"),
+        (["pass", "blocked"], False, "blocked", "any blocked, advisory — it still did not run"),
+        (["blocked", "skipped"], True, "blocked", "blocked outranks skipped"),
+        (["pass", "skipped"], True, "blocked", "a skip on a BLOCKING gate"),
+        (["pass", "skipped"], False, "skipped", "a skip on an ADVISORY gate"),
+        (["skipped", "skipped"], True, "blocked", "every criterion skipped, blocking"),
+        ([], True, "blocked", "no verdicts at all"),
+        ([], False, "blocked", "no verdicts at all, advisory"),
+        (["pass", "probably-fine"], True, "blocked", "an unreadable verdict"),
+    ]:
+        got = roll_up(verdicts, blocking)
+        record(got == expected, f"roll-up: {label} -> {expected}", f"got {got!r}")
+
+    # Said separately from the table because it is the regression, not a case: no set of
+    # verdicts containing a skip may ever produce `pass`, on either kind of gate.
+    for blocking in (True, False):
+        kind = "blocking" if blocking else "advisory"
+        record(
+            roll_up(["pass", "pass", "skipped"], blocking) != "pass",
+            f"roll-up: a skipped criterion must never pass a {kind} gate",
+            "it did",
+        )
+
+
+def run_gate_result_cases() -> None:
+    specs = gate_specs_by_id(core_stages())
+    results_dir = ROOT / "fixtures/minimal-project/artifacts/gates"
+    validator = load_schema("gates/gate-result.schema.json")
+
+    fixtures = sorted(results_dir.glob("*.json"))
+    record(len(fixtures) >= 3, "gate results: the fixture exercises the roll-up", f"got {len(fixtures)}")
+
+    found, seen = gate_results_problems(results_dir, specs, validator, "fixture")
+    record(not found, "gate results: the real fixture results are accepted", f"got {found}")
+    record(seen == len(fixtures), "gate results: every fixture result was read", f"read {seen}")
+
+    def real(name: str) -> dict[str, Any]:
+        return json.loads((results_dir / f"{name}.json").read_text(encoding="utf-8"))
+
+    def check(result: dict[str, Any], name: str = "verification-verification") -> list[str]:
+        spec = specs[real(name)["gate"]]
+        return gate_result_problems(result, spec, "mutated.json")
+
+    # The skipped criterion on a blocking gate: the fixture records `blocked`. Claiming
+    # `pass` for the same verdicts is exactly the bug, so it must be refused.
+    claimed_pass = real("verification-verification")
+    claimed_pass["outcome"] = "pass"
+    must_reject(
+        check(claimed_pass),
+        "gate result: a blocking gate claiming pass with a skipped criterion must be rejected",
+        "roll up",
+    )
+
+    dropped = real("verification-verification")
+    dropped["criteria"] = [c for c in dropped["criteria"] if c["verdict"] != "skipped"]
+    dropped["outcome"] = "pass"
+    must_reject(
+        dropped_problems := check(dropped),
+        "gate result: dropping the criterion that would not pass must be rejected",
+        "security-checklist-complete",
+    )
+    record(
+        any("not a way to pass it" in p for p in dropped_problems),
+        "gate result: the message must say omission is not a pass",
+        f"got {dropped_problems}",
+    )
+
+    duplicated = real("verification-verification")
+    duplicated["criteria"].append(dict(duplicated["criteria"][0]))
+    must_reject(
+        check(duplicated),
+        "gate result: two verdicts for one criterion must be rejected",
+        "duplicate",
+    )
+
+    invented = real("verification-verification")
+    invented["criteria"][0]["id"] = "a-criterion-nobody-declared"
+    must_reject(
+        check(invented),
+        "gate result: a verdict on a criterion the gate does not declare must be rejected",
+        "not declared",
+    )
+
+    unexplained = real("verification-verification")
+    for criterion in unexplained["criteria"]:
+        criterion.pop("note", None)
+    must_reject(
+        check(unexplained),
+        "gate result: a skip with no note must be rejected",
+        "note",
+    )
+
+    mislabelled = real("verification-verification")
+    mislabelled["blocking"] = False  # would turn `blocked` into `skipped`
+    must_reject(
+        check(mislabelled),
+        "gate result: a result disagreeing with its gate on blocking must be rejected",
+        "blocking",
+    )
+
+    wrong_stage = real("verification-verification")
+    wrong_stage["stage"] = "release"
+    must_reject(
+        check(wrong_stage),
+        "gate result: a result naming the wrong stage must be rejected",
+        "stage",
+    )
+
+    # The advisory gate rolls up to `skipped`, not `pass` — the same correction, other column.
+    advisory_pass = real("outcomes-outcome-reported")
+    advisory_pass["outcome"] = "pass"
+    must_reject(
+        gate_result_problems(advisory_pass, specs["outcome-reported"], "mutated.json"),
+        "gate result: an advisory gate claiming pass with a skipped criterion must be rejected",
+        "roll up",
+    )
+
+    # Same results, no gate specs to judge them against — a result for a gate no stage
+    # declares records an evaluation that never happened.
+    orphaned, _ = gate_results_problems(results_dir, {}, validator, "fixture")
+    must_reject(
+        orphaned,
+        "gate result: a result for a gate no stage declares must be rejected",
+        "not declared by any stage",
+    )
+
+    # Shape is the schema's job, and it has to actually do it: a non-pass verdict with no
+    # note has to fail before the roll-up ever reads it.
+    bare_skip = {
+        "schema_version": 1,
+        "gate": "verification",
+        "stage": "verification",
+        "at": "2026-03-04T08:41:02Z",
+        "outcome": "blocked",
+        "criteria": [{"id": "ci-green-on-head", "verdict": "skipped"}],
+    }
+    record(
+        bool(list(validator.iter_errors(bare_skip))),
+        "gate result schema: a skip with no note must not validate",
+        "it validated",
+    )
+
+
 def main() -> int:
     run_declared_content_cases()
     run_gate_spec_cases()
     run_human_decision_cases()
     run_threshold_cases()
+    run_roll_up_cases()
+    run_gate_result_cases()
 
     if failures:
         print(f"test_content: {len(failures)} failure(s), {passes} passed\n")
