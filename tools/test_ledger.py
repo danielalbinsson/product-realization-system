@@ -484,6 +484,166 @@ def test_accept_caveat_is_always_present() -> None:
     record("synthetic" in md, "accept: the synthetic-data caveat travels in the Markdown rendering")
 
 
+# ---------------------------------------------------------------------------
+# PRO-15: `human.decision_requested` / `human.decision_answered` (ADR-0002's two-phase
+# amendment, M1-10) were invisible to KNOWN_EVENT_TYPES until this fix — every decision
+# recorded through the port silently stopped counting as a human intervention. The schema
+# that validates this event shape ships on m1/adr-0002-two-phase, not yet on this branch, so
+# these are fed to compute() directly, the same way
+# test_accept_unknown_type_or_stage_is_handled_defensively_in_compute exercises compute()'s
+# dispatch independent of the schema gate above it.
+# ---------------------------------------------------------------------------
+
+
+def test_decision_pair_counts_once_as_planned_not_unplanned() -> None:
+    order = ledger.stage_order()
+    policy = ledger.load_human_decisions_policy()
+    decision = {"id": "plt-1", "prompt": "Approve the measures?", "options": ["approve", "reject"]}
+    events = [
+        {
+            "type": "human.decision_requested",
+            "run": "run-decision",
+            "stage": "requirements",
+            "at": "2026-11-03T10:00:00Z",
+            "decision": decision,
+        },
+        {
+            "type": "human.decision_answered",
+            "run": "run-decision",
+            "stage": "requirements",
+            "at": "2026-11-03T10:05:00Z",
+            "decision": {**decision, "selected_option_id": "approve"},
+        },
+    ]
+
+    result = ledger.compute(events, order=order, policy=policy)
+    cls = result["human_interventions"]["by_class"]
+
+    record(
+        result["human_interventions"]["total_count"] == 1,
+        "decision-pair: counts once, not twice (one for the request, one for the answer)",
+        str(result["human_interventions"]),
+    )
+    record(cls["planned"]["count"] == 1, "decision-pair: classified planned", str(cls))
+    record(
+        cls["planned"]["by_decision"]["approve-measures"] == 1,
+        "decision-pair: attributed to approve-measures",
+        str(cls["planned"]),
+    )
+    record(cls["unplanned"]["count"] == 0, "decision-pair: never counted as unplanned", str(cls["unplanned"]))
+    record(cls["invalid_code"]["count"] == 0, "decision-pair: not invalid_code", str(cls["invalid_code"]))
+    record(
+        {sid for sid, items in result["human_interventions"]["by_stage"].items() if items} == {"requirements"},
+        "decision-pair: located at requirements",
+        str(result["human_interventions"]["by_stage"]),
+    )
+
+
+def test_pending_decision_requested_without_answer_is_not_an_intervention() -> None:
+    order = ledger.stage_order()
+    policy = ledger.load_human_decisions_policy()
+    events = [
+        {
+            "type": "human.decision_requested",
+            "run": "run-pending",
+            "stage": "requirements",
+            "at": "2026-11-03T10:00:00Z",
+            "decision": {"id": "plt-2", "prompt": "Approve the measures?", "options": ["approve", "reject"]},
+        },
+    ]
+
+    result = ledger.compute(events, order=order, policy=policy)
+
+    record(
+        result["human_interventions"]["total_count"] == 0,
+        "pending: an unanswered decision_requested is not an intervention",
+        str(result["human_interventions"]),
+    )
+    record(
+        result["forward_compatibility"]["unrecognized_event_types"] == 0,
+        "pending: decision_requested is a known type, not forward-compatibility noise",
+        str(result["forward_compatibility"]),
+    )
+
+
+def test_decision_answered_naming_an_undeclared_stage_is_invalid_code() -> None:
+    order = ledger.stage_order()
+    policy = ledger.load_human_decisions_policy()
+    events = [
+        {
+            "type": "human.decision_answered",
+            "run": "run-undeclared",
+            "stage": "implementation",  # a real stage; no stage_decisions entry names it
+            "at": "2026-11-03T10:00:00Z",
+            "decision": {
+                "id": "plt-3",
+                "prompt": "Proceed?",
+                "options": ["yes", "no"],
+                "selected_option_id": "yes",
+            },
+        },
+    ]
+
+    result = ledger.compute(events, order=order, policy=policy)
+    cls = result["human_interventions"]["by_class"]
+
+    record(
+        result["human_interventions"]["total_count"] == 1,
+        "undeclared-stage: still counted as an intervention",
+        str(result["human_interventions"]),
+    )
+    record(cls["invalid_code"]["count"] == 1, "undeclared-stage: classified invalid_code", str(cls))
+    record(
+        cls["unplanned"]["count"] == 0,
+        "undeclared-stage: never folded into unplanned:uncategorised (§4 rule 3)",
+        str(cls["unplanned"]),
+    )
+    record(
+        bool(cls["invalid_code"]["items"])
+        and (cls["invalid_code"]["items"][0]["attempted_kind"], cls["invalid_code"]["items"][0]["attempted_id"])
+        == ("decision", "implementation"),
+        "undeclared-stage: names the attempted stage",
+        str(cls["invalid_code"]),
+    )
+
+
+def test_decision_answered_with_no_stage_at_all_is_invalid_code_not_crash() -> None:
+    order = ledger.stage_order()
+    policy = ledger.load_human_decisions_policy()
+    events = [
+        {
+            "type": "human.decision_answered",
+            "run": "run-no-stage",
+            "at": "2026-11-03T10:00:00Z",
+            "decision": {
+                "id": "plt-4",
+                "prompt": "Proceed?",
+                "options": ["yes", "no"],
+                "selected_option_id": "yes",
+            },
+        },
+    ]
+
+    result = ledger.compute(events, order=order, policy=policy)
+    cls = result["human_interventions"]["by_class"]
+
+    record(
+        result["human_interventions"]["total_count"] == 1,
+        "no-stage: still counted as an intervention, not silently dropped",
+        str(result["human_interventions"]),
+    )
+    record(
+        cls["invalid_code"]["count"] == 1,
+        "no-stage: classified invalid_code rather than crashing",
+        str(cls),
+    )
+    record(
+        result["forward_compatibility"]["unrecognized_or_missing_stage"] == 1,
+        "no-stage: also visible under forward_compatibility's missing-stage count",
+        str(result["forward_compatibility"]),
+    )
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="delivery-ledger-test-") as tmp_str:
         tmp = Path(tmp_str)
@@ -503,6 +663,10 @@ def main() -> int:
     test_accept_unknown_type_or_stage_is_handled_defensively_in_compute()
     test_accept_fixture_measures_are_correct()
     test_accept_caveat_is_always_present()
+    test_decision_pair_counts_once_as_planned_not_unplanned()
+    test_pending_decision_requested_without_answer_is_not_an_intervention()
+    test_decision_answered_naming_an_undeclared_stage_is_invalid_code()
+    test_decision_answered_with_no_stage_at_all_is_invalid_code_not_crash()
 
     if failures:
         print(f"test_ledger: {len(failures)} failure(s), {passes} passed\n")

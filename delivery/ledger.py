@@ -53,6 +53,8 @@ KNOWN_EVENT_TYPES = frozenset(
         "stage.exited",
         "gate.evaluated",
         "human.intervened",
+        "human.decision_requested",
+        "human.decision_answered",
         "rework.started",
         "cost.sampled",
         "artifact.produced",
@@ -161,6 +163,60 @@ def classify_intervention_reason(reason: Any, policy: dict[str, Any]) -> dict[st
     if ident in category_ids:
         return {"class": "unplanned", "category": ident}
     return {"class": "invalid_code", "kind": "unplanned", "attempted": ident}
+
+
+def _stage_decision_reason_code(stage: Any, policy: dict[str, Any]) -> str | None:
+    """The `stage_decisions` entry's `reason_code` for one stage, or None if no entry
+    declares it (or the entry declares one with no usable `reason_code`).
+
+    `tools/validate.py`'s `human_decision_problems` rejects a policy file in which two
+    `stage_decisions` entries name the same `stage` (PRO-15), so as long as that check is
+    green, at most one entry can match and "first match" below is never a real choice.
+    """
+    if not isinstance(stage, str) or not stage.strip():
+        return None
+    for entry in policy.get("stage_decisions") or []:
+        if isinstance(entry, dict) and entry.get("stage") == stage:
+            code = entry.get("reason_code")
+            return code if isinstance(code, str) and code.strip() else None
+    return None
+
+
+def classify_decision(stage: Any, policy: dict[str, Any]) -> dict[str, Any]:
+    """Classify one `human.decision_answered` event by the stage its decision was opened in,
+    never by its free-text `reason` (PRO-15).
+
+    `human.intervened.reason` is written by the person or agent recording the intervention
+    and is free text carrying an ADR-0006 prefix by convention only.
+    `human.decision_answered.reason` is different: it is `HumanDecision.reason`, supplied by
+    whatever answered the decision through the orchestration port, with no guarantee it
+    carries any prefix at all. Classifying it the same way `classify_intervention_reason`
+    classifies `human.intervened` would move every decision with an unprefixed answer into
+    `unplanned:uncategorised` — exactly the silent undercount this fix exists to close.
+
+    A decision opened via `open_human_decision` at a point `lifecycle/stages.yaml` declares a
+    `human_decision` for is `planned` by construction: the system chose to stop there. So this
+    resolves the decision's `stage` to the `stage_decisions` entry declared for it and reuses
+    `classify_intervention_reason` on that entry's own `reason_code` — the taxonomy is still
+    read from `policies/human-decisions.yaml`, never hardcoded here, and the id-validity check
+    is not duplicated.
+
+    Returns one of:
+      - `{"class": "planned", "id": <stage_decisions id>}`
+      - `{"class": "invalid_code", "kind": "decision", "attempted": <stage, or "<missing>">}`
+        — the event names a stage (or no stage at all) with no `stage_decisions` entry. Per
+        §4 rule 3 this is `invalid_code`, not `unplanned:uncategorised`: a decision event is a
+        recognised shape, and one pointing at an undeclared stage looks classified when it
+        is not, which is worse than carrying no code at all.
+
+    Never returns `"expected"` or `"unplanned"` — a decision opened through the port is never
+    a consultation or a rescue; both of those are `human.intervened`, not this event type.
+    """
+    reason_code = _stage_decision_reason_code(stage, policy)
+    if reason_code is None:
+        attempted = stage if isinstance(stage, str) and stage.strip() else "<missing>"
+        return {"class": "invalid_code", "kind": "decision", "attempted": attempted}
+    return classify_intervention_reason(reason_code, policy)
 
 
 def parse_at(value: Any) -> datetime | None:
@@ -370,6 +426,39 @@ def compute(events: list[dict[str, Any]], *, order: list[str], policy: dict[str,
                     classification["category"], {"count": 0, "severity": None, "means": None}
                 )
                 cat["count"] += 1
+            elif classification["class"] == "invalid_code":
+                invalid_code_items.append(
+                    {
+                        "run": e.get("run"),
+                        "at": e.get("at"),
+                        "reason": e.get("reason"),
+                        "attempted_kind": classification["kind"],
+                        "attempted_id": classification["attempted"],
+                    }
+                )
+
+        elif etype == "human.decision_answered":
+            # `human.decision_requested` (PRO-15) is deliberately not its own branch: a
+            # decision pair is one intervention, and it is the *answer* that happened — a
+            # request with no matching answer is a decision still pending, not an
+            # intervention, and must not move this count (same defect shape ADR-0003's
+            # override count had before PRO-9, counted here instead of there).
+            decision = e.get("decision") or {}
+            decision_stage = estage if estage is not None else decision.get("stage")
+            decision_stage_known = decision_stage in order_index
+
+            human_total += 1
+            if decision_stage_known:
+                human_by_stage[decision_stage].append(
+                    {"run": e.get("run"), "at": e.get("at"), "reason": e.get("reason")}
+                )
+            else:
+                unrecognized_stages += 1
+
+            classification = classify_decision(decision_stage, policy)
+            if classification["class"] == "planned":
+                did = classification["id"]
+                planned_by_decision[did] = planned_by_decision.get(did, 0) + 1
             elif classification["class"] == "invalid_code":
                 invalid_code_items.append(
                     {
