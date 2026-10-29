@@ -47,6 +47,7 @@ class PaperclipAdapter(OrchestrationPort):
     def _do_open_human_decision(
         self,
         *,
+        request_key: str,
         prompt: str,
         options: Sequence[DecisionOption],
         work_item: str | None,
@@ -56,10 +57,19 @@ class PaperclipAdapter(OrchestrationPort):
         This is the half of the old `request_human_decision` that Paperclip can actually
         do. The other half — getting the answer — is `_do_resume_human_decision`, called on
         whatever run happens to be alive when the human has answered.
+
+        `request_key` goes down to the transport, which makes it the interaction's
+        `idempotencyKey`. Paperclip deduplicates on that key, so this is the layer at which
+        "same attempt" and "new attempt" become true of the control plane and not only of
+        our trail: two runs retrying one attempt leave the human one card to answer, and a
+        fresh attempt after rework gets a new card even though it reads identically to the
+        one they approved last week (PRO-18).
         """
         options_payload = [{"id": o.id, "label": o.label} for o in options]
         issue = work_item or self._issue_id
-        return self._transport.create_decision(issue_id=issue, prompt=prompt, options=options_payload)
+        return self._transport.create_decision(
+            issue_id=issue, prompt=prompt, options=options_payload, request_key=request_key
+        )
 
     def _do_resume_human_decision(self, handle: DecisionHandle) -> HumanDecision | None:
         """One poll, no loop. `None` means the human has not answered yet, which is an

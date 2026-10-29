@@ -170,11 +170,12 @@
     },
     "decision": {
       "type": "object",
-      "description": "The human decision this event is about (ADR-0002). Written by the orchestration port, not by hand: `human.decision_requested` carries the handle a later run resumes from, and `human.decision_answered` carries the same handle plus the option chosen.",
+      "description": "The human decision this event is about (ADR-0002). Written by the orchestration port, not by hand: `human.decision_requested` carries the handle a later run resumes from, and `human.decision_answered` carries the same handle plus the option chosen. On the versioning rule stated under `type`: `request_key` is a required field added to this object after it was first written, which would ordinarily be a breaking change needing a version bump. It is not one here, because this object and the two event types that carry it are introduced by the same unmerged change (M1-10) and have never existed in a trail anyone has written. Tightening it before it ships is the last moment at which that is free.",
       "required": [
         "id",
         "prompt",
-        "options"
+        "options",
+        "request_key"
       ],
       "additionalProperties": false,
       "properties": {
@@ -182,6 +183,11 @@
           "type": "string",
           "minLength": 1,
           "description": "Platform-stable decision id. Correlates the requested and answered events."
+        },
+        "request_key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Caller-chosen identity of the decision ATTEMPT, distinct from `id`, which is the platform's identity for what that attempt created (ADR-0002 amendment, PRO-18). Retrying one attempt reuses its key and must not produce a second human.decision_requested; a new attempt after rework takes a new key and gets a decision of its own even if its prompt is word-for-word identical. Two requested events sharing a key but naming different ids mean one attempt was opened twice, which tools/validate.py rejects."
         },
         "prompt": {
           "type": "string",

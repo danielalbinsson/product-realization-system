@@ -84,6 +84,7 @@ from delivery.orchestration.port import DecisionOption
 # process exits, exactly as it would be mid-flight on a real platform.
 fake = FakeAdapter(trail_path=Path({trail!r}))
 handle = fake.open_human_decision(
+    request_key="cross-process-attempt",
     prompt="Ship it?",
     options=[DecisionOption(id="yes", label="Yes"), DecisionOption(id="no", label="No")],
     stage="release",
@@ -163,6 +164,7 @@ from delivery.orchestration.port import DecisionOption
 # `decide` returning None: this process asks and exits without any answer existing anywhere.
 fake = FakeAdapter(trail_path=Path({trail!r}), decide=lambda prompt, options: None)
 handle = fake.open_human_decision(
+    request_key="three-process-attempt",
     prompt="Ship it?",
     options=[DecisionOption(id="yes", label="Yes"), DecisionOption(id="no", label="No")],
     stage="release",
@@ -248,6 +250,7 @@ def case_concurrent_resume_records_the_answer_exactly_once() -> None:
         trail = Path(tmp_str) / "trail.jsonl"
         opener = FakeAdapter(trail_path=trail, decide=lambda p, o: None)
         handle = opener.open_human_decision(
+            request_key="concurrent-resume-attempt",
             prompt="Ship?",
             options=[DecisionOption(id="yes", label="Yes"), DecisionOption(id="no", label="No")],
             stage="release",
@@ -307,7 +310,7 @@ class _StubTransport:
     def create_work_item(self, *, title: str, parent_issue_id: str) -> str:
         return "w1"
 
-    def create_decision(self, *, issue_id: str, prompt: str, options: Any) -> str:
+    def create_decision(self, *, issue_id: str, prompt: str, options: Any, request_key: str) -> str:
         return "d1"
 
     def poll_decision(self, *, decision_id: str, issue_id: str) -> dict[str, Any] | None:
@@ -326,7 +329,7 @@ def case_supports_blocking_guard_cannot_be_bypassed_by_assignment() -> None:
         )
 
         try:
-            adapter.await_human_decision(prompt="Proceed?", options=[DecisionOption(id="yes", label="Yes")])
+            adapter.await_human_decision(request_key="blocking-guard-attempt", prompt="Proceed?", options=[DecisionOption(id="yes", label="Yes")])
             record(False, "guard: await_human_decision on the paperclip adapter must raise BlockingNotSupported", "it returned normally")
         except BlockingNotSupported:
             record(True, "guard: await_human_decision on the paperclip adapter raises BlockingNotSupported by default")

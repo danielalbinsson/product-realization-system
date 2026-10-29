@@ -16,6 +16,38 @@ thinks: a Paperclip agent runs in short heartbeats, and the answer arrives by wa
 memory cannot be resumed by the process that is actually given the answer, so the handle is
 written to the evidence trail and `pending_decisions()` reads it back.
 
+## Decision-attempt identity: `request_key` (PRO-18)
+
+Two-phase decisions made a question that the single blocking call never had to answer: when a
+later run calls `open_human_decision` again, is it *retrying the attempt already in flight*,
+or *opening a new one*? The caller is the only thing that knows, and until PRO-18 the caller
+was never asked — identity was inferred from the question's wording, by hashing the prompt
+and option ids into the platform's idempotency key. That inference is wrong in both
+directions, and both directions were reproduced before this was written:
+
+- **Retry looked new.** A retry got the same platform decision back (the platform deduped on
+  the content hash) and recorded a *second* `human.decision_requested` for it. One decision,
+  two request events — which `tools/validate.py` rejects outright as a reused decision id, so
+  an ordinary retry produced an invalid evidence trail.
+- **A new attempt looked like a retry.** `approve-release` asks the same words every time.
+  After a rejection and rework, the release manager opening a fresh approval got the *old,
+  already-answered* decision back, and `resume_human_decision` returned the previous
+  approval immediately. A changed release shipped on an approval nobody gave it.
+
+So identity is now explicit and durable: every `open_human_decision` takes a **`request_key`**
+naming the decision *attempt*, it travels through the adapter to the platform's idempotency
+key, and it is written into the trail on the handle. The key is what makes both halves true at
+once, and neither is derivable from the wording:
+
+- same key → same attempt → one handle, one `human.decision_requested`, however many runs
+  retry it;
+- different key → different attempt → a new decision the human must answer again, however
+  identical the words.
+
+Choosing it is the caller's job and belongs with the caller's own notion of an attempt — for
+`approve-release` that is the commit being released plus the rework cycle, not the sentence
+put to the human. `policies/human-decisions.yaml` carries that guidance per decision point.
+
 Two of these are genuinely platform-specific and stay abstract: creating a work item and
 putting a decision in front of a human both require reaching an actual orchestration
 platform. The other two are not — `record_evidence`'s storage is JSONL in the target repo
@@ -78,11 +110,17 @@ class DecisionHandle:
     process can validate the answer without having to re-state the question — and it round
     trips through the evidence trail, so the process that resumes a decision need not be the
     process that opened it.
+
+    `request_key` is the attempt's identity and `id` is the platform's: the key is chosen by
+    the caller before anything exists on the platform, the id is what the platform called the
+    thing it created. Keeping both on the handle is what lets a later run recognise its own
+    retry — it knows its key, it does not yet know the id (PRO-18).
     """
 
     id: str
     prompt: str
     option_ids: tuple[str, ...]
+    request_key: str
     work_item: str | None = None
     stage: str | None = None
 
@@ -91,6 +129,7 @@ class DecisionHandle:
             "id": self.id,
             "prompt": self.prompt,
             "options": list(self.option_ids),
+            "request_key": self.request_key,
         }
         if self.work_item is not None:
             payload["work_item"] = self.work_item
@@ -100,13 +139,14 @@ class DecisionHandle:
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> "DecisionHandle":
-        missing = [k for k in ("id", "prompt", "options") if k not in raw]
+        missing = [k for k in ("id", "prompt", "options", "request_key") if k not in raw]
         if missing:
             raise ValueError(f"DecisionHandle.from_dict: missing {', '.join(missing)}")
         return cls(
             id=str(raw["id"]),
             prompt=str(raw["prompt"]),
             option_ids=tuple(str(o) for o in raw["options"]),
+            request_key=str(raw["request_key"]),
             work_item=raw.get("work_item"),
             stage=raw.get("stage"),
         )
@@ -135,6 +175,29 @@ def pending_decisions(trail_path: Path) -> list[DecisionHandle]:
         elif event.get("type") == "human.decision_answered":
             answered.add(str(decision_id))
     return [handle for decision_id, handle in opened.items() if decision_id not in answered]
+
+
+def recorded_request(trail_path: Path, request_key: str) -> DecisionHandle | None:
+    """The handle already recorded for `request_key`, or `None` if this attempt is new.
+
+    The trail is the only durable record of which attempts exist, so this — not an in-process
+    cache — is what tells a later run whether it is retrying or starting something. Answered
+    attempts are included deliberately: a retry of an answered attempt must still resolve to
+    the same handle, and the `None` case has to mean "never opened" rather than "opened and
+    since settled", or every rediscovered retry would open a duplicate (PRO-18).
+    """
+    if not trail_path.exists():
+        return None
+    for line in trail_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        event = json.loads(line)
+        if event.get("type") != "human.decision_requested":
+            continue
+        decision = event.get("decision") or {}
+        if str(decision.get("request_key")) == str(request_key):
+            return DecisionHandle.from_dict(decision)
+    return None
 
 
 class OrchestrationPort(ABC):
@@ -198,6 +261,7 @@ class OrchestrationPort(ABC):
     def open_human_decision(
         self,
         *,
+        request_key: str,
         prompt: str,
         options: Sequence[DecisionOption],
         work_item: str | None = None,
@@ -208,7 +272,25 @@ class OrchestrationPort(ABC):
         Never blocks, for any adapter. The returned handle is also written to the evidence
         trail as `human.decision_requested`, which is what lets a different process — a
         later heartbeat, a resumed run — pick the decision up via `pending_decisions()`.
+
+        `request_key` names the *attempt* (PRO-18, see the module docstring). Calling this
+        again with a key the trail already carries is a **retry**: it returns the handle
+        recorded the first time, opens nothing on the platform, and records nothing — so a
+        decision retried across ten runs is still one decision with one request event.
+        Calling it with a key the trail has never seen is a **new attempt**, and gets a new
+        decision the human has to answer, even if the wording is identical to one they
+        already answered.
+
+        It is required, not defaulted. There is no honest default: deriving one from the
+        prompt is what made a fresh approval resolve to a stale one, and generating a new one
+        per call would make every retry a duplicate. Only the caller knows which of the two
+        it is doing, so the caller has to say.
         """
+        if not request_key or not request_key.strip():
+            raise ValueError(
+                "open_human_decision: request_key is required — it is what distinguishes "
+                "retrying this attempt from opening a new one (ADR-0002, PRO-18)"
+            )
         if not prompt or not prompt.strip():
             raise ValueError("open_human_decision: prompt is required")
         if not options:
@@ -223,7 +305,18 @@ class OrchestrationPort(ABC):
             )
 
         target = work_item or self._current_work_item
-        decision_id = self._do_open_human_decision(prompt=prompt, options=options, work_item=target)
+
+        # Retry fast path. Checked before the platform call, so a retry costs no interaction
+        # and cannot depend on the platform's own deduplication being configured correctly —
+        # an adapter whose platform has no idempotency at all still gets one decision here.
+        existing = recorded_request(self._trail_path, request_key)
+        if existing is not None:
+            self._check_retry_matches(existing, prompt=prompt, option_ids=option_ids)
+            return existing
+
+        decision_id = self._do_open_human_decision(
+            request_key=request_key, prompt=prompt, options=options, work_item=target
+        )
         if not decision_id or not str(decision_id).strip():
             raise ValueError(f"open_human_decision: {self.name} adapter returned an empty decision id")
 
@@ -231,6 +324,7 @@ class OrchestrationPort(ABC):
             id=str(decision_id),
             prompt=prompt,
             option_ids=tuple(option_ids),
+            request_key=request_key,
             work_item=target,
             stage=stage,
         )
@@ -239,18 +333,76 @@ class OrchestrationPort(ABC):
             event["work_item"] = target
         if stage is not None:
             event["stage"] = stage
-        self.record_evidence(event)
+        full_event = {
+            **evidence_mod.base_event(
+                project=self._project,
+                run=self._run,
+                event_type=event["type"],
+                core_version=self._core_version,
+            ),
+            **event,
+        }
+        # Same reasoning as the answered event below: the scan and the write are one step, or
+        # two processes opening the same attempt concurrently both pass the scan and the
+        # append-only trail (ADR-0003) carries two request events it can never un-record.
+        appended = evidence_mod.append_if_absent(
+            self._trail_path,
+            already_present=lambda: recorded_request(self._trail_path, request_key) is not None,
+            event=full_event,
+        )
+        if not appended:
+            # Lost the race. The other process's handle is the recorded one, so it is the one
+            # that exists: returning ours would hand the caller a decision id with no request
+            # event behind it, which `resume_human_decision` would then answer into a trail
+            # that never recorded the question.
+            winner = recorded_request(self._trail_path, request_key)
+            if winner is None:  # pragma: no cover — the lock makes this unreachable
+                raise RuntimeError(
+                    f"open_human_decision: request_key {request_key!r} was reported as already "
+                    "recorded but cannot be read back from the trail"
+                )
+            return winner
+        self._mirror_evidence(full_event)
         return handle
+
+    def _check_retry_matches(
+        self, existing: DecisionHandle, *, prompt: str, option_ids: Sequence[str]
+    ) -> None:
+        """Refuse a retry that is not actually a retry of the same question.
+
+        A request key that two different decisions share is worse than no key at all: the
+        second caller silently receives the first one's handle, and is then answered by a
+        human who was asked something else. The key is caller-chosen, so this is a mistake a
+        caller can make — one scope too coarse to tell two decisions apart — and it is the
+        one failure the key itself cannot detect. Hence a check rather than a comment.
+        """
+        if existing.prompt == prompt and existing.option_ids == tuple(option_ids):
+            return
+        raise ValueError(
+            f"open_human_decision: request_key {existing.request_key!r} was already used for a "
+            f"different decision (recorded prompt {existing.prompt!r} with options "
+            f"{list(existing.option_ids)}, now asked {prompt!r} with options "
+            f"{list(option_ids)}). A retry must repeat its question; a different question is a "
+            "different attempt and needs its own key."
+        )
 
     @abstractmethod
     def _do_open_human_decision(
         self,
         *,
+        request_key: str,
         prompt: str,
         options: Sequence[DecisionOption],
         work_item: str | None,
     ) -> str:
-        """Create the decision on the platform and return its stable id. Must not block."""
+        """Create the decision on the platform and return its stable id. Must not block.
+
+        `request_key` is passed down so an adapter whose platform *has* an idempotency
+        mechanism can use it as that key — then a retry that races past the port's own trail
+        check still resolves to one platform-side decision rather than two. An adapter whose
+        platform has no such mechanism may ignore it; the port's trail check already makes
+        the contract hold either way.
+        """
 
     # -- requestHumanDecision, phase 2: resume --------------------------------------------
 
@@ -327,6 +479,7 @@ class OrchestrationPort(ABC):
     def await_human_decision(
         self,
         *,
+        request_key: str,
         prompt: str,
         options: Sequence[DecisionOption],
         work_item: str | None = None,
@@ -348,7 +501,9 @@ class OrchestrationPort(ABC):
                 "run, so it cannot block. Use open_human_decision(), return, and resume with "
                 "pending_decisions() + resume_human_decision() on a later run (ADR-0002)."
             )
-        handle = self.open_human_decision(prompt=prompt, options=options, work_item=work_item, stage=stage)
+        handle = self.open_human_decision(
+            request_key=request_key, prompt=prompt, options=options, work_item=work_item, stage=stage
+        )
         deadline = None if timeout_seconds is None else time.monotonic() + timeout_seconds
         while True:
             decision = self.resume_human_decision(handle)

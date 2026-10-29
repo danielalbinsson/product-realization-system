@@ -63,10 +63,10 @@ adapter has the same shape the moment the person at the keyboard is not there ri
 
 | Phase | Contract |
 |---|---|
-| `open_human_decision` | put the decision in front of a human; return a **durable handle** immediately. Never blocks, for any adapter |
+| `open_human_decision` | put the decision in front of a human; return a **durable handle** immediately. Never blocks, for any adapter. Takes a caller-supplied `request_key` naming the attempt |
 | `resume_human_decision` | the answer, or `None` if the human has not answered yet. One call, no loop. Never blocks |
 
-Three things make this more than a renaming:
+Four things make this more than a renaming:
 
 1. **The handle is durable, not in-memory.** `open_human_decision` writes it to the evidence
    trail as `human.decision_requested`, and `pending_decisions(trail)` reads it back. A
@@ -83,6 +83,55 @@ Three things make this more than a renaming:
    adapter opts in. The in-memory fake opts in because it honestly can; the Paperclip
    adapter does not. A rule that lives only in a docstring is the thing this programme keeps
    finding out the hard way, so this one is a control.
+4. **The attempt has an explicit identity: `request_key`.** Added by PRO-18, before this
+   amendment merged — see *Decision-attempt identity* below. The first three points are the
+   split itself; this is what makes the split survive being called twice.
+
+### Decision-attempt identity: `request_key` (PRO-18, 2026-10-29)
+
+Splitting the call raised a question the blocking version never had to answer: when a later
+run calls `open_human_decision` again, is it **retrying the attempt already in flight**, or
+**opening a new one**? Nothing in the signature said. Identity was inferred from the
+question's wording — the Paperclip transport hashed the prompt and option ids into the
+interaction's `idempotencyKey` — and that inference is wrong in both directions. Both were
+reproduced against a control plane that deduplicates the way the real one does:
+
+- **A retry looked new.** The platform correctly returned the existing interaction, but the
+  port recorded a *second* `human.decision_requested` against that one id. `tools/validate.py`
+  rejects a reused decision id, so an ordinary retry across runs produced an **invalid
+  evidence trail** — the artefact this programme's claims rest on.
+- **A new attempt looked like a retry.** `approve-release` asks the same sentence every time.
+  An approval opened after a rejection and rework hashed to the key of the approval given for
+  the *previous* candidate, so the platform handed back the already-answered card and
+  `resume_human_decision` returned the old approval on its first call. **A changed release
+  would have shipped on an approval nobody gave it** — ADR-0005's one unconditional guarantee,
+  defeated by a hash.
+
+So the attempt's identity is now **stated, not derived**. `open_human_decision` requires a
+`request_key`; it travels through the adapter to the platform's idempotency key and is
+written into the trail on the handle. Same key is one attempt — one handle, one request
+event, however many runs retry it. A different key is a different attempt — a decision of its
+own that the human must answer again, however identical the words.
+
+Three properties this has to hold, and does:
+
+- **Required, not defaulted.** There is no value the port could pick: deriving it from the
+  question is the defect above, and generating one per call makes every retry a duplicate.
+  Only the caller knows which it is doing.
+- **Enforced in two places, for different failures.** The port checks the *trail* before
+  opening, so the guarantee holds even for an adapter whose platform has no deduplication at
+  all (the in-memory fake is deliberately one such). The transport makes it the
+  *idempotencyKey*, so a retry that gets past the trail check — a run that died before
+  writing, two runs racing — still lands on one interaction and leaves the human one card.
+- **Checked against its own collisions.** A key too coarse to tell two decisions apart would
+  hand the second caller the first one's handle, and a human would answer a question nobody
+  asked them. The key cannot detect that itself, so reopening one key with a different
+  question raises rather than silently returning the wrong decision.
+
+**Choosing the key belongs to the caller**, and to the caller's own notion of what makes an
+attempt distinct — for `approve-release` that is the commit being released and the rework
+cycle, never the sentence put to the human. `policies/human-decisions.yaml` carries that
+guidance per decision point, so it is not left to each role prompt to invent.
 
 **Lifecycle consequence, which belongs to the stage runners and is recorded here because
 nothing else exists to record it in yet:** a stage that reaches a human decision point
@@ -100,11 +149,17 @@ there to stop us absorbing Paperclip's model, and this amendment removes an assu
 was never Paperclip's to begin with. A genuine fifth operation still needs its own entry.
 
 **Evidence consequence.** Two event types are added to `evidence/schema/event.schema.json`:
-`human.decision_requested` and `human.decision_answered`, correlated by `decision.id`.
-`tools/validate.py` enforces the correlation: an answer with no request is rejected, a
-decision answered twice is rejected, an answer naming an option that was never offered is
-rejected, and requested-with-no-answer is **accepted** because that is what a paused run
-looks like. The asymmetry mirrors `stage.entered`/`stage.exited`.
+`human.decision_requested` and `human.decision_answered`, correlated by `decision.id` and
+carrying the attempt's `decision.request_key`. `tools/validate.py` enforces the correlation:
+an answer with no request is rejected, a decision answered twice is rejected, an answer
+naming an option that was never offered is rejected, one request key opening two different
+decisions is rejected, an answer carrying another attempt's key is rejected, and
+requested-with-no-answer is **accepted** because that is what a paused run looks like. The
+asymmetry mirrors `stage.entered`/`stage.exited`.
+
+Two attempts whose prompts are word-for-word identical are explicitly **accepted** — that is
+a re-approval after rework, which is ordinary, and a rule strict enough to reject it would
+make the trail unable to record the sequence this system is most required to get right.
 
 `human.intervened` keeps its existing meaning and is *not* emitted for these. A decision the
 system was designed to stop and ask for is a `decision_*` pair; `human.intervened` is a
@@ -121,6 +176,13 @@ properly into ADR-0003 at M2: **appending an event type does not bump `schema_ve
 because a reader that does not know a type skips it. Removing a type, renaming one, or
 adding a required field to an existing one does.** That rule is now in the schema's own
 description.
+
+By that rule, PRO-18's `decision.request_key` — a *required* field on an existing object —
+would need a version bump. It does not get one, and the reason is worth stating rather than
+assuming: the `decision` object and both event types that carry it are introduced by this
+same amendment and have never existed in a trail anyone has written. Tightening them before
+they ship costs nothing, and this is the last moment at which that is true. The rule applies
+in full the day this merges.
 
 **What this costs.** Every caller of a human decision gets more complicated: two calls, a
 handle to persist, and a pause the caller has to be able to come back from. That is a real

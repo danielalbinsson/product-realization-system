@@ -46,6 +46,7 @@ ALLOWED_PREFIXES = ("adapters/", "docs/", "README.md", ".git/")
 ALLOWED_FILES = {
     "tools/test_orchestration_port.py",
     "tools/test_two_phase_adversarial.py",
+    "tools/test_decision_request_key.py",
     "tools/check_containment.py",
     "tools/test_containment.py",
     "tools/test_paperclip_transport.py",

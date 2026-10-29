@@ -49,7 +49,10 @@ Each criterion's `method` says how far your own judgement reaches:
   the failure in concrete terms for exactly this reason.
 - `human_judgement` — not yours. Record `blocked` and open the decision through
   `requestHumanDecision` (ADR-0002). It is two-phase: opening it pauses the stage and ends
-  your run. Do not block waiting for the answer — a later run resumes it.
+  your run. Do not block waiting for the answer — a later run resumes it. Opening it takes a
+  `request_key` naming the attempt: use the shape `policies/human-decisions.yaml` declares
+  for that decision rather than inventing one. It names *what* is being decided — not when
+  you asked, and not how you worded it.
 
 Cite what you read in the `evidence` field: paths, artifact ids, anchors. A verdict whose
 basis is not recorded cannot be disputed, which sounds like a strength and is the opposite.

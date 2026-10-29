@@ -654,6 +654,14 @@ def evidence_problems(lines: list[str], rel: str, validator: Draft202012Validato
     # adapter that skips the port, cannot carry the defect the port refuses to emit.
     decision_options: dict[str, list[str]] = {}
     decision_answered: set[str] = set()
+    # One decision *attempt* opens exactly one decision (ADR-0002 amendment, PRO-18).
+    # `decision.request_key` is the attempt's identity and `decision.id` is the platform's
+    # identity for what that attempt created, so two requested events sharing a key while
+    # naming different ids mean a retry opened a second decision instead of reusing the
+    # first — the duplicate the port's trail check exists to prevent, and the one that
+    # silently doubles the human-decision count. The mirror-image error, one id reached by two
+    # different keys, is already caught by the id-uniqueness rule below.
+    decision_request_keys: dict[str, str] = {}
     for lineno, line in enumerate(lines, 1):
         if not line.strip():
             continue
@@ -701,6 +709,17 @@ def evidence_problems(lines: list[str], rel: str, validator: Draft202012Validato
                             f"{decision_id!r} — ids correlate the two halves and must be unique"
                         )
                     decision_options[decision_id] = [str(o) for o in (decision.get("options") or [])]
+                    request_key = decision.get("request_key")
+                    if isinstance(request_key, str):
+                        opened_as = decision_request_keys.get(request_key)
+                        if opened_as is not None and opened_as != decision_id:
+                            problems.append(
+                                f"{rel}:{lineno}: request_key {request_key!r} opened decision "
+                                f"{decision_id!r} after already opening {opened_as!r} — one "
+                                "attempt must reuse its decision, and a genuinely new attempt "
+                                "needs a new key (ADR-0002, PRO-18)"
+                            )
+                        decision_request_keys.setdefault(request_key, decision_id)
                 else:
                     if decision_id not in decision_options:
                         problems.append(
@@ -712,6 +731,16 @@ def evidence_problems(lines: list[str], rel: str, validator: Draft202012Validato
                             f"{rel}:{lineno}: decision {decision_id!r} is answered twice — the "
                             "human-intervention count would double-count it"
                         )
+                    answered_key = decision.get("request_key")
+                    if isinstance(answered_key, str):
+                        opened_as = decision_request_keys.get(answered_key)
+                        if opened_as is not None and opened_as != decision_id:
+                            problems.append(
+                                f"{rel}:{lineno}: human.decision_answered for decision "
+                                f"{decision_id!r} carries request_key {answered_key!r}, which "
+                                f"opened decision {opened_as!r} — an answer must name the "
+                                "attempt it answers"
+                            )
                     selected = decision.get("selected_option_id")
                     offered = decision_options.get(decision_id, [])
                     if offered and isinstance(selected, str) and selected not in offered:

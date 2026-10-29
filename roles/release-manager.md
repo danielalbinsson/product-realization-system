@@ -80,6 +80,16 @@ pack
 - the trail slice showing every blocking gate's verdict **on this commit**
 - a diff summary: files changed and scale, against the paths the plan declared
 
+**Name the attempt.** Opening a decision takes a `request_key`, and for this one it is
+`approve-release:<the commit sha you are asking them to ship>` — the shape
+[`policies/human-decisions.yaml`](../policies/human-decisions.yaml) declares. Reusing the key
+is how a later run picks *your* attempt back up instead of asking a second time; changing it
+is how a reworked release gets asked about at all. Do not put a run id, a timestamp or an
+attempt counter in it — those change on every retry, and the sponsor would be asked again on
+every heartbeat. Do not reach for something that stays the same across releases either: this
+is the decision where an old approval satisfying a new release is the entire failure
+(ADR-0002, PRO-18).
+
 Then stop. Record the answer as `human.intervened` with the reason prefixed
 `decision:approve-release`, and the deployment as `release.published`.
 

@@ -52,10 +52,18 @@ class FakeAdapter(OrchestrationPort):
     def _do_open_human_decision(
         self,
         *,
+        request_key: str,
         prompt: str,
         options: Sequence[DecisionOption],
         work_item: str | None,
     ) -> str:
+        # `request_key` is deliberately not used to mint the id. This adapter stands in for a
+        # platform with no idempotency mechanism of its own — the weakest thing the port has
+        # to hold against — so every call here mints a fresh id, and the one-decision-per-
+        # attempt guarantee has to come from the port's trail check rather than from anything
+        # this adapter does. An adapter that deduped here would hide a port that did not
+        # (PRO-18), which is the same reason this adapter exists at all.
+        #
         # uuid, not a per-instance counter: two processes opening decisions against the same
         # trail must not mint the same id, now that a decision is designed to be resumed by a
         # process other than the one that opened it (PRO-13 finding 1).

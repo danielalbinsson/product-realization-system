@@ -67,8 +67,15 @@ full pack when you open it — requirements, success measures, the problem brief
 result. A decision request without its pack gets rubber-stamped or sent back, and both are
 worse than not having asked.
 
+Opening it takes a `request_key` naming the attempt —
+[`policies/human-decisions.yaml`](../policies/human-decisions.yaml) gives the shape, which
+digests the measures being approved. Reuse the key and a later run picks your attempt back
+up; change it and the sponsor is asked afresh. So an edited measure set is a new key, and a
+run retrying after a failure is the same one.
+
 If the sponsor rejects, record `rework.started` with the reason. A measure set rejected twice
-is rework and should be visible as rework, not as a slow first attempt.
+is rework and should be visible as rework, not as a slow first attempt. The second ask is a
+second attempt and takes its own key — the measures changed, so the digest does.
 
 ---
 
