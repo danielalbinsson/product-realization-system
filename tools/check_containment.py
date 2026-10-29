@@ -48,6 +48,7 @@ ALLOWED_FILES = {
     "tools/check_containment.py",
     "tools/test_containment.py",
     "tools/test_paperclip_transport.py",
+    "tools/test_two_phase_adversarial.py",
 }
 
 SKIP_DIRS = {

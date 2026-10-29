@@ -51,6 +51,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tools/test_orchestration_port.py
 
+      - name: PRO-13 adversarial review of the two-phase decision contract (PR #9, no fix)
+        if: ${{ !cancelled() }}
+        run: python tools/test_two_phase_adversarial.py
+
       - name: The containment check rejects and accepts correctly (ADR-0002)
         if: ${{ !cancelled() }}
         run: python tools/test_containment.py
