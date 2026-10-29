@@ -30,6 +30,14 @@ having.
 Skips stay legal and stay visible. The schema requires a `note` on every verdict other than
 `pass`, so the trail carries what was not checked and why — which is the input to the
 "what should we automate next" question (ADR-0006) rather than a hole in it.
+
+Which column a gate is in is a **project** question, not a core one. A project may make any
+gate but `release` advisory in its `.delivery/config.yaml` (ADR-0001, ADR-0005), so the
+`blocking` these functions take is the effective value from
+`delivery.stages.effective_gate`, never the core gate file read on its own. Judging a result
+against the core's value when the project had overridden it rejects the honest result — a
+project that set `discovery.gate.blocking: false` and truthfully recorded `skipped` was told
+its outcome should have been `blocked`.
 """
 
 from __future__ import annotations
@@ -60,7 +68,9 @@ def roll_up(verdicts: Iterable[str], blocking: bool) -> str:
     return "pass"
 
 
-def gate_result_problems(result: Any, spec: Any, rel: str) -> list[str]:
+def gate_result_problems(
+    result: Any, spec: Any, rel: str, blocking: bool | None = None
+) -> list[str]:
     """Problems with one gate-result artifact, judged against the gate file it claims to be.
 
     Shape is the schema's job (`gates/gate-result.schema.json`). This is everything the
@@ -68,6 +78,16 @@ def gate_result_problems(result: Any, spec: Any, rel: str) -> list[str]:
     that its `outcome` is the roll-up of its own verdicts rather than a value somebody
     chose. A result whose outcome does not follow from its criteria is the failure this
     module exists to prevent, so it is checked here rather than trusted.
+
+    `blocking` is the gate's **effective** policy for the project whose result this is —
+    `delivery.stages.effective_gate`, i.e. the core's value with that project's
+    `.delivery/config.yaml` overlaid and the release clamp applied. Which criteria a gate
+    declares is the core's to say and is not overridable; whether the gate blocks is the
+    project's (ADR-0001), and it is the only input to the roll-up besides the verdicts.
+    Pass `None` only where no project config is in play, which means the gate file's own
+    value is the effective policy. Judging against the core's value when a project had
+    overridden it is the defect this parameter exists to fix: it rejected the honest
+    result rather than the dishonest one.
     """
     problems: list[str] = []
 
@@ -84,11 +104,16 @@ def gate_result_problems(result: Any, spec: Any, rel: str) -> list[str]:
                 f"{declared!r}"
             )
 
-    blocking = spec.get("blocking")
-    if "blocking" in result and result.get("blocking") != blocking:
+    effective = spec.get("blocking") if blocking is None else blocking
+    if "blocking" in result and result.get("blocking") != effective:
+        source = (
+            "the gate file declares"
+            if blocking is None or blocking == spec.get("blocking")
+            else "this project resolves it to"
+        )
         problems.append(
-            f"{rel}: blocking is {result.get('blocking')!r} but the gate file declares "
-            f"{blocking!r} — the roll-up differs between the two, so this is not cosmetic"
+            f"{rel}: blocking is {result.get('blocking')!r} but {source} {effective!r} — "
+            "the roll-up differs between the two, so this is not cosmetic"
         )
 
     declared = [c.get("id") for c in (spec.get("criteria") or []) if isinstance(c, dict)]
@@ -133,12 +158,12 @@ def gate_result_problems(result: Any, spec: Any, rel: str) -> list[str]:
 
     # Only meaningful once every criterion is accounted for; otherwise the computed value is
     # itself built on an incomplete result and the message would mislead.
-    if not missing and isinstance(blocking, bool):
-        expected = roll_up(verdicts, blocking)
+    if not missing and isinstance(effective, bool):
+        expected = roll_up(verdicts, effective)
         if result.get("outcome") != expected:
             problems.append(
                 f"{rel}: outcome is {result.get('outcome')!r} but its criteria roll up to "
-                f"{expected!r} on a {'blocking' if blocking else 'non-blocking'} gate"
+                f"{expected!r} on a {'blocking' if effective else 'non-blocking'} gate"
             )
 
     return problems

@@ -16,6 +16,12 @@ Six things, each of which would otherwise rot silently:
   6. Every gate-result artifact covers exactly the criteria its gate declares, and its
      `outcome` is the roll-up of its own verdicts (delivery/gates.py) rather than a value
      somebody chose. A gate whose result does not follow from its criteria is not a gate.
+     The roll-up is judged under that project's **effective** gate policy — the core's
+     `blocking` with its `.delivery/config.yaml` overlaid (`delivery.stages.effective_gate`)
+     — because whether a gate blocks is the project's to decide for every gate but `release`
+     (ADR-0001, ADR-0005). Judging against the core's value instead rejected the honest
+     result: a project that made a gate advisory and truthfully recorded `skipped` was told
+     its outcome should have been `blocked`.
 
 Fixtures exist so these schemas are exercised from the first commit rather than from the
 first project that happens to break them.
@@ -41,6 +47,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 sys.path.insert(0, str(ROOT))
 from delivery.gates import gate_result_problems  # noqa: E402 — the roll-up is computed in one place
+from delivery.stages import effective_gate  # noqa: E402 — and so is the policy it rolls up under
 
 EXPECTED_STAGES = [
     "discovery",
@@ -329,11 +336,41 @@ def gate_specs_by_id(stages: list[Any], root: Path = ROOT) -> dict[str, Any]:
     return specs
 
 
+def effective_blocking_by_gate(
+    core_stages: list[Any], project_stages_cfg: Any
+) -> dict[str, bool]:
+    """Gate id -> whether that gate blocks *in this project*, config overlaid on the core.
+
+    Computed by `delivery.stages.effective_gate`, which is also what
+    `.delivery/generated/stages.resolved.yaml` and `delivery status` show, so a gate result
+    is judged against the same policy the project is told it runs. The release clamp lives
+    in that function, so the release gate resolves blocking here even if a config somehow
+    reached this point saying otherwise (ADR-0005).
+
+    Malformed stages are skipped rather than raised on: `stages_problems` has already
+    reported them and a crash would replace that report with a traceback.
+    """
+    cfg = project_stages_cfg if isinstance(project_stages_cfg, dict) else {}
+    blocking: dict[str, bool] = {}
+    for stage in core_stages:
+        if not isinstance(stage, dict) or not isinstance(stage.get("gate"), dict):
+            continue
+        gid = stage["gate"].get("id")
+        if not gid:
+            continue
+        override = cfg.get(stage.get("id"))
+        value = effective_gate(stage, override if isinstance(override, dict) else {}).get("blocking")
+        if isinstance(value, bool):
+            blocking[gid] = value
+    return blocking
+
+
 def gate_results_problems(
     results_dir: Path,
     specs: dict[str, Any],
     validator: Draft202012Validator,
     rel_base: str,
+    blocking: dict[str, bool] | None = None,
 ) -> tuple[list[str], int]:
     """Validate every gate-result artifact under `artifacts/gates/`. Returns (problems, count).
 
@@ -341,6 +378,10 @@ def gate_results_problems(
     see, in `delivery.gates.gate_result_problems` — criterion coverage, and whether `outcome`
     is the roll-up of the result's own verdicts. A missing directory is not a problem: a
     project that has not evaluated a gate yet has nothing to be wrong about.
+
+    `blocking` is `effective_blocking_by_gate` for the project these results belong to. A
+    gate id absent from it falls back to the gate file's own value, which is right for a
+    project that overrode nothing and is the only sane answer when there is no config.
     """
     problems: list[str] = []
     count = 0
@@ -370,7 +411,9 @@ def gate_results_problems(
                 "for a gate that does not exist records an evaluation that never happened"
             )
             continue
-        problems.extend(gate_result_problems(result, spec, rel))
+        problems.extend(
+            gate_result_problems(result, spec, rel, (blocking or {}).get(result.get("gate")))
+        )
 
     return problems, count
 
@@ -581,6 +624,10 @@ def validate_target(target: Path) -> tuple[list[str], Any]:
         gate_specs_by_id(core_stages, ROOT),
         load_schema("gates/gate-result.schema.json"),
         str(results_dir),
+        # This target's own gate policy, not the core's. A project may make any gate but
+        # `release` advisory, and a result it records has to be judged under the policy it
+        # actually ran — otherwise the honest result is the one that fails validation.
+        effective_blocking_by_gate(core_stages, doc.get("stages") if isinstance(doc, dict) else None),
     )
     problems.extend(gate_problems)
 
@@ -610,11 +657,38 @@ def main() -> int:
             "no fixture gate results under fixtures/*/artifacts/gates — the roll-up rule and "
             "the gate-result schema are untested"
         )
+    advisory_overrides = 0
     for results_dir in results_dirs:
         rel_base = results_dir.relative_to(ROOT).as_posix()
-        found, seen = gate_results_problems(results_dir, specs, gate_result_validator, rel_base)
+        # Each fixture's results are judged under that fixture's own config, the same way
+        # `validate_target` judges a real repository's.
+        fixture_cfg = results_dir.parent.parent / "config.yaml"
+        stages_cfg = None
+        if fixture_cfg.is_file():
+            fixture_doc = yaml.safe_load(fixture_cfg.read_text(encoding="utf-8"))
+            if isinstance(fixture_doc, dict):
+                stages_cfg = fixture_doc.get("stages")
+        blocking = effective_blocking_by_gate(core_stages, stages_cfg)
+        advisory_overrides += sum(
+            1
+            for s in core_stages
+            if isinstance(s, dict)
+            and isinstance(s.get("gate"), dict)
+            and blocking.get(s["gate"].get("id")) is False
+            and s["gate"].get("blocking") is True
+        )
+        found, seen = gate_results_problems(
+            results_dir, specs, gate_result_validator, rel_base, blocking
+        )
         errors.extend(found)
         checks += seen
+
+    if not advisory_overrides:
+        errors.append(
+            "no fixture makes a core-blocking gate advisory — then gate results have only "
+            "ever been judged against the core's policy, which is the bug this check exists "
+            "to keep fixed"
+        )
 
     gate_tunables = gate_tunables_by_stage(core_stages, ROOT)
     config_validator = load_schema("config/config.schema.json")

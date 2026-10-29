@@ -65,6 +65,13 @@ rejects a result whose `outcome` disagrees with its own verdicts:
 | no `fail` or `blocked`, any `skipped` | `blocked` | `skipped` |
 | all `pass` | `pass` | `pass` |
 
+**Which column you are in is the project's answer, not the gate file's.** Read it from
+`.delivery/generated/stages.resolved.yaml` (or `delivery status`), not from `gates/<id>.yaml`
+— a project may make any gate but `release` advisory in its `.delivery/config.yaml`
+(ADR-0001), and `release` is pinned blocking no matter what the config says (ADR-0005).
+Record that resolved value in the result's `blocking` field so the trail stays readable
+without the config that produced it; validation checks the two agree.
+
 **A skip never rolls up to `pass`.** If you could not evaluate a criterion, the gate has not
 been passed — it has not been finished. Skipping is still legal and still recorded, with the
 `note` saying what stopped you; what it cannot do is produce the same outcome as having

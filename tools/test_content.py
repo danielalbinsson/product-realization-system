@@ -33,6 +33,7 @@ from validate import (  # noqa: E402
     ROOT,
     config_problems,
     content_problems,
+    effective_blocking_by_gate,
     gate_results_problems,
     gate_spec_problems,
     gate_specs_by_id,
@@ -45,6 +46,7 @@ from validate import (  # noqa: E402
 sys.path.insert(0, str(ROOT))
 
 from delivery.gates import gate_result_problems, roll_up  # noqa: E402
+from delivery.stages import effective_gate  # noqa: E402
 
 DECISIONS_REL = "policies/human-decisions.yaml"
 
@@ -473,6 +475,132 @@ def run_gate_result_cases() -> None:
     )
 
 
+# ---------------------------------------------------------------------------------------
+# Whose policy a gate result is judged under
+# ---------------------------------------------------------------------------------------
+
+
+ADVISORY_FIXTURE = ROOT / "fixtures/advisory-gates-project"
+
+
+def run_effective_policy_cases() -> None:
+    """A project may make a gate advisory, and the result it records is judged under that.
+
+    The regression: validation read the gate's `blocking` from the **core** file while
+    `.delivery/generated/stages.resolved.yaml` showed the project's. A project that set
+    `discovery.gate.blocking: false` and honestly recorded a skipped criterion as `skipped`
+    was told its outcome should have been `blocked` — the check rejected the truthful
+    result and the config that produced it was accepted. Both directions are pinned here,
+    because a fix that merely stopped rejecting would also stop checking.
+    """
+    stages = core_stages()
+    specs = gate_specs_by_id(stages)
+    validator = load_schema("gates/gate-result.schema.json")
+
+    advisory_cfg = yaml.safe_load((ADVISORY_FIXTURE / "config.yaml").read_text(encoding="utf-8"))
+    effective = effective_blocking_by_gate(stages, advisory_cfg.get("stages"))
+
+    # The resolution itself, before any result is read.
+    record(
+        effective.get("evidence-sufficiency") is False,
+        "effective policy: an overridden gate resolves advisory",
+        f"got {effective.get('evidence-sufficiency')!r}",
+    )
+    record(
+        effective.get("definition-of-ready") is True,
+        "effective policy: a gate the project left alone keeps the core's blocking",
+        f"got {effective.get('definition-of-ready')!r}",
+    )
+    record(
+        effective_blocking_by_gate(stages, None).get("evidence-sufficiency") is True,
+        "effective policy: no project config means the core's value",
+        "it did not",
+    )
+
+    # ADR-0005. `release_config_problems` and config/config.schema.json both refuse a config
+    # that asks for this; the clamp has to hold even when neither of them ran.
+    bypassing = {"release": {"gate": {"blocking": False}}, "discovery": {"gate": {"blocking": False}}}
+    record(
+        effective_blocking_by_gate(stages, bypassing).get("release-readiness") is True,
+        "effective policy: the release gate resolves blocking even when a config says otherwise",
+        "the clamp did not hold",
+    )
+    record(
+        effective_gate(stage_named(stages, "release"), {"gate": {"blocking": False}})["blocking"] is True,
+        "effective policy: effective_gate clamps the release gate on its own",
+        "the clamp did not hold",
+    )
+
+    # End to end: the fixture's real results under the fixture's real config.
+    results_dir = ADVISORY_FIXTURE / "artifacts" / "gates"
+    found, seen = gate_results_problems(results_dir, specs, validator, "advisory", effective)
+    record(not found, "advisory fixture: its real results are accepted", f"got {found}")
+    record(seen >= 2, "advisory fixture: covers an advisory gate and a blocking one", f"read {seen}")
+
+    # The same results under the core's policy — what the code used to do. If this ever
+    # stops producing problems, the fixture has stopped standing for anything.
+    stale, _ = gate_results_problems(results_dir, specs, validator, "advisory", None)
+    must_reject(
+        stale,
+        "advisory fixture: judging it under the core's policy must disagree",
+        "roll up",
+    )
+
+    def advisory(name: str) -> dict[str, Any]:
+        return json.loads((results_dir / f"{name}.json").read_text(encoding="utf-8"))
+
+    def check(result: dict[str, Any], gate: str, blocking: bool | None) -> list[str]:
+        return gate_result_problems(result, specs[gate], "mutated.json", blocking)
+
+    # Making a gate advisory lowers the consequence of a skip. It does not turn a skip into
+    # a pass — that is the correction this whole module exists for, and an override is not
+    # a way back around it.
+    claimed_pass = advisory("discovery-evidence-sufficiency")
+    claimed_pass["outcome"] = "pass"
+    must_reject(
+        check(claimed_pass, "evidence-sufficiency", False),
+        "advisory override: a skipped criterion still cannot produce pass",
+        "roll up",
+    )
+
+    # And it is not a way to launder the result's own `blocking` either: the field says
+    # what this project ran, so a result claiming the core's value under an override is
+    # wrong in the direction that makes the trail unreadable without the config.
+    mislabelled = advisory("discovery-evidence-sufficiency")
+    mislabelled["blocking"] = True
+    must_reject(
+        check(mislabelled, "evidence-sufficiency", False),
+        "advisory override: a result disagreeing with the project's resolved blocking is rejected",
+        "this project resolves it to",
+    )
+
+    # The blocking direction, in the same fixture: the gate the project left alone must
+    # still roll a skip up to `blocked`, and claiming the advisory outcome must fail.
+    softened = advisory("requirements-definition-of-ready")
+    softened["outcome"] = "skipped"
+    softened["blocking"] = False
+    must_reject(
+        check(softened, "definition-of-ready", True),
+        "blocking config: a result cannot declare itself advisory to soften its own outcome",
+        "blocking",
+    )
+    record(
+        any("roll up" in p for p in check(softened, "definition-of-ready", True)),
+        "blocking config: and its outcome must still be rejected as not following",
+        "it was not",
+    )
+
+    # The reported case, stated once as itself: advisory config + skipped criterion +
+    # `outcome: skipped` is a valid result and must simply be accepted.
+    honest = advisory("discovery-evidence-sufficiency")
+    accepted = check(honest, "evidence-sufficiency", False)
+    record(
+        not accepted,
+        "regression: blocking=false with outcome=skipped is accepted under the project's policy",
+        f"got {accepted}",
+    )
+
+
 def main() -> int:
     run_declared_content_cases()
     run_gate_spec_cases()
@@ -480,6 +608,7 @@ def main() -> int:
     run_threshold_cases()
     run_roll_up_cases()
     run_gate_result_cases()
+    run_effective_policy_cases()
 
     if failures:
         print(f"test_content: {len(failures)} failure(s), {passes} passed\n")

@@ -94,5 +94,16 @@ Skips stay legal and stay visible: every verdict other than `pass` requires a `n
 trail carries what was not checked and why. Blocking changes what happens next, not what is
 recorded.
 
+**Which column a gate is in is the project's call.** The `blocking` in a gate file here is
+the core's default; a project may override it for every gate but `release` in its
+`.delivery/config.yaml` (ADR-0001), and `release` resolves blocking regardless of what that
+config says (ADR-0005). The resolved value — core overlaid with config, computed once in
+[`delivery/stages.py`](../delivery/stages.py) `effective_gate` — is what the dump in
+`.delivery/generated/stages.resolved.yaml` shows, what belongs in the result's `blocking`
+field, and what `tools/validate.py` rolls the result up under. Those were not the same
+thing: validation read this file while the dump read the config, so a project that made a
+gate advisory and honestly recorded `skipped` was told its outcome should have been
+`blocked`. `fixtures/advisory-gates-project/` is that case kept standing.
+
 The procedure is written once, for any role, in
 [`skills/gate-evaluation`](../skills/gate-evaluation/SKILL.md).

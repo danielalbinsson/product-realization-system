@@ -13,6 +13,45 @@ from typing import Any
 RELEASE = "release"
 
 
+def effective_gate(
+    stage: dict[str, Any],
+    override: dict[str, Any] | None = None,
+    spec: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """The gate as this project actually runs it. Pure; returns a new mapping.
+
+    The core's gate declaration with the project's `gate.blocking` and `gate.thresholds`
+    overlaid (ADR-0001), the gate file's criteria inlined when `spec` is supplied, and the
+    release clamp applied last (ADR-0005).
+
+    This is a separate function because more than one caller needs the answer and they must
+    not each compute it. `tools/validate.py` judged a recorded gate result's roll-up against
+    the **core's** `blocking`, while `.delivery/generated/stages.resolved.yaml` showed the
+    project's — so a project that legitimately made a gate advisory could not record an
+    honest result for it: `blocking: false` with a skipped criterion rolls up to `skipped`,
+    and validation demanded `blocked`. A result is judged against the policy its project
+    runs, and that policy is computed here.
+    """
+    gate = dict(stage["gate"])
+
+    if spec and spec.get("criteria"):
+        gate["criteria"] = spec["criteria"]
+
+    gate_override = (override or {}).get("gate") or {}
+    if "blocking" in gate_override:
+        gate["blocking"] = gate_override["blocking"]
+    if "thresholds" in gate_override:
+        gate["thresholds"] = {**gate.get("thresholds", {}), **gate_override["thresholds"]}
+
+    if stage.get("id") == RELEASE:
+        # Defense in depth (ADR-0005): the release gate is never advisory, no matter what
+        # reached this function. `release_config_problems` has already rejected a config
+        # that asks for it; this holds even when nothing did.
+        gate["blocking"] = True
+
+    return gate
+
+
 def resolve(
     core_stages: list[dict[str, Any]],
     project_stages_cfg: dict[str, Any],
@@ -43,23 +82,12 @@ def resolve(
 
         enabled = override.get("enabled", True)
 
-        gate = dict(stage["gate"])
-        spec = (gate_specs or {}).get(gate.get("id"))
-        if spec and spec.get("criteria"):
-            gate["criteria"] = spec["criteria"]
-
-        gate_override = override.get("gate") or {}
-        if "blocking" in gate_override:
-            gate["blocking"] = gate_override["blocking"]
-        if "thresholds" in gate_override:
-            gate = dict(gate)
-            gate["thresholds"] = {**gate.get("thresholds", {}), **gate_override["thresholds"]}
+        gate = effective_gate(stage, override, (gate_specs or {}).get(stage["gate"].get("id")))
 
         if sid == RELEASE:
-            # Defense in depth (ADR-0005): never resolve the release stage as skippable or
-            # advisory, no matter what reached this function.
+            # Defense in depth (ADR-0005): never resolve the release stage as skippable.
+            # `effective_gate` has already clamped its `blocking`.
             enabled = True
-            gate["blocking"] = True
 
         resolved.append(
             {

@@ -82,6 +82,13 @@ recorded, with the reason, and the gate reports `blocked`; a gate that could not
 criterion has not been passed, it has been left unfinished. The alternative makes every
 blocking gate optional — including the one whose verdicts the human release decision reads.
 
+Whether a gate blocks is the **project's** call, not the core's: a project may make any gate
+but `release` advisory in its `.delivery/config.yaml` (ADR-0001), and that resolved value —
+not the core gate file's — is what the result is rolled up under. One function computes it
+([`delivery/stages.py`](delivery/stages.py) `effective_gate`), so what `delivery status`
+shows you, what `.delivery/generated/stages.resolved.yaml` dumps, and what validation judges
+a recorded result against cannot drift apart.
+
 ## What is deliberately not here yet
 
 M0 fixed the architecture, the evidence schema and the checks; building the implementations

@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "gate": "definition-of-ready",
+  "stage": "requirements",
+  "at": "2026-04-03T14:20:05Z",
+  "blocking": true,
+  "evaluated_by": { "kind": "agent", "role": "product-analyst" },
+  "outcome": "blocked",
+  "criteria": [
+    {
+      "id": "acceptance-condition-per-requirement",
+      "verdict": "pass",
+      "evidence": ["artifacts/requirements.md#requirements"]
+    },
+    {
+      "id": "measure-has-source-baseline-direction",
+      "verdict": "skipped",
+      "note": "The baseline for the one product measure comes from the incident log the discovery stage could not finish reading. Same cause as the discovery skip, different consequence: this project left the requirements gate blocking, so the stage stops here until the baseline exists.",
+      "evidence": ["artifacts/requirements.md#success-measures"]
+    },
+    {
+      "id": "out-of-scope-stated",
+      "verdict": "pass",
+      "evidence": ["artifacts/requirements.md#out-of-scope"]
+    }
+  ]
+}

@@ -24,7 +24,7 @@
     },
     "blocking": {
       "type": "boolean",
-      "description": "Whether this gate blocked, as resolved for this project. Recorded with the result so the trail is readable without the config that produced it."
+      "description": "Whether this gate blocked, as resolved for this project — the core gate file's value with .delivery/config.yaml overlaid (delivery/stages.py effective_gate), never the gate file read on its own. Recorded with the result so the trail is readable without the config that produced it, and checked against that resolution: the roll-up differs between the two columns, so a result that disagrees here is not cosmetically wrong."
     },
     "evaluated_by": {
       "type": "object",
