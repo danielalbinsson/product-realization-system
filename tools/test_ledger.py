@@ -353,6 +353,101 @@ def test_accept_overrides_distinct_by_path(tmp: Path) -> None:
     )
 
 
+def test_accept_human_intervention_reason_classification(tmp: Path) -> None:
+    """ADR-0006: `human.intervened.reason` starts with a classification prefix, and the ledger
+    must count planned, expected and unplanned interventions separately rather than folding
+    them into one headline number (PRO-9). This exercises every case §4 names: a planned
+    decision code, a consult code, a declared unplanned category, a legal unprefixed reason
+    (counts as `unplanned:uncategorised`, not an error), and two reasons that use a recognised
+    prefix keyword but name an id the policy file does not declare — which must be flagged as
+    `invalid_code`, not quietly merged into `uncategorised` (§4 rule 3: a wrong code is worse
+    than no code)."""
+    trail = tmp / "human-classification" / "trail.jsonl"
+    write_trail(
+        trail,
+        [
+            base_event(
+                event_id="p" * 10, type="human.intervened", stage="release", run="run-planned",
+                at="2026-11-03T16:00:00Z", reason="decision:approve-release — shipped, rollback exercised first.",
+            ),
+            base_event(
+                event_id="q" * 10, type="human.intervened", stage="architecture", run="run-expected",
+                at="2026-11-03T16:01:00Z", reason="consult:architecture-approach — sponsor asked for the managed option.",
+            ),
+            base_event(
+                event_id="r" * 10, type="human.intervened", stage="verification", run="run-unplanned",
+                at="2026-11-03T16:02:00Z", reason="unplanned:tooling-failure — CI flaked twice, a human re-ran it.",
+            ),
+            base_event(
+                event_id="s" * 10, type="human.intervened", stage="implementation", run="run-unprefixed",
+                at="2026-11-03T16:03:00Z", reason="sponsor just fixed it directly, no idea why it was like that.",
+            ),
+            base_event(
+                event_id="t" * 10, type="human.intervened", stage="release", run="run-bad-decision",
+                at="2026-11-03T16:04:00Z", reason="decision:approve-shipping — not a decision this policy file declares.",
+            ),
+            base_event(
+                event_id="u" * 10, type="human.intervened", stage="verification", run="run-bad-category",
+                at="2026-11-03T16:05:00Z", reason="unplanned:vibes-were-off — not a category this policy file declares.",
+            ),
+        ],
+    )
+    report = ledger.build_report(trail, generated_at=GENERATED_AT)
+    cls = report["human_interventions"]["by_class"]
+
+    record(report["human_interventions"]["total_count"] == 6, "human-class: six interventions total")
+    record(report["problems"] == [], "human-class: an unprefixed or unrecognised-code reason is not a trail defect")
+
+    record(cls["planned"]["count"] == 1, "human-class: exactly one planned intervention", str(cls["planned"]))
+    record(cls["planned"]["by_decision"]["approve-release"] == 1, "human-class: planned attributed to approve-release")
+
+    record(cls["expected"]["count"] == 1, "human-class: exactly one expected intervention", str(cls["expected"]))
+    record(
+        cls["expected"]["by_consultation"]["architecture-approach"] == 1,
+        "human-class: expected attributed to architecture-approach",
+    )
+
+    record(cls["unplanned"]["count"] == 2, "human-class: two unplanned (tooling-failure + uncategorised)", str(cls["unplanned"]))
+    record(
+        cls["unplanned"]["by_category"]["tooling-failure"]["count"] == 1,
+        "human-class: unplanned category tooling-failure counted",
+    )
+    record(
+        cls["unplanned"]["by_category"]["uncategorised"]["count"] == 1,
+        "human-class: unprefixed reason counts as unplanned:uncategorised, not rejected",
+    )
+
+    record(cls["invalid_code"]["count"] == 2, "human-class: two invalid-code reasons", str(cls["invalid_code"]))
+    attempted = {(it["attempted_kind"], it["attempted_id"]) for it in cls["invalid_code"]["items"]}
+    record(
+        attempted == {("decision", "approve-shipping"), ("unplanned", "vibes-were-off")},
+        "human-class: invalid-code items name exactly which kind and which unrecognised id",
+        str(attempted),
+    )
+    record(
+        "approve-shipping" not in cls["planned"]["by_decision"],
+        "human-class: an unrecognised decision id is never added to by_decision as if it were legal",
+    )
+    record(
+        cls["unplanned"]["by_category"]["uncategorised"]["count"] == 1,
+        "human-class: a wrong decision/unplanned code is NOT folded into uncategorised (§4 rule 3)",
+    )
+
+    record(
+        cls["planned"]["count"] + cls["expected"]["count"] + cls["unplanned"]["count"] + cls["invalid_code"]["count"]
+        == report["human_interventions"]["total_count"],
+        "human-class: planned + expected + unplanned + invalid_code accounts for every intervention",
+    )
+
+    md = ledger.render_markdown(report)
+    record("- Planned (required decisions): 1" in md, "human-class: markdown reports planned separately")
+    record("- Expected (optional consultations): 1" in md, "human-class: markdown reports expected separately")
+    record("- Unplanned: 2" in md, "human-class: markdown reports unplanned separately")
+    record("**Invalid code**" in md, "human-class: markdown flags invalid-code reasons distinctly")
+    record("decision:approve-shipping" in md, "human-class: markdown names the unrecognised decision code")
+    record("unplanned:vibes-were-off" in md, "human-class: markdown names the unrecognised unplanned code")
+
+
 def test_accept_cli_writes_both_formats(tmp: Path) -> None:
     target = tmp / "cli-target"
     delivery_dir = target / ".delivery" / "evidence"
@@ -403,6 +498,7 @@ def main() -> int:
         test_accept_cli_writes_both_formats(tmp)
         test_accept_deterministic_output(tmp)
         test_accept_overrides_distinct_by_path(tmp)
+        test_accept_human_intervention_reason_classification(tmp)
 
     test_accept_unknown_type_or_stage_is_handled_defensively_in_compute()
     test_accept_fixture_measures_are_correct()

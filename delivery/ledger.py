@@ -32,11 +32,14 @@ pass one in).
 from __future__ import annotations
 
 import json
+import re
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+import yaml
 
 CORE_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(CORE_ROOT / "tools"))
@@ -75,6 +78,89 @@ def stage_order() -> list[str]:
     """
     schema = json.loads((CORE_ROOT / "evidence/schema/event.schema.json").read_text(encoding="utf-8"))
     return list(schema["properties"]["stage"]["enum"])
+
+
+def load_human_decisions_policy() -> dict[str, Any]:
+    """Read `policies/human-decisions.yaml`, the machine-readable half of ADR-0006.
+
+    `policies/` is not an override-able core directory (`delivery/overrides.py`), so this is
+    always the one taxonomy in force. The ledger reads the unplanned-category list and its
+    order from here rather than hardcoding it — a category added to this file must reach the
+    ledger with no code change, or the two will disagree the way PR #6 already did once.
+    """
+    path = CORE_ROOT / "policies/human-decisions.yaml"
+    return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+
+
+def _decision_ids(policy: dict[str, Any]) -> set[str]:
+    ids: set[str] = set()
+    for key in ("stage_decisions", "policy_decisions"):
+        for entry in policy.get(key) or []:
+            if isinstance(entry, dict) and entry.get("id"):
+                ids.add(entry["id"])
+    return ids
+
+
+def _consultation_ids(policy: dict[str, Any]) -> set[str]:
+    return {
+        entry["id"]
+        for entry in (policy.get("optional_consultations") or [])
+        if isinstance(entry, dict) and entry.get("id")
+    }
+
+
+def _unplanned_categories(policy: dict[str, Any]) -> list[dict[str, Any]]:
+    """The unplanned-category taxonomy, in the order `policies/human-decisions.yaml` declares
+    it — already priority order per that file's own comment, so nothing here re-sorts it."""
+    categories = (policy.get("intervention_reason") or {}).get("unplanned_categories") or []
+    return [c for c in categories if isinstance(c, dict) and c.get("id")]
+
+
+_REASON_PREFIX_RE = re.compile(r"^(decision|consult|unplanned):(.+)$")
+
+
+def classify_intervention_reason(reason: Any, policy: dict[str, Any]) -> dict[str, Any]:
+    """Classify one `human.intervened.reason` by its ADR-0006 prefix. Returns one of:
+
+      - `{"class": "planned", "id": <stage_decisions/policy_decisions id>}`
+      - `{"class": "expected", "id": <optional_consultations id>}`
+      - `{"class": "unplanned", "category": <unplanned_categories id>}` — includes
+        `"uncategorised"`, which a reason with no recognised prefix also maps to.
+      - `{"class": "invalid_code", "kind": "decision"|"consult"|"unplanned", "attempted": <id>}`
+        — the prefix names a classification keyword, but an id the policy file does not
+        declare. Per §4 rule 3 this is worse than no code at all, so it is never folded into
+        `uncategorised`: that would make an approval under a wrong code look no different from
+        an intervention the system never had a code for.
+
+    Only the prefix — everything before the first em dash — is parsed; the free text after it
+    is never inspected (§4 rule 1). A missing, non-string, or unprefixed reason is legal (§4
+    rule 2: the trail is append-only, so a convention introduced later cannot be retrofitted)
+    and classifies as `unplanned:uncategorised` rather than being rejected — this function
+    never raises, matching the rest of this module's treatment of a malformed trail as data to
+    report on, not a reason to fail.
+    """
+    if not isinstance(reason, str) or not reason.strip():
+        return {"class": "unplanned", "category": "uncategorised"}
+
+    prefix = reason.split("—", 1)[0].strip()
+    match = _REASON_PREFIX_RE.match(prefix)
+    if not match:
+        return {"class": "unplanned", "category": "uncategorised"}
+
+    kind, ident = match.group(1), match.group(2).strip()
+    if kind == "decision":
+        if ident in _decision_ids(policy):
+            return {"class": "planned", "id": ident}
+        return {"class": "invalid_code", "kind": "decision", "attempted": ident}
+    if kind == "consult":
+        if ident in _consultation_ids(policy):
+            return {"class": "expected", "id": ident}
+        return {"class": "invalid_code", "kind": "consult", "attempted": ident}
+    # kind == "unplanned"
+    category_ids = {c["id"] for c in _unplanned_categories(policy)}
+    if ident in category_ids:
+        return {"class": "unplanned", "category": ident}
+    return {"class": "invalid_code", "kind": "unplanned", "attempted": ident}
 
 
 def parse_at(value: Any) -> datetime | None:
@@ -169,12 +255,18 @@ def _empty_stage_dict(order: list[str], make_value) -> dict[str, Any]:
     return {sid: make_value() for sid in order}
 
 
-def compute(events: list[dict[str, Any]], *, order: list[str]) -> dict[str, Any]:
+def compute(events: list[dict[str, Any]], *, order: list[str], policy: dict[str, Any] | None = None) -> dict[str, Any]:
     """Derive every ADR-0003 measure from an already-deduplicated, schema-valid, time-sorted
     event list. Pure: no filesystem, no printing. Never raises on an event this core does not
     recognise — `forward_compatibility` counts those instead, so a future event type or stage
     is visible rather than either crashing this generator or silently vanishing from it.
+
+    `policy` is `policies/human-decisions.yaml` (ADR-0006), used to classify
+    `human.intervened.reason` by its prefix. Defaults to loading the core's own copy so callers
+    that only care about the other measures (most of this module's own tests) are not forced to
+    load and pass it.
     """
+    policy = policy if policy is not None else load_human_decisions_policy()
     order_index = {sid: i + 1 for i, sid in enumerate(order)}  # 1-based: later stage, higher weight
     unrecognized_types = 0
     unrecognized_stages = 0
@@ -201,6 +293,13 @@ def compute(events: list[dict[str, Any]], *, order: list[str]) -> dict[str, Any]
     rework_count = 0
     human_total = 0
     human_by_stage = _empty_stage_dict(order, list)
+    planned_by_decision = {did: 0 for did in sorted(_decision_ids(policy))}
+    expected_by_consultation = {cid: 0 for cid in sorted(_consultation_ids(policy))}
+    unplanned_by_category = {
+        c["id"]: {"count": 0, "severity": c.get("severity"), "means": c.get("means")}
+        for c in _unplanned_categories(policy)
+    }
+    invalid_code_items: list[dict[str, Any]] = []
     defect_by_stage = _empty_stage_dict(order, lambda: {"count": 0, "weight": 0, "weighted": 0})
     cost_total = None
     cost_sample_count = 0
@@ -259,6 +358,29 @@ def compute(events: list[dict[str, Any]], *, order: list[str]) -> dict[str, Any]
             else:
                 unrecognized_stages += 1
 
+            classification = classify_intervention_reason(e.get("reason"), policy)
+            if classification["class"] == "planned":
+                did = classification["id"]
+                planned_by_decision[did] = planned_by_decision.get(did, 0) + 1
+            elif classification["class"] == "expected":
+                cid = classification["id"]
+                expected_by_consultation[cid] = expected_by_consultation.get(cid, 0) + 1
+            elif classification["class"] == "unplanned":
+                cat = unplanned_by_category.setdefault(
+                    classification["category"], {"count": 0, "severity": None, "means": None}
+                )
+                cat["count"] += 1
+            elif classification["class"] == "invalid_code":
+                invalid_code_items.append(
+                    {
+                        "run": e.get("run"),
+                        "at": e.get("at"),
+                        "reason": e.get("reason"),
+                        "attempted_kind": classification["kind"],
+                        "attempted_id": classification["attempted"],
+                    }
+                )
+
         elif etype == "gate.evaluated":
             if e.get("outcome") == "fail":
                 if stage_known:
@@ -316,6 +438,24 @@ def compute(events: list[dict[str, Any]], *, order: list[str]) -> dict[str, Any]
         "human_interventions": {
             "total_count": human_total,
             "by_stage": human_by_stage,
+            "by_class": {
+                "planned": {
+                    "count": sum(planned_by_decision.values()),
+                    "by_decision": planned_by_decision,
+                },
+                "expected": {
+                    "count": sum(expected_by_consultation.values()),
+                    "by_consultation": expected_by_consultation,
+                },
+                "unplanned": {
+                    "count": sum(c["count"] for c in unplanned_by_category.values()),
+                    "by_category": unplanned_by_category,
+                },
+                "invalid_code": {
+                    "count": len(invalid_code_items),
+                    "items": invalid_code_items,
+                },
+            },
         },
         "cost": {
             "total_sampled": cost_total,
@@ -341,8 +481,9 @@ def compute(events: list[dict[str, Any]], *, order: list[str]) -> dict[str, Any]
 def build_report(trail_path: Path, *, generated_at: str) -> dict[str, Any]:
     """Orchestrate `read_trail` + `compute` into the one dict both renderers consume."""
     order = stage_order()
+    policy = load_human_decisions_policy()
     loaded = read_trail(trail_path)
-    measures = compute(loaded.events, order=order)
+    measures = compute(loaded.events, order=order, policy=policy)
     project_keys = sorted({e.get("project") for e in loaded.events if e.get("project")})
 
     return {
@@ -446,10 +587,57 @@ def render_markdown(report: dict[str, Any]) -> str:
     lines.append("")
 
     human = report["human_interventions"]
+    cls = human["by_class"]
     lines.append("## Human interventions — count and location")
     lines.append("")
     lines.append(f"Total: {human['total_count']}")
     lines.append("")
+    lines.append(f"- Planned (required decisions): {cls['planned']['count']}")
+    lines.append(f"- Expected (optional consultations): {cls['expected']['count']}")
+    lines.append(f"- Unplanned: {cls['unplanned']['count']}")
+    if cls["invalid_code"]["count"]:
+        lines.append(
+            f"- **Invalid code** (a recognised prefix naming an id the policy file does not "
+            f"declare — worse than unclassified, ADR-0006 §4 rule 3): {cls['invalid_code']['count']}"
+        )
+    lines.append("")
+
+    if any(cls["planned"]["by_decision"].values()):
+        lines.append("### Planned — by decision")
+        lines.append("")
+        for did, count in cls["planned"]["by_decision"].items():
+            if count:
+                lines.append(f"- `{did}`: {count}")
+        lines.append("")
+
+    if any(cls["expected"]["by_consultation"].values()):
+        lines.append("### Expected — by consultation")
+        lines.append("")
+        for cid, count in cls["expected"]["by_consultation"].items():
+            if count:
+                lines.append(f"- `{cid}`: {count}")
+        lines.append("")
+
+    if cls["unplanned"]["count"]:
+        lines.append("### Unplanned — by category, in automation-backlog priority order")
+        lines.append("")
+        lines.append("| Category | Count | Severity | What it means |")
+        lines.append("|---|---|---|---|")
+        for cat_id, detail in cls["unplanned"]["by_category"].items():
+            if detail["count"]:
+                lines.append(f"| {cat_id} | {detail['count']} | {detail['severity']} | {detail['means']} |")
+        lines.append("")
+
+    if cls["invalid_code"]["items"]:
+        lines.append("### Invalid code — reason names a code the policy file does not declare")
+        lines.append("")
+        for it in cls["invalid_code"]["items"]:
+            lines.append(
+                f"- `{it['run']}` at `{it['at']}`: attempted `{it['attempted_kind']}:{it['attempted_id']}` "
+                f"— {it['reason']}"
+            )
+        lines.append("")
+
     for sid, items in human["by_stage"].items():
         if not items:
             continue
