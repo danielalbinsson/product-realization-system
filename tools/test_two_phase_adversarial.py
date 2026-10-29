@@ -26,6 +26,7 @@ Run: python tools/test_two_phase_adversarial.py
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 import tempfile
@@ -135,6 +136,92 @@ def case_cross_process_resume_resolves_on_the_fake_adapter() -> None:
             "cross-process: resume_human_decision from a second process must be able to "
             "resolve a decision opened by a first, now-exited process",
             f"got {result_repr!r}",
+        )
+
+
+# ---------------------------------------------------------------------------
+# Finding 1, in the shape the lifecycle actually produces. The case above proves the answer
+# store is durable across processes, but the opening process is still the one that produces
+# the answer. That is not what a stage runner does. ADR-0002's whole reason for being
+# two-phase is that the human answers *between* runs: the process that asks has exited, and
+# the process that resumes has not started yet. So the answer must survive a gap in which
+# neither of them is alive -- three processes, sharing nothing but the trail path.
+#
+# Written while verifying PR #9's PRO-13 fixes before recommending the merge. Every stage
+# runner is built on this contract, so the regression suite should pin the claim ADR-0002
+# makes, not the weakest arrangement that exercises the same code.
+# ---------------------------------------------------------------------------
+
+_OPEN_UNANSWERED_SCRIPT = """
+import sys
+from pathlib import Path
+sys.path.insert(0, {root!r})
+sys.path.insert(0, {root!r} + "/tools")
+from adapters.fake.adapter import FakeAdapter
+from delivery.orchestration.port import DecisionOption
+
+# `decide` returning None: this process asks and exits without any answer existing anywhere.
+fake = FakeAdapter(trail_path=Path({trail!r}), decide=lambda prompt, options: None)
+handle = fake.open_human_decision(
+    prompt="Ship it?",
+    options=[DecisionOption(id="yes", label="Yes"), DecisionOption(id="no", label="No")],
+    stage="release",
+)
+print(handle.id)
+"""
+
+_ANSWER_SCRIPT = """
+import sys
+from pathlib import Path
+sys.path.insert(0, {root!r})
+sys.path.insert(0, {root!r} + "/tools")
+from adapters.fake.adapter import FakeAdapter
+
+# A third process standing in for the human answering between runs -- neither the asker nor
+# the resumer.
+FakeAdapter(trail_path=Path({trail!r}), decide=lambda prompt, options: None).answer(
+    {decision_id!r}, "yes", responder="human",
+)
+"""
+
+
+def case_decision_survives_a_gap_with_no_live_process() -> None:
+    with tempfile.TemporaryDirectory() as tmp_str:
+        trail = Path(tmp_str) / "trail.jsonl"
+        opened = subprocess.run(
+            [sys.executable, "-c", _OPEN_UNANSWERED_SCRIPT.format(root=str(ROOT), trail=str(trail))],
+            capture_output=True, text=True, check=True,
+        )
+        decision_id = opened.stdout.strip()
+
+        subprocess.run(
+            [sys.executable, "-c", _ANSWER_SCRIPT.format(
+                root=str(ROOT), trail=str(trail), decision_id=decision_id)],
+            capture_output=True, text=True, check=True,
+        )
+
+        resumed = subprocess.run(
+            [sys.executable, "-c", _RESUME_SCRIPT.format(root=str(ROOT), trail=str(trail))],
+            capture_output=True, text=True, check=True,
+        )
+        result_repr = resumed.stdout.strip()
+        record(
+            result_repr != "None" and "option_id='yes'" in result_repr,
+            "three-process: a decision opened by one process, answered by a second after it "
+            "exited, and resumed by a third must resolve -- the asker is never alive at the "
+            "same time as the answer",
+            f"got {result_repr!r}",
+        )
+
+        answered = [
+            line for line in trail.read_text(encoding="utf-8").splitlines()
+            if line.strip() and json.loads(line)["type"] == "human.decision_answered"
+        ]
+        record(
+            len(answered) == 1,
+            "three-process: resuming across the gap records human.decision_answered exactly "
+            "once",
+            f"got {len(answered)}",
         )
 
 
@@ -259,6 +346,7 @@ def case_supports_blocking_guard_cannot_be_bypassed_by_assignment() -> None:
 
 CASES = [
     case_cross_process_resume_resolves_on_the_fake_adapter,
+    case_decision_survives_a_gap_with_no_live_process,
     case_concurrent_resume_records_the_answer_exactly_once,
     case_supports_blocking_guard_cannot_be_bypassed_by_assignment,
 ]
