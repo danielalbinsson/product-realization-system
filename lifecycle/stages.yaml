@@ -1,9 +1,20 @@
 # The seven lifecycle stages, declared.
 #
 # M0 fixes the contract: each stage's inputs, outputs, gate, and who decides.
-# The implementations behind `role` and `gate` are stubs until M1 — see docs/milestones.md.
 # A project may disable stages or tune gate thresholds in .delivery/config.yaml.
 # A project may NOT add a stage: that is a core change (ADR-0001).
+#
+# Each stage points at the files that implement it, and tools/validate.py fails CI if any
+# of them is missing — so this document cannot declare something the core does not have:
+#
+#   role          -> roles/<role>.md
+#   outputs       -> templates/<output>.md   (`.` in an output id becomes `-`)
+#   gate.spec     -> gates/<gate>.yaml       (the criteria live there, not here)
+#   human_decision-> policies/human-decisions.yaml
+#
+# Gate criteria used to be prose in this file. They are machine-readable files now, each
+# criterion with a stable id, so a gate result is a list of verdicts that can be recorded
+# and counted rather than a sentence somebody wrote.
 #
 # One exception, enforced rather than asked for: the `release` stage below cannot be
 # disabled and its gate cannot be made non-blocking, in this file or in any project's
@@ -22,10 +33,7 @@ stages:
       id: evidence-sufficiency
       kind: checklist
       blocking: true
-      criteria:
-        - Problem is stated as an observed user or business condition, not a solution.
-        - At least one piece of cited evidence exists per claim.
-        - Claims with no evidence are listed as assumptions, not omitted.
+      spec: gates/evidence-sufficiency.yaml
     human_decision: none
 
   - id: requirements
@@ -38,10 +46,7 @@ stages:
       id: definition-of-ready
       kind: checklist
       blocking: true
-      criteria:
-        - Every requirement has an acceptance condition.
-        - Every success measure names a source, a baseline, and a direction.
-        - Out-of-scope is stated explicitly.
+      spec: gates/definition-of-ready.yaml
     human_decision:
       id: approve-measures
       required: true
@@ -57,10 +62,7 @@ stages:
       id: decision-record
       kind: checklist
       blocking: true
-      criteria:
-        - At least one ADR exists for the chosen approach.
-        - Each ADR names the alternatives rejected and why.
-        - The plan decomposes into changes a single review can carry.
+      spec: gates/decision-record.yaml
     human_decision: none
 
   - id: implementation
@@ -73,9 +75,7 @@ stages:
       id: change-scope
       kind: automated
       blocking: true
-      criteria:
-        - The change is confined to paths the plan named.
-        - Commit and PR conventions are satisfied.
+      spec: gates/change-scope.yaml
     human_decision: none
 
   - id: verification
@@ -88,10 +88,7 @@ stages:
       id: verification
       kind: automated+checklist
       blocking: true
-      criteria:
-        - CI is green on the head commit.
-        - Every acceptance condition is exercised by a test.
-        - The security checklist is completed with a verdict per item.
+      spec: gates/verification.yaml
     human_decision: none
 
   - id: release
@@ -104,10 +101,7 @@ stages:
       id: release-readiness
       kind: checklist
       blocking: true
-      criteria:
-        - All prior gates passed on the commit being released.
-        - A rollback path is named.
-        - The release note states user-visible change.
+      spec: gates/release-readiness.yaml
     human_decision:
       id: approve-release
       required: true
@@ -126,8 +120,5 @@ stages:
       id: outcome-reported
       kind: checklist
       blocking: false
-      criteria:
-        - Each success measure is reported against, including those not yet observable.
-        - The process ledger is attached.
-        - Next-iteration intake is produced, even if the conclusion is "stop".
+      spec: gates/outcome-reported.yaml
     human_decision: none

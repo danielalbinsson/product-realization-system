@@ -1,0 +1,45 @@
+# Gate: evidence sufficiency — the discovery stage's exit condition.
+#
+# The failure this gate exists to catch is the ordinary one: a problem statement that is
+# actually a solution statement, backed by confident prose and nothing else.
+
+schema_version: 1
+id: evidence-sufficiency
+stage: discovery
+kind: checklist
+blocking: true
+
+evaluates: [problem-brief, evidence-log]
+tunable: []
+
+criteria:
+  - id: problem-is-a-condition
+    statement: Problem is stated as an observed user or business condition, not a solution.
+    method: agent_judgement
+    reads:
+      - artifact: problem-brief
+        section: The condition
+    fails_when: >-
+      The statement names a thing to build, a technology, or a feature. "Users cannot find
+      their invoices" is a condition; "we need a search bar" is a solution wearing one.
+
+  - id: evidence-per-claim
+    statement: At least one piece of cited evidence exists per claim.
+    method: agent_judgement
+    reads:
+      - artifact: problem-brief
+        section: Claims
+      - artifact: evidence-log
+    fails_when: >-
+      A claim in the brief has no row in the evidence log, or its row cites a source that
+      cannot be reached by a reader who was not in the room.
+
+  - id: assumptions-declared
+    statement: Claims with no evidence are listed as assumptions, not omitted.
+    method: agent_judgement
+    reads:
+      - artifact: problem-brief
+        section: Assumptions
+    fails_when: >-
+      The brief reads as fully evidenced. A discovery with zero assumptions has usually
+      hidden them rather than resolved them; each assumption must name what would falsify it.

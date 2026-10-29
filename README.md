@@ -4,8 +4,8 @@ A reusable, automated software delivery system. It carries a full product lifecy
 discovery through outcomes — as **executable assets** rather than as a written methodology,
 and is **installed into** a target repository rather than copied into it.
 
-Owned by Product Realization. Status: **M0 — foundations**. Not yet usable; see
-[docs/milestones.md](docs/milestones.md).
+Owned by Product Realization. Status: **M1 — the smallest working lifecycle**. Not yet
+usable end to end; see [docs/milestones.md](docs/milestones.md).
 
 ## The claim this repository has to earn
 
@@ -23,11 +23,11 @@ smoothed over.
 | Path | What lives here | Changes per project? |
 |---|---|---|
 | `lifecycle/` | the seven stages as declarative definitions | no |
-| `roles/` | agent role prompts | no |
-| `skills/` | portable skill packages | no |
-| `templates/` | problem brief, requirements, ADR, test plan, release note, outcome report | no |
-| `gates/` | CI workflow templates, review checklists, security-review spec | no |
-| `policies/` | approval rules, guardrails, spend rules | no |
+| `roles/` | agent role prompts, one per role a stage names | no |
+| `skills/` | portable skill packages — a procedure more than one role performs | no |
+| `templates/` | one per artifact a stage declares as an output | no |
+| `gates/` | each gate's criteria, with a stable id per criterion | no |
+| `policies/` | guardrails, spend rules, and where a human decides | no |
 | `evidence/` | event schema and the ledger generator | no |
 | `adapters/` | orchestration and forge bindings | no |
 | `config/` | the schema that target-repo configuration must satisfy | no |
@@ -53,10 +53,49 @@ The design is recorded as ADRs, not as prose in this README. Read them in order:
 - [ADR-0003 — the evidence trail is the measurement system](docs/adr/0003-evidence-trail.md)
 - [ADR-0004 — no hard-coded repository identity](docs/adr/0004-no-hardcoded-identity.md)
 - [ADR-0005 — the human release decision is not configurable](docs/adr/0005-release-decision-is-non-configurable.md)
+- [ADR-0006 — human decision points are declared, and unplanned ones are the measurement](docs/adr/0006-human-decision-points.md)
+
+## How the layers connect
+
+`lifecycle/stages.yaml` is the only document that declares anything. Everything else is
+pointed at from it, and `tools/validate.py` fails CI if a pointer leads nowhere — so the
+lifecycle cannot declare content the core does not have, which is exactly what it did
+before M1-5.
+
+```
+lifecycle/stages.yaml
+  role           -> roles/<role>.md                  six prompts, platform-neutral
+  outputs        -> templates/<output>.md            twelve, one per declared output
+  gate.spec      -> gates/<gate>.yaml                criteria, each with a stable id
+  human_decision -> policies/human-decisions.yaml    required, optional, and the taxonomy
+```
+
+A gate result cites a criterion as `<gate-id>/<criterion-id>` —
+`verification/ci-green-on-head`. Templates cite the criteria their sections satisfy, role
+prompts cite the criteria they must clear, and an evaluation produces one verdict per
+criterion against [`gates/gate-result.schema.json`](gates/gate-result.schema.json).
+
+Those verdicts roll up to the gate's outcome in [`delivery/gates.py`](delivery/gates.py) —
+computed, never chosen, and `tools/validate.py` rejects a result whose outcome does not
+follow from its own criteria. **A skipped criterion never rolls up to `pass`.** A skip is
+recorded, with the reason, and the gate reports `blocked`; a gate that could not evaluate a
+criterion has not been passed, it has been left unfinished. The alternative makes every
+blocking gate optional — including the one whose verdicts the human release decision reads.
+
+Whether a gate blocks is the **project's** call, not the core's: a project may make any gate
+but `release` advisory in its `.delivery/config.yaml` (ADR-0001), and that resolved value —
+not the core gate file's — is what the result is rolled up under. One function computes it
+([`delivery/stages.py`](delivery/stages.py) `effective_gate`), so what `delivery status`
+shows you, what `.delivery/generated/stages.resolved.yaml` dumps, and what validation judges
+a recorded result against cannot drift apart.
 
 ## What is deliberately not here yet
 
-M0 fixes the architecture, the evidence schema, and the checks. It does **not** implement
-the stages, the `apply` CLI, or the adapters — those are M1, and building them before the
-seam is agreed is how the seam gets ignored. `lifecycle/stages.yaml` declares the seven
-stages and their contracts; the implementations behind them are stubs.
+M0 fixed the architecture, the evidence schema and the checks; building the implementations
+before the seam was agreed is how the seam gets ignored. M1 is adding them.
+
+What is **not** here: a stage runner. Nothing yet reads `roles/`, `templates/` and `gates/`
+and drives a stage from one to the next — the content exists and is checked against the
+lifecycle that declares it, and a human or an agent currently carries it between stages by
+hand. The orchestration adapters and the ledger generator are in flight on their own
+branches.

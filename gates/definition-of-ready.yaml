@@ -1,0 +1,44 @@
+# Gate: definition of ready — the requirements stage's exit condition.
+#
+# This gate guards the measures the whole engagement is later judged against, which is why
+# the stage behind it carries a required human decision (approve-measures).
+
+schema_version: 1
+id: definition-of-ready
+stage: requirements
+kind: checklist
+blocking: true
+
+evaluates: [requirements, success-measures]
+tunable: []
+
+criteria:
+  - id: acceptance-condition-per-requirement
+    statement: Every requirement has an acceptance condition.
+    method: agent_judgement
+    reads:
+      - artifact: requirements
+        section: Requirements
+    fails_when: >-
+      A requirement has no condition that could be observed to be false. Acceptance
+      conditions are the handles the verification gate later counts test coverage against,
+      so a requirement without one cannot be verified, only asserted.
+
+  - id: measure-has-source-baseline-direction
+    statement: Every success measure names a source, a baseline, and a direction.
+    method: agent_judgement
+    reads:
+      - artifact: success-measures
+    fails_when: >-
+      A measure has no named source of truth, no starting value (an honest "unknown" with a
+      plan to establish it counts; a blank does not), or no stated direction of travel.
+
+  - id: out-of-scope-stated
+    statement: Out-of-scope is stated explicitly.
+    method: agent_judgement
+    reads:
+      - artifact: requirements
+        section: Out of scope
+    fails_when: >-
+      Scope is described only by what is included. The expensive disagreements are about
+      what someone assumed was in; an empty out-of-scope section defers that to delivery.
