@@ -10,8 +10,17 @@ reports zero problems for all three — and each one breaks a concrete claim ADR
     `Draft202012Validator` without a `format_checker`;
   * the schema is frozen "so project A and B produce comparable data", but nothing checks a
     `gate.evaluated` event's `gate` id against the gate ids `lifecycle/stages.yaml` actually
-    declares, and nothing checks that a `stage.exited` event has a matching `stage.entered`
-    in the same run — every line is validated in isolation.
+    declares, and nothing checks that a `stage.exited`/`gate.evaluated`/`human.intervened`/
+    `rework.started` event correlates with a `stage.entered` at all — every line is validated
+    in isolation.
+
+A follow-up round (PRO-7) rejected the first fix for that last gap: it required a prior
+*unmatched stage.entered in the same run*, which equates one stage execution with one agent
+run. That is false — a stage can span multiple runs (a CI job resumes it, a human reviews it
+after the agent run ended), and the documented failure handoff (`stage.entered` ->
+`stage.exited(outcome=fail)` -> `rework.started`) records the last event *after* the stage has
+already closed. The acceptance tests below pin both of those as valid; the rejection tests
+alongside them pin down what is still, correctly, rejected as orphaned.
 
 Run: python tools/test_evidence_integrity.py
 """
@@ -108,6 +117,108 @@ def test_reject_stage_exited_with_no_matching_entered() -> None:
     )
 
 
+def test_accept_stage_spanning_multiple_runs() -> None:
+    """A stage execution is not one agent run. The schema's `run` groups events from one run
+    or CI job, not from one stage's lifetime — a human reviewing a stage, a CI job resuming a
+    stage, or the system evaluating a gate after the agent run ended all legitimately name a
+    different `run` than the one that opened the stage. The sponsor rejected a version of this
+    check that required a prior *unmatched stage.entered in the same run*; this pins the
+    rejection down as a regression test."""
+    validator = load_schema("evidence/schema/event.schema.json")
+    entered = (
+        '{"schema_version": 1, "event_id": "evt-0005-entered", '
+        '"at": "2026-10-28T09:00:00Z", "project": "pilot-a", "run": "run-a", '
+        '"type": "stage.entered", "stage": "requirements"}'
+    )
+    intervened = (
+        '{"schema_version": 1, "event_id": "evt-0005-intervened", '
+        '"at": "2026-10-28T09:05:00Z", "project": "pilot-a", "run": "run-b", '
+        '"type": "human.intervened", "stage": "requirements", "reason": '
+        '"decision:approve-measures — approved"}'
+    )
+    exited = (
+        '{"schema_version": 1, "event_id": "evt-0005-exited", '
+        '"at": "2026-10-28T09:10:00Z", "project": "pilot-a", "run": "run-c", '
+        '"type": "stage.exited", "stage": "requirements", "outcome": "pass"}'
+    )
+    problems = evidence_problems([entered, intervened, exited], "fixtures/trail.jsonl", validator)
+    record(
+        not problems,
+        "accept: a stage entered in one run may be intervened on and exited by other runs",
+        f"evidence_problems() flagged a stage spanning three runs as if it were orphaned: {problems}",
+    )
+
+
+def test_accept_documented_failure_sequence() -> None:
+    """The documented failure handoff (SKILL.md, evidence-recording): a stage exits with
+    `outcome: fail`, and `rework.started` records the decision to redo work. By the time
+    `rework.started` is recorded the stage it concerns has already closed — it must not need
+    a still-open stage.entered in the same run to be accepted."""
+    validator = load_schema("evidence/schema/event.schema.json")
+    entered = (
+        '{"schema_version": 1, "event_id": "evt-0006-entered", '
+        '"at": "2026-10-28T10:00:00Z", "project": "pilot-a", "run": "run-1", '
+        '"type": "stage.entered", "stage": "verification"}'
+    )
+    exited_fail = (
+        '{"schema_version": 1, "event_id": "evt-0006-exited", '
+        '"at": "2026-10-28T10:05:00Z", "project": "pilot-a", "run": "run-1", '
+        '"type": "stage.exited", "stage": "verification", "outcome": "fail"}'
+    )
+    rework = (
+        '{"schema_version": 1, "event_id": "evt-0006-rework", '
+        '"at": "2026-10-28T10:06:00Z", "project": "pilot-a", "run": "run-2", '
+        '"type": "rework.started", "stage": "verification", "reason": '
+        '"Verification gate failed: AC-3 uncovered"}'
+    )
+    problems = evidence_problems([entered, exited_fail, rework], "fixtures/trail.jsonl", validator)
+    record(
+        not problems,
+        "accept: stage.entered -> stage.exited(outcome=fail) -> rework.started must validate",
+        f"evidence_problems() flagged the documented failure sequence as invalid: {problems}",
+    )
+
+
+def test_reject_stage_entered_twice_without_exit() -> None:
+    """A second stage.entered for a stage still open is not legal — a stage execution does not
+    overlap itself. Dropping the per-run key must not also drop this check."""
+    validator = load_schema("evidence/schema/event.schema.json")
+    first = (
+        '{"schema_version": 1, "event_id": "evt-0007-first", '
+        '"at": "2026-10-28T11:00:00Z", "project": "pilot-a", "run": "run-1", '
+        '"type": "stage.entered", "stage": "discovery"}'
+    )
+    second = (
+        '{"schema_version": 1, "event_id": "evt-0007-second", '
+        '"at": "2026-10-28T11:01:00Z", "project": "pilot-a", "run": "run-2", '
+        '"type": "stage.entered", "stage": "discovery"}'
+    )
+    problems = evidence_problems([first, second], "fixtures/trail.jsonl", validator)
+    record(
+        bool(problems),
+        "reject: a second stage.entered before the first exits must be flagged",
+        "evidence_problems() accepted two open stage.entered events for the same stage",
+    )
+
+
+def test_reject_rework_for_a_stage_never_entered() -> None:
+    """A genuinely orphaned event: rework.started naming a stage the trail never shows
+    entering, in any run, at any point. This is what the referential-integrity check exists
+    to catch — relaxing the same-run requirement must not relax this away too."""
+    validator = load_schema("evidence/schema/event.schema.json")
+    line = (
+        '{"schema_version": 1, "event_id": "evt-0008-orphan-rework", '
+        '"at": "2026-10-28T12:00:00Z", "project": "pilot-a", "run": "run-1", '
+        '"type": "rework.started", "stage": "architecture", "reason": "no such stage ever ran"}'
+    )
+    problems = evidence_problems([line], "fixtures/trail.jsonl", validator)
+    record(
+        bool(problems),
+        "reject: rework.started for a stage with no stage.entered anywhere must be flagged",
+        "evidence_problems() accepted rework.started for a stage never entered in the trail",
+    )
+
+
 def test_reject_stage_entered_with_no_stage() -> None:
     """M1-6 follow-up: the schema's `allOf` requires `stage` for gate.evaluated,
     human.intervened and rework.started, but not for stage.entered/stage.exited — the two
@@ -133,6 +244,10 @@ def main() -> int:
     test_reject_non_timestamp_at_field()
     test_reject_gate_evaluated_with_unknown_gate_id()
     test_reject_stage_exited_with_no_matching_entered()
+    test_accept_stage_spanning_multiple_runs()
+    test_accept_documented_failure_sequence()
+    test_reject_stage_entered_twice_without_exit()
+    test_reject_rework_for_a_stage_never_entered()
     test_reject_stage_entered_with_no_stage()
 
     if failures:

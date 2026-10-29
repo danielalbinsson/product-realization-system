@@ -612,19 +612,32 @@ def _known_gate_ids() -> frozenset[str]:
 # `required` there needs a version bump; enforcing it here instead carries no such promise.
 _STAGE_REQUIRED_TYPES = {"stage.entered", "stage.exited"}
 
-# Event types that only make sense inside a stage some prior event in the same run opened.
-_CORRELATED_TYPES = {"stage.exited", "gate.evaluated", "human.intervened", "rework.started"}
+# Event types that only mean something once the stage they name has been entered at some
+# point in the trail. Deliberately *not* "currently open, in this run": a stage execution is
+# not one agent run. The schema's `run` groups "events produced by one agent run or CI job" —
+# it says nothing about a stage's lifetime, and a stage commonly outlives it: a CI job that
+# re-runs picks the stage back up under a new `run`, a gate is evaluated by the system after
+# the agent run that did the work has ended, and the standard failure handoff is
+# `stage.entered` -> `stage.exited(outcome: fail)` -> `rework.started` — the last event
+# recorded *after* the stage has already closed, naming the stage the rework targets. Requiring
+# these to fall inside a still-open, same-run window would reject that documented sequence and
+# every multi-run stage; requiring only that the stage was entered *at some point* still catches
+# what referential integrity exists to catch: a gate, intervention or rework recorded against a
+# stage the trail never shows entering at all.
+_REQUIRES_PRIOR_ENTRY = {"gate.evaluated", "human.intervened", "rework.started"}
 
 
 def evidence_problems(lines: list[str], rel: str, validator: Draft202012Validator) -> list[str]:
     problems: list[str] = []
     seen: set[str] = set()
-    # (run, stage) -> True while that run has entered that stage and not yet exited it. Two
-    # events pair only within the same `run` (schema: "events produced by one agent run or CI
-    # job") — a stage entered and never exited is a run in progress or a dead run, and that is
-    # legal; a stage.exited/gate.evaluated/human.intervened/rework.started with no prior entry
-    # for its own run and stage, or a second entry before the first exits, is not.
-    open_stage_runs: dict[tuple[str, str], bool] = {}
+    # Per-stage, not per-(run, stage): a stage execution is identified by the stage itself, and
+    # more than one run can contribute events to it. `stage_open` is True while a stage has been
+    # entered and not yet exited by *any* run — a second stage.entered before the first exits,
+    # or a stage.exited with nothing open to close, is not legal regardless of which run either
+    # side names. `stage_entered` records every stage that has ever been entered at all, open or
+    # since closed, which is what `_REQUIRES_PRIOR_ENTRY` events are checked against.
+    stage_open: dict[str, bool] = {}
+    stage_entered: set[str] = set()
     for lineno, line in enumerate(lines, 1):
         if not line.strip():
             continue
@@ -646,7 +659,6 @@ def evidence_problems(lines: list[str], rel: str, validator: Draft202012Validato
             problems.append(f"{rel}:{lineno}: at: {at!r} is not an RFC 3339 timestamp")
 
         etype = event.get("type")
-        run = event.get("run")
         stage = event.get("stage")
 
         if etype in _STAGE_REQUIRED_TYPES and not isinstance(stage, str):
@@ -662,23 +674,28 @@ def evidence_problems(lines: list[str], rel: str, validator: Draft202012Validato
                     "lifecycle/stages.yaml declares"
                 )
 
-        if isinstance(run, str) and isinstance(stage, str):
-            key = (run, stage)
+        if isinstance(stage, str):
             if etype == "stage.entered":
-                if open_stage_runs.get(key):
+                if stage_open.get(stage):
                     problems.append(
-                        f"{rel}:{lineno}: stage.entered for run {run!r}/{stage!r} with no "
-                        "stage.exited since the previous stage.entered for that run and stage"
+                        f"{rel}:{lineno}: stage.entered for {stage!r} with no stage.exited "
+                        "since the previous stage.entered for that stage"
                     )
-                open_stage_runs[key] = True
-            elif etype in _CORRELATED_TYPES:
-                if not open_stage_runs.get(key):
+                stage_open[stage] = True
+                stage_entered.add(stage)
+            elif etype == "stage.exited":
+                if not stage_open.get(stage):
                     problems.append(
-                        f"{rel}:{lineno}: {etype} for run {run!r}/{stage!r} has no prior "
-                        "stage.entered for that run and stage"
+                        f"{rel}:{lineno}: stage.exited for {stage!r} has no open stage.entered "
+                        "to close"
                     )
-                if etype == "stage.exited":
-                    open_stage_runs[key] = False
+                stage_open[stage] = False
+            elif etype in _REQUIRES_PRIOR_ENTRY:
+                if stage not in stage_entered:
+                    problems.append(
+                        f"{rel}:{lineno}: {etype} for stage {stage!r} has no prior "
+                        "stage.entered anywhere in the trail"
+                    )
     return problems
 
 
