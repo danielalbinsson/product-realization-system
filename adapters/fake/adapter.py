@@ -107,6 +107,16 @@ class FakeAdapter(OrchestrationPort):
     # next to the trail — written and read under the same file lock `evidence.py` uses for the
     # trail itself — is this adapter's stand-in for "the platform", durable across processes
     # and visible to any `FakeAdapter` pointed at the same trail path.
+    #
+    # Unlike the trail, the sidecar is not append-only (ADR-0003 is a trail property, not a
+    # sidecar one): every `_store_answer` truncates the whole file and rewrites it. A reader
+    # with no lock can therefore land mid-truncate (empty file, reads as "no answers yet" — an
+    # already-answered decision silently looks unanswered) or mid-write (invalid JSON,
+    # `JSONDecodeError` out of the public `resume_human_decision()`). Both are the same
+    # silent-wrong-answer shape the trail's corrupt-line handling exists to rule out (PRO-19
+    # finding 2) — just in this file instead of that one (PRO-17 finding 1). `_load_answers`
+    # takes the same lock `_store_answer` holds across its own read-modify-write, so the two
+    # can never interleave.
 
     @property
     def _answers_path(self) -> Path:
@@ -114,15 +124,16 @@ class FakeAdapter(OrchestrationPort):
 
     def _load_answers(self) -> dict[str, HumanDecision]:
         path = self._answers_path
-        if not path.exists():
-            return {}
-        raw: dict[str, dict[str, str | None]] = json.loads(path.read_text(encoding="utf-8") or "{}")
-        return {
-            decision_id: HumanDecision(
-                option_id=fields["option_id"], responder=fields.get("responder"), reason=fields.get("reason")
-            )
-            for decision_id, fields in raw.items()
-        }
+        with evidence_mod.file_lock(path.with_name(path.name + ".lock")):
+            if not path.exists():
+                return {}
+            raw: dict[str, dict[str, str | None]] = json.loads(path.read_text(encoding="utf-8") or "{}")
+            return {
+                decision_id: HumanDecision(
+                    option_id=fields["option_id"], responder=fields.get("responder"), reason=fields.get("reason")
+                )
+                for decision_id, fields in raw.items()
+            }
 
     def _store_answer(self, decision_id: str, answer: HumanDecision) -> None:
         path = self._answers_path

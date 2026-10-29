@@ -63,6 +63,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tools/test_decision_trail_robustness.py
 
+      - name: The answer sidecar's read path has the same lock discipline as its write path (ADR-0002, PRO-17)
+        if: ${{ !cancelled() }}
+        run: python tools/test_two_phase_adversarial_followup.py
+
       - name: The containment check rejects and accepts correctly (ADR-0002)
         if: ${{ !cancelled() }}
         run: python tools/test_containment.py

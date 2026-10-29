@@ -48,6 +48,7 @@ ALLOWED_FILES = {
     "tools/test_two_phase_adversarial.py",
     "tools/test_decision_request_key.py",
     "tools/test_decision_trail_robustness.py",
+    "tools/test_two_phase_adversarial_followup.py",
     "tools/check_containment.py",
     "tools/test_containment.py",
     "tools/test_paperclip_transport.py",
