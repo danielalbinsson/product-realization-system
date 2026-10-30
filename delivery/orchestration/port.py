@@ -65,13 +65,46 @@ definitions, role prompts, gates, and templates may depend on.
 from __future__ import annotations
 
 import json
+import sys
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterator, Sequence
 
 from delivery import evidence as evidence_mod
+
+CORE_ROOT = Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(CORE_ROOT / "tools"))
+from validate import load_schema  # noqa: E402 — reuse the core's own schema loader (PRO-26):
+# tools/validate.py already owns schema loading, and delivery/cli.py and delivery/ledger.py
+# already reach it the same way, so this is the established shape of the dependency rather
+# than a new one. `tools/check_containment.py` only polices access to adapters/ and the
+# platform (ADR-0002); it has no opinion on delivery/ reading tools/, and continues to pass
+# with this import in place.
+
+
+@lru_cache(maxsize=1)
+def _event_validator():
+    """The evidence event schema, loaded once per process (PRO-26).
+
+    `record_evidence` is on the hot path for every event a stage runner emits, so re-reading
+    and re-checking evidence/schema/event.schema.json from disk on every call — what
+    `load_schema` does unconditionally — would make every event cost a file read and a
+    meta-schema check it does not need past the first.
+    """
+    return load_schema("evidence/schema/event.schema.json")
+
+
+class InvalidEvidenceEvent(ValueError):
+    """Raised by `record_evidence` when an event fails evidence/schema/event.schema.json.
+
+    Raised before `evidence_mod.append` is ever called, so the event never reaches the trail
+    (PRO-26). The trail is append-only (ADR-0003): once a bad event is written, it cannot be
+    removed, only superseded by a second event nothing knows is a correction. Catching the
+    defect here costs the caller a traceback instead.
+    """
 
 
 class CorruptEvidenceTrail(RuntimeError):
@@ -670,6 +703,13 @@ class OrchestrationPort(ABC):
         An adapter may additionally mirror the event to its platform by overriding
         `_mirror_evidence`; it may never make that mirror the only place the event lands,
         which is exactly what not overriding this method guarantees.
+
+        Validated against `evidence/schema/event.schema.json` before anything is written
+        (PRO-26). Every caller of this method — `run_stage` and, through it, every stage
+        body — passes an `actor` and event shape it assembled itself; the schema is the only
+        thing standing between that and a trail `tools/validate.py` can no longer accept,
+        after the fact and too late to matter, because the trail cannot be edited once
+        written.
         """
         full_event = {
             **evidence_mod.base_event(
@@ -680,6 +720,17 @@ class OrchestrationPort(ABC):
             ),
             **event,
         }
+        errors = sorted(_event_validator().iter_errors(full_event), key=lambda e: list(e.path))
+        if errors:
+            detail = "; ".join(
+                f"{'/'.join(str(p) for p in e.path) or '(root)'}: {e.message}" for e in errors
+            )
+            raise InvalidEvidenceEvent(
+                f"record_evidence: event type {event.get('type')!r} fails "
+                f"evidence/schema/event.schema.json ({detail}) — not appended. Fix the event "
+                "shape and call record_evidence again; the trail is append-only (ADR-0003) "
+                "and nothing about it can be changed once a bad event lands in it."
+            )
         evidence_mod.append(self._trail_path, full_event)
         self._mirror_evidence(full_event)
         return full_event
