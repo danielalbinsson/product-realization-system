@@ -577,6 +577,54 @@ def case_paused_on_other_is_refused_not_resumed() -> None:
         )
 
 
+def case_corrupt_trail_propagates_uncaught_from_run_stage() -> None:
+    """QSR follow-up (PRO-23, on PR #16): confirmed correct by a standalone repro, but nothing
+    committed proved it through `run_stage`'s own call path — only the port's decision-scan
+    suites cover `CorruptEvidenceTrail` propagation, and those exercise `pending_decisions`,
+    not `classify_stage`. Plants the exact violation `_read_trail_events` exists to catch
+    (a trail line that is not valid JSON) and proves `run_stage` lets it propagate rather than
+    swallowing it into a wrong classification — so a future `try/except` wrapped around
+    `classify_stage`'s call chain cannot silently reintroduce swallowing without a test here
+    noticing."""
+    with tempfile.TemporaryDirectory() as tmp_s:
+        tmp = Path(tmp_s)
+        trail_path = _new_trail(tmp)
+        trail_path.write_text("{this is not valid json\n", encoding="utf-8")
+        port = FakeAdapter(trail_path=trail_path)
+        gate = _gate_for("discovery")
+
+        raised = False
+        try:
+            runner.run_stage(
+                port=port,
+                trail_path=trail_path,
+                work_item="wi-corrupt",
+                stage_id="discovery",
+                gate=gate,
+                human_decision=_CORE_STAGES["discovery"]["human_decision"],
+                produce_artifacts=lambda: (_ for _ in ()).throw(
+                    AssertionError("must not run the stage's work against an unreadable trail")
+                ),
+                evaluate_gate=lambda artifacts: _all_pass(_criterion_ids(gate)),
+                gate_results_dir=tmp / "gates",
+            )
+        except runner.CorruptEvidenceTrail as exc:
+            raised = True
+            record("line 1" in str(exc), "corrupt trail: exception names the offending line", str(exc))
+        record(raised, "run_stage lets CorruptEvidenceTrail propagate rather than catching it into a status")
+
+        # Mutation proof this is load-bearing, not merely true by inspection today: if
+        # classify_stage's read were wrapped to swallow a bad line instead of raising, the
+        # case above would stop seeing CorruptEvidenceTrail. Demonstrated directly rather than
+        # asserted, by calling the lower-level read function the same way run_stage does and
+        # confirming it is in fact the thing raising.
+        try:
+            runner._read_trail_events(trail_path)
+            record(False, "corrupt trail: _read_trail_events itself raises on the bad line")
+        except runner.CorruptEvidenceTrail:
+            record(True, "corrupt trail: _read_trail_events itself raises on the bad line")
+
+
 def case_missing_decision_request_is_refused_before_anything_is_recorded() -> None:
     with tempfile.TemporaryDirectory() as tmp_s:
         tmp = Path(tmp_s)
@@ -697,6 +745,7 @@ CASES = [
     case_requirements_stage_pauses_then_resumes_to_approved,
     case_requirements_stage_rejected_records_rework_and_fails,
     case_paused_on_other_is_refused_not_resumed,
+    case_corrupt_trail_propagates_uncaught_from_run_stage,
     case_missing_decision_request_is_refused_before_anything_is_recorded,
     case_invalid_decision_request_is_refused_before_anything_is_recorded,
     case_two_separate_trails_running_the_same_stage_do_not_interfere,
