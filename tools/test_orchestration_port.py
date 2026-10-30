@@ -535,6 +535,20 @@ def case_reject_record_evidence_schema_invalid_event(tmp: Path, make: Callable[[
     )
 
 
+def case_reject_record_evidence_invalid_timestamp(tmp: Path, make: Callable[[Path], OrchestrationPort], label: str) -> None:
+    """A date-time schema annotation alone must not let an invalid trail line through."""
+    trail_path = tmp / "trail.jsonl"
+    port = make(trail_path)
+    before = trail_path.read_bytes() if trail_path.exists() else b""
+    try:
+        port.record_evidence({"type": "stage.entered", "stage": "discovery", "at": "not-a-date"})
+        record(False, f"{label}: invalid timestamp must be refused before append")
+    except InvalidEvidenceEvent as exc:
+        record("RFC 3339" in str(exc), f"{label}: invalid timestamp names the format problem", str(exc))
+    after = trail_path.read_bytes() if trail_path.exists() else b""
+    record(after == before, f"{label}: invalid timestamp leaves the trail unchanged")
+
+
 def case_accept_report_cost_uses_current_work_item(tmp: Path, make: Callable[[Path], OrchestrationPort], label: str) -> None:
     trail_path = tmp / "trail.jsonl"
     port = make(trail_path)
@@ -583,6 +597,7 @@ CASES: list[Callable[[Path, Callable[[Path], OrchestrationPort], str], None]] = 
     case_reject_open_human_decision_empty_prompt,
     case_accept_record_evidence_appends_one_valid_line,
     case_reject_record_evidence_schema_invalid_event,
+    case_reject_record_evidence_invalid_timestamp,
     case_accept_report_cost_uses_current_work_item,
     case_reject_report_cost_without_a_work_item,
 ]
