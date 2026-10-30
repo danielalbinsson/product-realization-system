@@ -43,7 +43,7 @@ import yaml
 
 CORE_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(CORE_ROOT / "tools"))
-from validate import load_schema  # noqa: E402 — reuse the core's own schema loader
+from validate import is_rfc3339, load_schema  # noqa: E402 — reuse the core's own validation
 
 LEDGER_SCHEMA_VERSION = 1
 
@@ -228,10 +228,11 @@ def parse_at(value: Any) -> datetime | None:
     ordering (lead time, elapsed, "out of order" handling) are the first consumers that
     actually need this to be real, so the parse happens here rather than trusting the schema.
     """
-    if not isinstance(value, str):
+    if not isinstance(value, str) or not is_rfc3339(value):
         return None
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        normalized = value[:-1] + "+00:00" if value.endswith(("Z", "z")) else value
+        return datetime.fromisoformat(normalized)
     except ValueError:
         return None
 

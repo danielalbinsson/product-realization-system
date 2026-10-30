@@ -172,6 +172,24 @@ def test_accept_events_out_of_timestamp_order(tmp: Path) -> None:
     )
 
 
+def test_reject_naive_timestamp_without_losing_valid_events(tmp: Path) -> None:
+    """A mixed trail must report the bad line, not crash while sorting timestamps."""
+    trail = tmp / "mixed-timestamps" / "trail.jsonl"
+    write_trail(trail, [
+        base_event(at="2026-11-03T09:00:00"),
+        base_event(at="2026-11-03T09:01:00Z", type="stage.exited", outcome="pass"),
+    ])
+    loaded = ledger.read_trail(trail)
+    record(len(loaded.events) == 1, "reject: timestamp without offset is excluded", str(loaded.events))
+    record(
+        any("RFC 3339" in problem for problem in loaded.problems),
+        "reject: timestamp without offset is reported",
+        str(loaded.problems),
+    )
+    report = ledger.build_report(trail, generated_at=GENERATED_AT)
+    record(report["event_count"] == 1, "accept: valid timestamp still measured", str(report["event_count"]))
+
+
 def test_accept_duplicate_event_id(tmp: Path) -> None:
     dup_id = "dup-id-0001"
     trail = tmp / "dup" / "trail.jsonl"
@@ -652,6 +670,7 @@ def main() -> int:
         test_accept_no_cost_samples(tmp)
         test_accept_dangling_stage_is_incomplete_not_zero(tmp)
         test_accept_events_out_of_timestamp_order(tmp)
+        test_reject_naive_timestamp_without_losing_valid_events(tmp)
         test_accept_duplicate_event_id(tmp)
         test_accept_line_fails_schema_is_reported_not_skipped(tmp)
         test_accept_unknown_type_or_stage_via_schema_gate(tmp)
