@@ -43,6 +43,9 @@ jobs:
       - name: The human release decision cannot be configured away (ADR-0005)
         run: python tools/test_negative.py
 
+      - name: core_version accepts SemVer-with-prerelease and rejects malformed versions
+        run: python tools/test_core_version.py
+
       - name: Declared roles, templates, gates and decisions exist and agree (ADR-0006)
         run: python tools/test_content.py
 
@@ -50,9 +53,33 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tools/test_apply.py
 
+      - name: delivery ledger derives correct measures and survives a bad trail (ADR-0003)
+        if: ${{ !cancelled() }}
+        run: python tools/test_ledger.py
+
       - name: The orchestration port contract holds across every adapter (ADR-0002)
         if: ${{ !cancelled() }}
         run: python tools/test_orchestration_port.py
+
+      - name: The two-phase decision contract holds under cross-process and concurrent use (ADR-0002, PRO-13)
+        if: ${{ !cancelled() }}
+        run: python tools/test_two_phase_adversarial.py
+
+      - name: A decision attempt keeps its identity across runs, and a new attempt gets a fresh answer (ADR-0002, PRO-18)
+        if: ${{ !cancelled() }}
+        run: python tools/test_decision_request_key.py
+
+      - name: A corrupt trail line stops the decision hot path instead of being read as clean, and crash recovery matches what each adapter declares (ADR-0002, PRO-19)
+        if: ${{ !cancelled() }}
+        run: python tools/test_decision_trail_robustness.py
+
+      - name: The answer sidecar's read path has the same lock discipline as its write path (ADR-0002, PRO-17)
+        if: ${{ !cancelled() }}
+        run: python tools/test_two_phase_adversarial_followup.py
+
+      - name: A stage genuinely enters, gates, pauses for a human decision, resumes, and exits (PRO-14)
+        if: ${{ !cancelled() }}
+        run: python tools/test_stage_runner.py
 
       - name: The containment check rejects and accepts correctly (ADR-0002)
         if: ${{ !cancelled() }}

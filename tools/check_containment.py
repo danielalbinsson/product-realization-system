@@ -70,6 +70,11 @@ ALLOWED_PREFIXES = ("adapters/", "docs/", "README.md", ".git/")
 # out loud to describe what it forbids.
 ALLOWED_FILES = {
     "tools/test_orchestration_port.py",
+    "tools/test_two_phase_adversarial.py",
+    "tools/test_decision_request_key.py",
+    "tools/test_decision_trail_robustness.py",
+    "tools/test_two_phase_adversarial_followup.py",
+    "tools/test_stage_runner.py",
     "tools/check_containment.py",
     "tools/test_containment.py",
     "tools/test_containment_bypass.py",

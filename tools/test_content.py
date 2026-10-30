@@ -231,6 +231,20 @@ def run_human_decision_cases() -> None:
     def drop_the_taxonomy(decisions: dict[str, Any]) -> None:
         decisions["intervention_reason"]["unplanned_categories"] = []
 
+    def duplicate_stage(decisions: dict[str, Any]) -> None:
+        # Same stage as the real `approve-measures` entry, a different id (PRO-15):
+        # `delivery/ledger.py` classifies a `human.decision_answered` event by resolving its
+        # stage to the one `stage_decisions` entry declared for it, so two entries claiming
+        # the same stage make that resolution ambiguous.
+        decisions["stage_decisions"].append(
+            {
+                "id": "approve-measures-again",
+                "stage": "requirements",
+                "required": True,
+                "evidence_pack": ["x"],
+            }
+        )
+
     for label, mutate, needle in [
         (
             "decisions: a required decision with no policy entry must be rejected",
@@ -256,6 +270,11 @@ def run_human_decision_cases() -> None:
             "decisions: removing the unplanned taxonomy must be rejected",
             drop_the_taxonomy,
             "unplanned_categories",
+        ),
+        (
+            "decisions: two stage_decisions entries claiming the same stage must be rejected",
+            duplicate_stage,
+            "at most one",
         ),
     ]:
         must_reject(mutated_policy(mutate), label, needle)
