@@ -88,6 +88,9 @@ jobs:
       - name: Containment catches dynamic and indirect platform access, not just the literal form (ADR-0002)
         if: ${{ !cancelled() }}
         run: python tools/test_containment_bypass.py
+      - name: Containment also catches static indirection found by adversarial review (PRO-16)
+        if: ${{ !cancelled() }}
+        run: python tools/test_containment_bypass_m1_14.py
 
       - name: The Paperclip transport speaks the real control-plane contract (ADR-0002)
         if: ${{ !cancelled() }}
@@ -104,6 +107,9 @@ jobs:
       - name: The CI-coverage check rejects an unwired file and accepts an exempted one
         if: ${{ !cancelled() }}
         run: python tools/test_ci_coverage.py
+      - name: CI coverage ignores comments and steps that cannot fail the job (PRO-16)
+        if: ${{ !cancelled() }}
+        run: python tools/test_ci_coverage_bypass_m1_14.py
 
       - name: Architecture decisions are recorded
         if: ${{ !cancelled() }}

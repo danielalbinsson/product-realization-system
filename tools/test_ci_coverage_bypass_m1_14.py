@@ -1,19 +1,7 @@
 #!/usr/bin/env python3
-"""PRO-16 (M1-14) review finding: tools/check_ci_coverage.py's `referenced()` is a plain
-substring search for `tools/<filename>` over the *entire text* of ci.yml. It is meant to
-close the PRO-7 class of defect — a test file that exists, looks like coverage, and is never
-actually executed by CI — but a substring match has no notion of where in the file that
-substring sits, or whether the step containing it can fail the build at all. Each case below
-makes check_ci_coverage.py report "clean" for a file CI still cannot be failed by.
-
-This mirrors tools/test_ci_coverage.py's own sandboxed-copy discipline: ci.yml and
-check_ci_coverage.py are mutated only inside a temporary copy of the repository, never in the
-real tree.
-
-This file intentionally does not fix check_ci_coverage.py — per PRO-16, findings and failing
-tests are the deliverable; a fix belongs on the Engineer's branch with their own test.
-
-Run: python tools/test_ci_coverage_bypass_m1_14.py
+"""PRO-16 regression cases for false CI coverage: a YAML comment, a step with
+continue-on-error, and a command ending in `|| true`. Each case runs the real
+checker in a temporary repository copy and requires it to reject the workflow.
 """
 
 from __future__ import annotations

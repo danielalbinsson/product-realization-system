@@ -1,43 +1,15 @@
 #!/usr/bin/env python3
-"""Fail if anything outside `adapters/` reaches an orchestration platform directly.
+"""Fail when core code names an orchestration adapter or platform access directly.
 
-ADR-0002: "No lifecycle definition, role prompt, gate, or template may call an
-orchestration platform directly." Until this file existed that was a sentence in a
-document — this is what makes it a control.
+ADR-0002 places platform code under adapters/. Parsed Python is checked for direct
+imports and for adapter module names, platform API routes, and PAPERCLIP_ variables
+in literal strings or wholly literal expressions (addition, percent formatting,
+f-strings, join, and format). This catches static indirection, including aliases
+of import functions, because the adapter target remains a literal in the source.
+Other text files and unparseable Python use a literal text scan.
 
-Three ways a file can reach a platform directly, matching the three named in the task that
-added this check:
-
-  1. Importing an adapter module (`import adapters...` / `from adapters...`) from outside
-     adapters/ — the port (delivery/orchestration/port.py) is the only dependency allowed
-     there.
-  2. Referencing a platform API path literal (the Paperclip control-plane routes this
-     adapter's transport calls).
-  3. Reading a platform environment variable (`PAPERCLIP_*`) directly, instead of going
-     through the adapter that already knows how to.
-
-For `.py` files this is a structural check: the file is parsed into an AST and walked, so an
-import nested in a function, a `try`, an `if`, or sharing a line with another statement is
-caught the same as a top-level one, a dynamic import by literal module name
-(`importlib.import_module(...)`, `__import__(...)`) is caught the same as a static one, and a
-string built at compile time from literal parts (`"PAPERCLIP_" + "API_KEY"`, an f-string with
-only literal parts) is folded to its value before matching — see `fold()`. A `.py` file that
-fails to parse falls back to the text scan below, so a syntax error does not silently turn the
-check off.
-
-For every other text file (YAML, Markdown, shell, JSON, templates, `.py` files that do not
-parse) this is a text scan of three literal patterns, which is the right tool there: those
-files are not executed, so there is no structure to walk — only characters that might show up
-in a shell command, a Markdown example, or a shared fixture.
-
-What this does not and cannot catch is covered in ADR-0002 ("What check_containment.py
-catches, precisely") and pinned by failing-closed tests in tools/test_containment.py: a
-platform reference assembled at runtime (read from a variable, a file, a decode step) is a
-code-review question, not a CI question.
-
-Test code that exercises the port contract against a real adapter necessarily imports that
-adapter — that is not the violation this check exists to catch, so it is allowlisted by name,
-same as check_identity.py allowlists docs and fixtures for naming an owner.
+Values assembled from runtime input remain a code-review concern. Contract tests
+that intentionally import adapters are named in ALLOWED_FILES below.
 """
 
 from __future__ import annotations
@@ -60,6 +32,7 @@ FORBIDDEN = [
 # above has no equivalent here because imports are matched structurally (see ContainmentVisitor).
 API_PATH_RE = re.compile(r"/api/(issues|companies|agents|decisions|approvals)\b")
 ENV_VAR_RE = re.compile(r"\bPAPERCLIP_[A-Z0-9_]+\b")
+ADAPTER_LITERAL_RE = re.compile(r"\badapters\.[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*")
 
 # Code that is allowed to reach the platform, or to talk *about* reaching it.
 ALLOWED_PREFIXES = ("adapters/", "docs/", "README.md", ".git/")
@@ -78,6 +51,7 @@ ALLOWED_FILES = {
     "tools/check_containment.py",
     "tools/test_containment.py",
     "tools/test_containment_bypass.py",
+    "tools/test_containment_bypass_m1_14.py",
     "tools/test_paperclip_transport.py",
 }
 
@@ -110,33 +84,41 @@ def violations_in_text(rel: str, text: str) -> list[str]:
 
 
 def fold(node: ast.AST) -> str | None:
-    """Return the compile-time string value of a node the parser can resolve without
-    executing anything, or None if it depends on a name, a call, or anything else only known
-    at runtime. Adjacent string literals ("a" "b") are already fused into one ast.Constant by
-    the parser, so only an explicit `+` and an f-string with only literal parts need folding
-    here.
-    """
+    """Resolve small, wholly literal string expressions without executing source code."""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-        left = fold(node.left)
-        right = fold(node.right)
+    if isinstance(node, ast.BinOp):
+        left, right = fold(node.left), fold(node.right)
         if left is not None and right is not None:
-            return left + right
-        return None
-    if isinstance(node, ast.JoinedStr):
-        parts: list[str] = []
-        for value in node.values:
-            if isinstance(value, ast.Constant) and isinstance(value.value, str):
-                parts.append(value.value)
-            elif isinstance(value, ast.FormattedValue):
-                inner = fold(value.value)
-                if inner is None:
+            if isinstance(node.op, ast.Add):
+                return left + right
+            if isinstance(node.op, ast.Mod):
+                try:
+                    return left % right
+                except (TypeError, ValueError, OverflowError):
                     return None
-                parts.append(inner)
-            else:
+    if isinstance(node, ast.JoinedStr):
+        parts = []
+        for value in node.values:
+            part = fold(value.value) if isinstance(value, ast.FormattedValue) else fold(value)
+            if part is None:
                 return None
+            parts.append(part)
         return "".join(parts)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        receiver = fold(node.func.value)
+        if receiver is None or node.keywords:
+            return None
+        if node.func.attr == "join" and len(node.args) == 1 and isinstance(node.args[0], (ast.List, ast.Tuple)):
+            parts = [fold(item) for item in node.args[0].elts]
+            return receiver.join(parts) if all(part is not None for part in parts) else None
+        if node.func.attr == "format":
+            parts = [fold(item) for item in node.args]
+            if all(part is not None for part in parts):
+                try:
+                    return receiver.format(*parts)
+                except (IndexError, KeyError, ValueError, AttributeError):
+                    return None
     return None
 
 
@@ -185,6 +167,9 @@ class ContainmentVisitor(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_Call(self, node: ast.Call) -> None:
+        folded = fold(node)
+        if folded is not None:
+            self._check_literal(node.lineno, folded)
         func_name = _call_name(node.func)
         if func_name in ("import_module", "__import__") and node.args:
             target = fold(node.args[0])
@@ -213,6 +198,8 @@ class ContainmentVisitor(ast.NodeVisitor):
             self._check_literal(node.lineno, node.value)
 
     def _check_literal(self, lineno: int, value: str) -> None:
+        if ADAPTER_LITERAL_RE.search(value):
+            self._add(lineno, "names an adapter module", value)
         if API_PATH_RE.search(value):
             self._add(lineno, "references a platform API path", value)
         if ENV_VAR_RE.search(value):

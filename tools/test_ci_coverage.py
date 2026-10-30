@@ -41,8 +41,9 @@ def record(ok: bool, label: str, detail: str = "") -> None:
 
 
 def run_unit_cases() -> None:
-    record(ccc.referenced("run: python tools/check_identity.py\n", "check_identity.py"), "accept: a file named in a run: line is referenced")
-    record(not ccc.referenced("run: python tools/check_identity.py\n", "check_containment.py"), "reject: a file not named anywhere is not referenced")
+    workflow = "jobs:\n  checks:\n    steps:\n      - run: python tools/check_identity.py\n"
+    record(ccc.referenced(workflow, "check_identity.py"), "accept: a direct test step is referenced")
+    record(not ccc.referenced(workflow, "check_containment.py"), "reject: a file not run by a step is not referenced")
 
 
 # ---------------------------------------------------------------------------

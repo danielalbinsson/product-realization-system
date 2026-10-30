@@ -1,23 +1,19 @@
 #!/usr/bin/env python3
-"""Fail if a tools/test_*.py or tools/check_*.py file exists but CI never runs it.
+"""Fail if a tools/test_*.py or tools/check_*.py file has no CI step that can fail the job.
 
-PRO-7's CI was green on a PR that added tools/test_containment_bypass.py — a test proving a
-real defect — because nothing in .github/workflows/ci.yml ran it. Thirteen steps ran; that
-test was not one of them. A test file nothing executes reads as coverage and is not, and the
-only way that turns into a known-false claim rather than a comforting accident is a check that
-fails when it happens, the same way check_identity.py and check_containment.py turn their
-ADRs from a sentence in a document into something enforced.
-
-This does not decide which workflow step runs a file or in what order — only that its own
-filename, as `tools/<name>`, appears somewhere in ci.yml's text. That is a weak match
-deliberately: the goal is to catch "forgot to wire it in" (the PRO-7 shape), not to parse YAML
-step semantics, which would be a second thing to keep in sync with the first.
+PRO-7 found a test file that CI never executed. PRO-16 then showed that a filename
+in a YAML comment, a continue-on-error step, or a command ending in `|| true`
+looked like coverage to the original substring scan. Parse the workflow and
+require a direct single-command Python step with a meaningful exit status.
 """
 
 from __future__ import annotations
 
+import re
+import shlex
 import sys
 from pathlib import Path
+import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 TOOLS_DIR = ROOT / "tools"
@@ -40,7 +36,36 @@ def discover(tools_dir: Path) -> list[str]:
 
 
 def referenced(workflow_text: str, filename: str) -> bool:
-    return f"tools/{filename}" in workflow_text
+    """Require a step that runs the file and lets its exit status fail the job."""
+    try:
+        workflow = yaml.safe_load(workflow_text)
+    except yaml.YAMLError:
+        return False
+    if not isinstance(workflow, dict) or not isinstance(workflow.get("jobs"), dict):
+        return False
+    for job in workflow["jobs"].values():
+        if not isinstance(job, dict):
+            continue
+        for step in job.get("steps", []):
+            if not isinstance(step, dict) or step.get("continue-on-error") not in (None, False):
+                continue
+            if step.get("if") in (False, "false", "${{ false }}"):
+                continue
+            if step.get("working-directory"):
+                continue
+            run = step.get("run")
+            # Multi-line scripts can reset the exit status after the test runs. Require
+            # one direct command until a shell parser can prove the whole script safe.
+            if not isinstance(run, str) or len(run.strip().splitlines()) != 1:
+                continue
+            try:
+                argv = shlex.split(run, comments=True)
+            except ValueError:
+                continue
+            if (len(argv) == 2 and re.fullmatch(r"python(?:3(?:\.\d+)?)?", argv[0])
+                    and argv[1] == f"tools/{filename}"):
+                return True
+    return False
 
 
 def missing_from_workflow(tools_dir: Path, workflow_text: str) -> list[str]:

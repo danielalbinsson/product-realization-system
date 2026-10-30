@@ -1,19 +1,8 @@
 #!/usr/bin/env python3
-"""PRO-16 (M1-14) review finding: PR #8's AST rewrite of tools/check_containment.py closes
-PR #7's four literal-text bypasses, but the structural walk has its own blind spots. Each
-case below is a *fully static* construction — no variable, no runtime input, nothing that
-ADR-0002's "What check_containment.py catches, precisely" section carves out as an accepted
-limit — and each one reaches the platform while check_containment.py still reports "clean".
-
-This is not the pinned "runtime-assembled value" limit tools/test_containment.py already
-tests for (run_limit_cases): every payload here is a literal, fully foldable at parse time,
-the same class of thing ADR-0002 explicitly claims is caught ("assembled from string literals
-the parser can fold at compile time ... in any form the parser can resolve at analysis time").
-
-This file intentionally does not fix check_containment.py — per PRO-16, findings and failing
-tests are the deliverable; a fix belongs on the Engineer's branch with their own test.
-
-Run: python tools/test_containment_bypass_m1_14.py
+"""PRO-16 regression cases for static adapter access hidden by aliases, exec, and
+literal string formatting. These eight examples initially passed the containment
+checker and now must make it fail. Each plants a real file, runs the checker, and
+removes the file afterward.
 """
 
 from __future__ import annotations

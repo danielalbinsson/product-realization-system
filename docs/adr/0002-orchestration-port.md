@@ -41,26 +41,19 @@ guess; the port's shape is not knowable until something real has run through it.
 project B has shown which parts of the port were wishful thinking. That adapter is what
 converts "portable" from a claim into a demonstration.
 
-**This is enforced, not promised.** [`tools/check_containment.py`](../../tools/check_containment.py)
-fails CI if anything outside `adapters/` imports an adapter module, references a platform
-API path, or reads a `PAPERCLIP_*` environment variable. The check runs from the first
-commit, so the rule cannot be violated and then discovered later.
+**This is enforced for statically visible platform access.**
+[`tools/check_containment.py`](../../tools/check_containment.py) runs in CI and rejects
+imports of adapter modules outside `adapters/`, literal adapter module names, platform
+API paths, and `PAPERCLIP_*` environment variable names in core files.
 
-**What `check_containment.py` catches, precisely.** For `.py` files the check parses the
-source into an AST and catches platform access written **statically** — in any form the
-parser can resolve at analysis time, regardless of where it appears: an import nested in a
-function, a branch, or a `try`; a dynamic import by a literal module name
-(`importlib.import_module(...)`, `__import__(...)`); an environment-variable name or API
-path assembled from string literals the parser can fold at compile time
-(`"PAPERCLIP_" + "API_KEY"`, an f-string with only literal parts). It does not and cannot
-catch platform access assembled at runtime — a name read from a variable, a config file, an
-environment lookup, a decode step, or `getattr` indirection defeats any static analysis, and
-the general case is undecidable: a check that caught one more such shape would still lose to
-the next one someone writes. Claiming otherwise would make the gate look stronger than it is.
-Deliberate runtime assembly is a code-review question, not a CI question, and
-`tools/test_containment.py` pins both halves of this claim with tests: that statically
-expressed access, in any syntactic form, is caught, and that genuinely runtime-assembled
-access is not.
+For Python, the checker walks the AST. It catches imports nested in functions or
+branches, literal targets passed through import aliases or `exec`, and strings formed
+entirely from literals with `+`, `%`, f-strings, `join`, or `format`. It also scans
+non-Python text for direct literals. The tests pin these specific forms. The checker
+does not prove that arbitrary Python code cannot reach a platform: values built from
+runtime input, decoded payloads, and other unrecognised constructions still require
+code review. This is a bounded static check, not a security boundary.
+
 ## Amendment: human decisions are two-phase (M1-10, 2026-10-29)
 
 **What was wrong.** `requestHumanDecision` said *block until answered*. The Engineer that
