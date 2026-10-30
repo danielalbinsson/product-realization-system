@@ -40,7 +40,9 @@ def record(ok: bool, label: str, detail: str = "") -> None:
 
 
 def run_unit_cases() -> None:
-    cases = [
+    # .py files go through the AST scan (violations_in_python) — that is what main() actually
+    # calls for them, so these cases exercise that function, not the text fallback.
+    python_cases = [
         (
             "reject: 'import adapters.paperclip' outside adapters/",
             "delivery/stages.py",
@@ -65,9 +67,51 @@ def run_unit_cases() -> None:
             'key = os.environ["PAPERCLIP_API_KEY"]\n',
             "reads a platform environment variable",
         ),
+        (
+            "reject: import nested inside a function body",
+            "delivery/stages.py",
+            "def helper():\n    import adapters.paperclip.adapter\n    return adapters\n",
+            "imports an adapter module",
+        ),
+        (
+            "reject: import on the same line as its guard, breaking a line-anchored regex",
+            "delivery/stages.py",
+            "if True: import adapters.paperclip.adapter as sneaky\n",
+            "imports an adapter module",
+        ),
+        (
+            "reject: dynamic import by literal module name",
+            "delivery/stages.py",
+            'import importlib\nmod = importlib.import_module("adapters.paperclip.transport")\n',
+            "imports an adapter module",
+        ),
+        (
+            "reject: __import__ by literal module name",
+            "delivery/stages.py",
+            'mod = __import__("adapters.paperclip.transport")\n',
+            "imports an adapter module",
+        ),
+        (
+            "reject: env var name built from compile-time string concatenation",
+            "roles/implementer.py",
+            'key = os.environ.get("PAPERCLIP_" + "API_KEY")\n',
+            "reads a platform environment variable",
+        ),
+        (
+            "reject: API path built from compile-time string concatenation",
+            "lifecycle/stage_runner.py",
+            'segment = "/api/" + "issues"\n',
+            "references a platform API path",
+        ),
+        (
+            "reject: API path built from an f-string with only literal parts",
+            "lifecycle/stage_runner.py",
+            'segment = f"/api/" f"issues"\n',
+            "references a platform API path",
+        ),
     ]
-    for label, rel, text, needle in cases:
-        violations = cc.violations_in_text(rel, text)
+    for label, rel, text, needle in python_cases:
+        violations = cc.violations_in_python(rel, text)
         record(bool(violations), label, "no violation found")
         record(
             any(needle in v for v in violations),
@@ -77,8 +121,14 @@ def run_unit_cases() -> None:
 
     clean = "def resolve(core_stages, project_stages_cfg):\n    return core_stages\n"
     record(
-        not cc.violations_in_text("delivery/stages.py", clean),
+        not cc.violations_in_python("delivery/stages.py", clean),
         "accept: ordinary core code with no platform reference produces no violations",
+    )
+
+    # Non-Python files still go through the text scan — unchanged from before the AST switch.
+    record(
+        bool(cc.violations_in_text("ops/deploy.sh", "curl $PAPERCLIP_API_KEY/api/issues\n")),
+        "reject (text scan): a non-Python file naming the env var and API path literally",
     )
 
     record(cc.is_allowed("adapters/paperclip/adapter.py"), "accept: adapters/ itself is allowed to do all three")
@@ -86,6 +136,41 @@ def run_unit_cases() -> None:
     record(cc.is_allowed("docs/adr/0002-orchestration-port.md"), "accept: docs/ may describe the platform")
     record(cc.is_allowed("tools/test_orchestration_port.py"), "accept: the port contract suite is explicitly allowlisted")
     record(not cc.is_allowed("delivery/stages.py"), "reject: an ordinary core module is not on the allowlist")
+
+
+# ---------------------------------------------------------------------------
+# Pinned limit (ADR-0002, "What check_containment.py catches, precisely"): the AST scan folds
+# compile-time constants, but a value that depends on a name, a call, or anything else only
+# known at runtime is genuinely undecidable in the general case and this check does not claim
+# to catch it. These cases assert the check stays clean for exactly that reason — if someone
+# later makes the scan stronger, one of these failing is the correct way to find out.
+# ---------------------------------------------------------------------------
+
+
+def run_limit_cases() -> None:
+    record(
+        not cc.violations_in_python(
+            "delivery/stages.py",
+            'import os\nPREFIX = "PAPERCLIP_"\n\n'
+            "def read_key():\n"
+            '    suffix = os.environ.get("KEY_NAME", "API_KEY")\n'
+            "    return os.environ.get(PREFIX + suffix)\n",
+        ),
+        "accept (pinned limit): an env var name built from a runtime value is not caught — "
+        "see ADR-0002, 'What check_containment.py catches, precisely'",
+    )
+
+    record(
+        not cc.violations_in_python(
+            "delivery/stages.py",
+            'import importlib\nMODULE_PREFIX = "adapt"\n\n'
+            "def load():\n"
+            '    name = MODULE_PREFIX + "ers.paperclip.adapter"\n'
+            "    return importlib.import_module(name)\n",
+        ),
+        "accept (pinned limit): a dynamic-import target built from a variable at the call "
+        "site is not caught — see ADR-0002, 'What check_containment.py catches, precisely'",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -129,6 +214,7 @@ def run_end_to_end_case() -> None:
 
 def main() -> int:
     run_unit_cases()
+    run_limit_cases()
     run_end_to_end_case()
 
     if failures:

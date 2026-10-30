@@ -1,40 +1,38 @@
 #!/usr/bin/env python3
-"""Fail if anything outside `adapters/` reaches an orchestration platform directly.
+"""Fail when core code names an orchestration adapter or platform access directly.
 
-ADR-0002: "No lifecycle definition, role prompt, gate, or template may call an
-orchestration platform directly." Until this file existed that was a sentence in a
-document — this is what makes it a control. Same shape as tools/check_identity.py
-(ADR-0004): a short allowlist of literal patterns, scanned as text, reviewable in one file.
+ADR-0002 places platform code under adapters/. Parsed Python is checked for direct
+imports and for adapter module names, platform API routes, and PAPERCLIP_ variables
+in literal strings or wholly literal expressions (addition, percent formatting,
+f-strings, join, and format). This catches static indirection, including aliases
+of import functions, because the adapter target remains a literal in the source.
+Other text files and unparseable Python use a literal text scan.
 
-Three ways a file can reach a platform directly, matching the three named in the task that
-added this check:
-
-  1. Importing an adapter module (`import adapters...` / `from adapters...`) from outside
-     adapters/ — the port (delivery/orchestration/port.py) is the only dependency allowed
-     there.
-  2. Referencing a platform API path literal (the Paperclip control-plane routes this
-     adapter's transport calls).
-  3. Reading a platform environment variable (`PAPERCLIP_*`) directly, instead of going
-     through the adapter that already knows how to.
-
-Test code that exercises the port contract against a real adapter necessarily imports that
-adapter — that is not the violation this check exists to catch, so it is allowlisted by name,
-same as check_identity.py allowlists docs and fixtures for naming an owner.
+Values assembled from runtime input remain a code-review concern. Contract tests
+that intentionally import adapters are named in ALLOWED_FILES below.
 """
 
 from __future__ import annotations
 
+import ast
 import re
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
+# Used for every non-Python text file, and as the fallback for a .py file that fails to parse.
 FORBIDDEN = [
     (re.compile(r"^\s*(from|import)\s+adapters(\.|$|\s+import\b)", re.M), "imports an adapter module"),
     (re.compile(r"/api/(issues|companies|agents|decisions|approvals)\b"), "references a platform API path"),
     (re.compile(r"\bPAPERCLIP_[A-Z0-9_]+\b"), "reads a platform environment variable"),
 ]
+
+# Used against folded string values found anywhere in a parsed .py file — the import pattern
+# above has no equivalent here because imports are matched structurally (see ContainmentVisitor).
+API_PATH_RE = re.compile(r"/api/(issues|companies|agents|decisions|approvals)\b")
+ENV_VAR_RE = re.compile(r"\bPAPERCLIP_[A-Z0-9_]+\b")
+ADAPTER_LITERAL_RE = re.compile(r"\badapters\.[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*")
 
 # Code that is allowed to reach the platform, or to talk *about* reaching it.
 ALLOWED_PREFIXES = ("adapters/", "docs/", "README.md", ".git/")
@@ -52,6 +50,8 @@ ALLOWED_FILES = {
     "tools/test_stage_runner.py",
     "tools/check_containment.py",
     "tools/test_containment.py",
+    "tools/test_containment_bypass.py",
+    "tools/test_containment_bypass_m1_14.py",
     "tools/test_paperclip_transport.py",
 }
 
@@ -73,12 +73,150 @@ def is_allowed(rel: str) -> bool:
 
 
 def violations_in_text(rel: str, text: str) -> list[str]:
+    """Line-based regex scan. Used for every non-Python file, and as the fallback for a .py
+    file ast.parse cannot read."""
     found: list[str] = []
     for lineno, line in enumerate(text.splitlines(), 1):
         for pattern, label in FORBIDDEN:
             if pattern.search(line):
                 found.append(f"{rel}:{lineno}: {label} — {line.strip()[:120]}")
     return found
+
+
+def fold(node: ast.AST) -> str | None:
+    """Resolve small, wholly literal string expressions without executing source code."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.BinOp):
+        left, right = fold(node.left), fold(node.right)
+        if left is not None and right is not None:
+            if isinstance(node.op, ast.Add):
+                return left + right
+            if isinstance(node.op, ast.Mod):
+                try:
+                    return left % right
+                except (TypeError, ValueError, OverflowError):
+                    return None
+    if isinstance(node, ast.JoinedStr):
+        parts = []
+        for value in node.values:
+            part = fold(value.value) if isinstance(value, ast.FormattedValue) else fold(value)
+            if part is None:
+                return None
+            parts.append(part)
+        return "".join(parts)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        receiver = fold(node.func.value)
+        if receiver is None or node.keywords:
+            return None
+        if node.func.attr == "join" and len(node.args) == 1 and isinstance(node.args[0], (ast.List, ast.Tuple)):
+            parts = [fold(item) for item in node.args[0].elts]
+            return receiver.join(parts) if all(part is not None for part in parts) else None
+        if node.func.attr == "format":
+            parts = [fold(item) for item in node.args]
+            if all(part is not None for part in parts):
+                try:
+                    return receiver.format(*parts)
+                except (IndexError, KeyError, ValueError, AttributeError):
+                    return None
+    return None
+
+
+def _call_name(func: ast.expr) -> str | None:
+    if isinstance(func, ast.Name):
+        return func.id
+    if isinstance(func, ast.Attribute):
+        return func.attr
+    return None
+
+
+def _is_adapters_target(value: str) -> bool:
+    return value == "adapters" or value.startswith("adapters.")
+
+
+class ContainmentVisitor(ast.NodeVisitor):
+    """Walks a parsed .py file looking for the same three things check_identity.py's
+    predecessor looked for as text, but structurally: an import of `adapters` in any form or
+    location, a dynamic import of it by a statically-resolvable literal, and a folded string
+    literal (anywhere in the file) matching the platform API path or env var patterns.
+
+    Overriding visit_Import/visit_ImportFrom/visit_Call/visit_BinOp/visit_JoinedStr/
+    visit_Constant and calling generic_visit at the end of each is what makes this
+    location-independent: ast.NodeVisitor's default traversal already descends into every
+    function body, every branch of an `if`, every `try` block, and every statement on a line
+    shared with another — there is no separate "nested" case to handle.
+    """
+
+    def __init__(self, rel: str) -> None:
+        self.rel = rel
+        self.violations: list[str] = []
+
+    def _add(self, lineno: int, label: str, detail: str) -> None:
+        self.violations.append(f"{self.rel}:{lineno}: {label} — {detail[:120]}")
+
+    def visit_Import(self, node: ast.Import) -> None:
+        for alias in node.names:
+            if _is_adapters_target(alias.name):
+                self._add(node.lineno, "imports an adapter module", f"import {alias.name}")
+        self.generic_visit(node)
+
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+        if node.module and _is_adapters_target(node.module):
+            names = ", ".join(alias.name for alias in node.names)
+            self._add(node.lineno, "imports an adapter module", f"from {node.module} import {names}")
+        self.generic_visit(node)
+
+    def visit_Call(self, node: ast.Call) -> None:
+        folded = fold(node)
+        if folded is not None:
+            self._check_literal(node.lineno, folded)
+        func_name = _call_name(node.func)
+        if func_name in ("import_module", "__import__") and node.args:
+            target = fold(node.args[0])
+            if target is not None and _is_adapters_target(target):
+                self._add(node.lineno, "imports an adapter module", f"{func_name}({target!r})")
+        self.generic_visit(node)
+
+    def visit_BinOp(self, node: ast.BinOp) -> None:
+        folded = fold(node)
+        if folded is not None:
+            self._check_literal(node.lineno, folded)
+        else:
+            # Not fully foldable (e.g. a name on one side) — descend in case a sub-expression
+            # or a sibling statement still has something to report.
+            self.generic_visit(node)
+
+    def visit_JoinedStr(self, node: ast.JoinedStr) -> None:
+        folded = fold(node)
+        if folded is not None:
+            self._check_literal(node.lineno, folded)
+        else:
+            self.generic_visit(node)
+
+    def visit_Constant(self, node: ast.Constant) -> None:
+        if isinstance(node.value, str):
+            self._check_literal(node.lineno, node.value)
+
+    def _check_literal(self, lineno: int, value: str) -> None:
+        if ADAPTER_LITERAL_RE.search(value):
+            self._add(lineno, "names an adapter module", value)
+        if API_PATH_RE.search(value):
+            self._add(lineno, "references a platform API path", value)
+        if ENV_VAR_RE.search(value):
+            self._add(lineno, "reads a platform environment variable", value)
+
+
+def violations_in_python(rel: str, text: str) -> list[str]:
+    """AST-based scan for a .py file. Falls back to the text scan if the file does not parse,
+    so a syntax error degrades the check rather than silently disabling it."""
+    try:
+        tree = ast.parse(text, filename=rel)
+    except SyntaxError:
+        return violations_in_text(rel, text)
+
+    visitor = ContainmentVisitor(rel)
+    visitor.visit(tree)
+    return visitor.violations
 
 
 def main() -> int:
@@ -99,7 +237,10 @@ def main() -> int:
         except (UnicodeDecodeError, OSError):
             continue
 
-        violations.extend(violations_in_text(rel, text))
+        if path.suffix.lower() == ".py":
+            violations.extend(violations_in_python(rel, text))
+        else:
+            violations.extend(violations_in_text(rel, text))
 
     if violations:
         print("Orchestration platform reached directly from outside adapters/ (ADR-0002):\n")

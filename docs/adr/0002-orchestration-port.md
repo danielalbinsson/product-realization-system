@@ -41,6 +41,19 @@ guess; the port's shape is not knowable until something real has run through it.
 project B has shown which parts of the port were wishful thinking. That adapter is what
 converts "portable" from a claim into a demonstration.
 
+**This is enforced for statically visible platform access.**
+[`tools/check_containment.py`](../../tools/check_containment.py) runs in CI and rejects
+imports of adapter modules outside `adapters/`, literal adapter module names, platform
+API paths, and `PAPERCLIP_*` environment variable names in core files.
+
+For Python, the checker walks the AST. It catches imports nested in functions or
+branches, literal targets passed through import aliases or `exec`, and strings formed
+entirely from literals with `+`, `%`, f-strings, `join`, or `format`. It also scans
+non-Python text for direct literals. The tests pin these specific forms. The checker
+does not prove that arbitrary Python code cannot reach a platform: values built from
+runtime input, decoded payloads, and other unrecognised constructions still require
+code review. This is a bounded static check, not a security boundary.
+
 ## Amendment: human decisions are two-phase (M1-10, 2026-10-29)
 
 **What was wrong.** `requestHumanDecision` said *block until answered*. The Engineer that
