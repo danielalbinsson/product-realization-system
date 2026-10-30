@@ -33,6 +33,7 @@ from delivery.orchestration.port import (  # noqa: E402
     DecisionHandle,
     DecisionOption,
     HumanDecision,
+    InvalidEvidenceEvent,
     OrchestrationPort,
     pending_decisions,
 )
@@ -494,6 +495,60 @@ def case_accept_record_evidence_appends_one_valid_line(tmp: Path, make: Callable
     record(event.get("project") == "contract-case", f"{label}: the recorded event carries the adapter's project")
 
 
+def case_reject_record_evidence_schema_invalid_event(tmp: Path, make: Callable[[Path], OrchestrationPort], label: str) -> None:
+    """PRO-26: an event that fails evidence/schema/event.schema.json must raise at
+    `record_evidence` and must not reach the trail.
+
+    `actor` is `additionalProperties: false` (id, role, model are not among the allowed
+    keys) — this is the exact shape the PRO-25 stage-runner demonstration produced by
+    passing `actor={"kind": "agent", "id": "pro-25-demo"}` straight through from a caller,
+    and which the port used to accept without complaint. The trail is append-only
+    (ADR-0003): once a bad line like this is written, `tools/validate.py` is the only thing
+    that ever notices, and by then it cannot be removed. This case proves the defect is
+    caught before the write, not just reported after it.
+    """
+    trail_path = tmp / "trail.jsonl"
+    port = make(trail_path)
+    before = trail_path.read_text(encoding="utf-8") if trail_path.exists() else ""
+    try:
+        port.record_evidence(
+            {
+                "type": "stage.entered",
+                "stage": "discovery",
+                "actor": {"kind": "agent", "id": "pro-25-demo"},
+            }
+        )
+        record(False, f"{label}: record_evidence with a schema-invalid actor must raise", "it returned normally")
+    except InvalidEvidenceEvent:
+        record(True, f"{label}: record_evidence with a schema-invalid actor must raise InvalidEvidenceEvent")
+    except Exception as exc:  # noqa: BLE001 — a crash of the wrong shape is still a failure
+        record(
+            False,
+            f"{label}: record_evidence with a schema-invalid actor must raise InvalidEvidenceEvent, not crash",
+            f"raised {type(exc).__name__}: {exc}",
+        )
+    after = trail_path.read_text(encoding="utf-8") if trail_path.exists() else ""
+    record(
+        after == before,
+        f"{label}: a rejected event leaves the evidence trail byte-for-byte unchanged",
+        f"before={before!r} after={after!r}",
+    )
+
+
+def case_reject_record_evidence_invalid_timestamp(tmp: Path, make: Callable[[Path], OrchestrationPort], label: str) -> None:
+    """A date-time schema annotation alone must not let an invalid trail line through."""
+    trail_path = tmp / "trail.jsonl"
+    port = make(trail_path)
+    before = trail_path.read_bytes() if trail_path.exists() else b""
+    try:
+        port.record_evidence({"type": "stage.entered", "stage": "discovery", "at": "not-a-date"})
+        record(False, f"{label}: invalid timestamp must be refused before append")
+    except InvalidEvidenceEvent as exc:
+        record("RFC 3339" in str(exc), f"{label}: invalid timestamp names the format problem", str(exc))
+    after = trail_path.read_bytes() if trail_path.exists() else b""
+    record(after == before, f"{label}: invalid timestamp leaves the trail unchanged")
+
+
 def case_accept_report_cost_uses_current_work_item(tmp: Path, make: Callable[[Path], OrchestrationPort], label: str) -> None:
     trail_path = tmp / "trail.jsonl"
     port = make(trail_path)
@@ -541,6 +596,8 @@ CASES: list[Callable[[Path, Callable[[Path], OrchestrationPort], str], None]] = 
     case_reject_open_human_decision_duplicate_option_ids,
     case_reject_open_human_decision_empty_prompt,
     case_accept_record_evidence_appends_one_valid_line,
+    case_reject_record_evidence_schema_invalid_event,
+    case_reject_record_evidence_invalid_timestamp,
     case_accept_report_cost_uses_current_work_item,
     case_reject_report_cost_without_a_work_item,
 ]
