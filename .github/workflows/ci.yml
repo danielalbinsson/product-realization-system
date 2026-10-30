@@ -51,6 +51,22 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tools/test_orchestration_port.py
 
+      - name: The two-phase decision contract holds under cross-process and concurrent use (ADR-0002, PRO-13)
+        if: ${{ !cancelled() }}
+        run: python tools/test_two_phase_adversarial.py
+
+      - name: A decision attempt keeps its identity across runs, and a new attempt gets a fresh answer (ADR-0002, PRO-18)
+        if: ${{ !cancelled() }}
+        run: python tools/test_decision_request_key.py
+
+      - name: A corrupt trail line stops the decision hot path instead of being read as clean, and crash recovery matches what each adapter declares (ADR-0002, PRO-19)
+        if: ${{ !cancelled() }}
+        run: python tools/test_decision_trail_robustness.py
+
+      - name: The answer sidecar's read path has the same lock discipline as its write path (ADR-0002, PRO-17)
+        if: ${{ !cancelled() }}
+        run: python tools/test_two_phase_adversarial_followup.py
+
       - name: The containment check rejects and accepts correctly (ADR-0002)
         if: ${{ !cancelled() }}
         run: python tools/test_containment.py

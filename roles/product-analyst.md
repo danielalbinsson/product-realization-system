@@ -61,12 +61,21 @@ The **problem brief** and its evidence log from discovery.
 ## When to stop and ask
 
 **A human decision is required: `approve-measures`.** The stage does not exit until it is
-answered. Hand over the full pack — requirements, success measures, the problem brief, and
-the gate result — through `requestHumanDecision` (ADR-0002). A decision request without its
-pack gets rubber-stamped or sent back, and both are worse than not having asked.
+answered — but you do not wait for it. `requestHumanDecision` is two-phase (ADR-0002): open
+the decision, let the stage pause and your run end, and a later run resumes it. Hand over the
+full pack when you open it — requirements, success measures, the problem brief, and the gate
+result. A decision request without its pack gets rubber-stamped or sent back, and both are
+worse than not having asked.
+
+Opening it takes a `request_key` naming the attempt —
+[`policies/human-decisions.yaml`](../policies/human-decisions.yaml) gives the shape, which
+digests the measures being approved. Reuse the key and a later run picks your attempt back
+up; change it and the sponsor is asked afresh. So an edited measure set is a new key, and a
+run retrying after a failure is the same one.
 
 If the sponsor rejects, record `rework.started` with the reason. A measure set rejected twice
-is rework and should be visible as rework, not as a slow first attempt.
+is rework and should be visible as rework, not as a slow first attempt. The second ask is a
+second attempt and takes its own key — the measures changed, so the digest does.
 
 ---
 

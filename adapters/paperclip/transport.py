@@ -66,6 +66,28 @@ question (`normalizeQuestionAnswers` raises `"only allows one answer"` on the cr
 path if more than one is sent), so a well-formed response should carry exactly one — but this
 parser still checks that itself rather than assuming the server-side invariant always holds by
 the time it reaches here, and raises a named error if it does not.
+
+## Decision-attempt identity: what `idempotencyKey` is derived from (PRO-18)
+
+Paperclip deduplicates interactions on `idempotencyKey`: posting the same key twice returns
+the interaction that already exists rather than creating a second one. That makes the key's
+*derivation* a correctness question, because it is the control plane's entire definition of
+"this is the same decision you already asked".
+
+The first version derived it from the question's content — a digest of the prompt and the
+option ids. Both of the things that can go wrong, did:
+
+- **A retry looked new to us.** The platform correctly returned the existing interaction, but
+  the port recorded a second `human.decision_requested` against that one id, which
+  `tools/validate.py` rejects. An ordinary retry produced an invalid trail.
+- **A new attempt looked old to the platform.** `approve-release` asks the same sentence
+  every time it is asked. A fresh approval opened after rejection and rework hashed to the
+  key of the approval given for the *previous* candidate, so the control plane handed back
+  the already-answered card and the release shipped on an approval nobody gave it.
+
+The key is now derived from the caller's `request_key` and the issue id, and from nothing
+else. Wording is no longer identity: two attempts that read identically are two cards, and one
+attempt retried from ten runs is one card.
 """
 
 from __future__ import annotations
@@ -87,8 +109,14 @@ class PaperclipTransport(Protocol):
     def create_work_item(self, *, title: str, parent_issue_id: str) -> str:
         """Create a subtask/issue under `parent_issue_id`; return its id."""
 
-    def create_decision(self, *, issue_id: str, prompt: str, options: Sequence[dict[str, str]]) -> str:
-        """Open a pending decision bound to `issue_id`; return the decision id."""
+    def create_decision(
+        self, *, issue_id: str, prompt: str, options: Sequence[dict[str, str]], request_key: str
+    ) -> str:
+        """Open a pending decision bound to `issue_id`; return the decision id.
+
+        `request_key` identifies the decision *attempt* and becomes the interaction's
+        idempotency key — see this module's "Decision-attempt identity" section.
+        """
 
     def poll_decision(self, *, decision_id: str, issue_id: str) -> dict[str, Any] | None:
         """`None` while pending. Once resolved: `{"option_id", "responder", "reason"}`.
@@ -99,8 +127,10 @@ class PaperclipTransport(Protocol):
 
         Raises if the interaction reached a terminal state that will never produce an
         answer (withdrawn, or the issue closed out from under it) — those are not "still
-        pending" and silently returning `None` forever would hang `request_human_decision`'s
-        poll loop until its timeout for a decision that is already known to be dead.
+        pending", and since the M1-10 amendment removed the poll loop, `None` no longer
+        times out: a dead decision returning `None` forever would leave the stage waiting
+        for an answer nobody can give, on every run, indefinitely. Raising is the only thing
+        that distinguishes "not answered yet" from "never will be".
         """
 
 
@@ -114,12 +144,20 @@ def _env(name: str) -> str:
 _DECISION_QUESTION_ID = "decision"
 
 
-def _stable_key(option_ids: Sequence[str], prompt: str) -> str:
-    """A deterministic fragment for an idempotency key. `hash()` is salted per-process
-    (`PYTHONHASHSEED`), so it would mint a new key — and a duplicate card — on every retry
-    from a fresh process; this must be stable across processes for retries to dedupe."""
-    digest = hashlib.sha256("␟".join([prompt, *option_ids]).encode("utf-8")).hexdigest()
-    return digest[:16]
+def _stable_key(request_key: str) -> str:
+    """A deterministic, wire-safe fragment for an idempotency key.
+
+    Digested rather than passed through: a caller's request key is free-form text that may be
+    long, or carry characters an idempotency key should not have to survive, and a digest is
+    neither. sha256 and not `hash()` because `hash()` is salted per-process (`PYTHONHASHSEED`)
+    and would mint a new key — and a duplicate card — on every retry from a fresh process,
+    which is the only kind of retry this system has.
+
+    What goes in is the request key *only*. It used to be the prompt and option ids, which
+    made the platform's notion of "the same decision" mean "the same wording" — so a retry
+    and a genuinely new approval of a reworked release were indistinguishable to it (PRO-18).
+    """
+    return hashlib.sha256(request_key.encode("utf-8")).hexdigest()[:32]
 
 
 class HttpPaperclipTransport:
@@ -160,10 +198,12 @@ class HttpPaperclipTransport:
         )
         return result["id"]
 
-    def create_decision(self, *, issue_id: str, prompt: str, options: Sequence[dict[str, str]]) -> str:
-        idempotency_key = "decision:{}:orchestration-port:{}".format(
-            issue_id, _stable_key([o["id"] for o in options], prompt)
-        )
+    def create_decision(
+        self, *, issue_id: str, prompt: str, options: Sequence[dict[str, str]], request_key: str
+    ) -> str:
+        # Issue-scoped as well as key-scoped: the same request key used against two issues is
+        # two decisions, and the key alone would collapse them.
+        idempotency_key = "decision:{}:orchestration-port:{}".format(issue_id, _stable_key(request_key))
         result = self._request(
             "POST",
             f"/api/issues/{issue_id}/interactions",
