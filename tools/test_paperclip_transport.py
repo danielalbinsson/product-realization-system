@@ -183,6 +183,7 @@ def case_create_decision_request_shape(fake: FakeUrlopen) -> None:
         issue_id="issue-release-1",
         prompt="Approve release 1.4.0?",
         options=[{"id": "approve", "label": "Approve"}, {"id": "reject", "label": "Reject"}],
+        request_key="approve-release:commit-aaa",
     )
     record(decision_id == "interaction-abc", "create_decision returns the interaction id")
 
@@ -210,20 +211,65 @@ def case_create_decision_request_shape(fake: FakeUrlopen) -> None:
 
 
 @with_fake_transport
-def case_create_decision_idempotency_key_is_stable(fake: FakeUrlopen) -> None:
+def case_create_decision_idempotency_key_follows_the_request_key(fake: FakeUrlopen) -> None:
+    """Paperclip deduplicates interactions on `idempotencyKey`, so what that key is derived
+    from is the control plane's whole definition of "the same decision you already asked".
+
+    It used to be a digest of the prompt and option ids, and this case used to assert that —
+    that the key was stable for identical wording and changed when the wording changed. Both
+    halves were the PRO-18 defect stated as a requirement: `approve-release` asks the same
+    sentence every time, so a fresh approval opened after rework hashed to the key of the
+    *previous* approval, and the control plane handed back the already-answered card. The key
+    now follows the caller's `request_key`, and wording is not identity.
+    """
     fake.script("POST", "/api/issues/issue-1/interactions", body={"id": "i-1", "status": "pending"})
     transport = HttpPaperclipTransport()
     options = [{"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"}]
-    transport.create_decision(issue_id="issue-1", prompt="Ship it?", options=options)
-    transport.create_decision(issue_id="issue-1", prompt="Ship it?", options=options)
+    transport.create_decision(issue_id="issue-1", prompt="Ship it?", options=options, request_key="attempt-1")
+    transport.create_decision(issue_id="issue-1", prompt="Ship it?", options=options, request_key="attempt-1")
     keys = [c["body"]["idempotencyKey"] for c in fake.calls]
-    record(keys[0] == keys[1], "create_decision's idempotency key is stable across process-local retries")
+    record(keys[0] == keys[1], "create_decision's idempotency key is stable across retries of one attempt")
 
+    # The regression that mattered: same words, different attempt, and it must be a different
+    # card — otherwise the human is shown an approval they already gave for something else.
     fake.script("POST", "/api/issues/issue-1/interactions", body={"id": "i-2", "status": "pending"})
-    transport.create_decision(issue_id="issue-1", prompt="Ship it?", options=[{"id": "maybe", "label": "Maybe"}])
+    transport.create_decision(issue_id="issue-1", prompt="Ship it?", options=options, request_key="attempt-2")
     record(
         fake.calls[2]["body"]["idempotencyKey"] != keys[0],
-        "create_decision's idempotency key changes when the options change",
+        "create_decision's idempotency key changes for a new attempt with identical wording",
+        f"both were {keys[0]!r}",
+    )
+
+    # And the converse: rewording the same attempt is still that attempt. A retry whose prompt
+    # was regenerated — a re-rendered evidence pack, a reformatted option label — must not
+    # mint a second card, which is exactly what content-derived keys did.
+    fake.script("POST", "/api/issues/issue-1/interactions", body={"id": "i-1", "status": "pending"})
+    transport.create_decision(
+        issue_id="issue-1",
+        prompt="Ship it? (regenerated pack)",
+        options=[{"id": "yes", "label": "Yes, ship"}, {"id": "no", "label": "No"}],
+        request_key="attempt-1",
+    )
+    record(
+        fake.calls[3]["body"]["idempotencyKey"] == keys[0],
+        "create_decision's idempotency key is unchanged when one attempt's wording changes",
+        f"{fake.calls[3]['body']['idempotencyKey']!r} != {keys[0]!r}",
+    )
+
+    # Scoping: the same attempt key against a different issue is a different decision.
+    fake.script("POST", "/api/issues/issue-2/interactions", body={"id": "i-3", "status": "pending"})
+    transport.create_decision(issue_id="issue-2", prompt="Ship it?", options=options, request_key="attempt-1")
+    record(
+        fake.calls[4]["body"]["idempotencyKey"] != keys[0],
+        "create_decision's idempotency key is scoped to the issue as well as the attempt",
+    )
+
+    # The key is derived, never echoed: a request key is caller-supplied free text and could
+    # carry anything, so what reaches the wire is a digest of it rather than the thing itself.
+    record(
+        all("attempt-" not in c["body"]["idempotencyKey"] for c in fake.calls),
+        "create_decision digests the request key rather than putting it on the wire verbatim",
+        str([c["body"]["idempotencyKey"] for c in fake.calls]),
     )
 
 
@@ -522,7 +568,7 @@ def case_missing_env_var_names_the_variable_not_a_value() -> None:
 CASES = [
     case_create_work_item,
     case_create_decision_request_shape,
-    case_create_decision_idempotency_key_is_stable,
+    case_create_decision_idempotency_key_follows_the_request_key,
     case_poll_decision_pending,
     case_poll_decision_answered_real_persisted_shape,
     case_poll_decision_answered_resolved_by_agent,

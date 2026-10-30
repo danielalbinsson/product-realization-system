@@ -6,12 +6,14 @@ absent and otherwise leaves it alone, and `append` only ever adds a line.
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import hashlib
 import json
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Iterator
 
 
 def ensure_trail(trail_path: Path) -> None:
@@ -23,6 +25,42 @@ def ensure_trail(trail_path: Path) -> None:
 def append(trail_path: Path, event: dict[str, Any]) -> None:
     with trail_path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(event, sort_keys=True) + "\n")
+
+
+@contextlib.contextmanager
+def file_lock(lock_path: Path) -> Iterator[None]:
+    """Hold an exclusive advisory lock on `lock_path` for the duration of the block.
+
+    A single `append` is already atomic at the OS level; what is not atomic is a caller that
+    first scans the trail to decide *whether* to append and only then calls `append` — two
+    callers can both pass the scan before either writes. `file_lock` lets a caller span both
+    steps, which `append_if_absent` below uses to make "append unless already recorded" a
+    single atomic operation instead of a check-then-act race (PRO-13 finding 2).
+    """
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a+") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+def append_if_absent(
+    trail_path: Path, *, already_present: Callable[[], bool], event: dict[str, Any]
+) -> bool:
+    """Append `event` unless `already_present()` says it is already recorded — atomically.
+
+    The trail is append-only and can never be un-appended (ADR-0003), so an event that must be
+    recorded exactly once needs the check and the write to happen as one step. Returns whether
+    `event` was actually appended.
+    """
+    ensure_trail(trail_path)
+    with file_lock(trail_path.with_name(trail_path.name + ".lock")):
+        if already_present():
+            return False
+        append(trail_path, event)
+        return True
 
 
 def digest_of_file(path: Path) -> str:
