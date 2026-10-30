@@ -169,36 +169,64 @@ def case_locked_read_waits_out_a_partial_write_instead_of_crashing() -> None:
 # constructing the file state by hand — proves the fix holds under ordinary sustained use, not
 # just in the two constructed windows above: one thread opening/answering a stream of
 # decisions, three others resuming them from fresh instances (a new heartbeat constructs a
-# fresh adapter every time), for two seconds. Bounded by wall-clock rather than iteration
-# count because real thread scheduling is not deterministic; this has not flaked locally or
-# across the CI runner matrix since the fix landed.
+# fresh adapter every time).
+#
+# PRO-14 (2026-10-30): this flaked on main's own CI (run 41021811884) on a tree byte-identical
+# to a prior green run -- "resolved 0 times across 1 opened decisions" in the 2s window, i.e.
+# the *opener* thread barely ran at all. Two separate things were wrong, not one:
+#
+# 1. `resume_loop` busy-spun with no yield point whenever `handles` was still empty -- three
+#    threads doing nothing but `if handles:` as fast as the interpreter allows is needless CPU
+#    churn that can crowd out the opener thread under a contended/throttled CI runner, which
+#    does not have this box's 18 real cores to fall back on. Fixed below with a short sleep on
+#    the idle path.
+# 2. Whether the race actually fires inside any fixed wall-clock window is itself
+#    non-deterministic -- that was already known (see the comment on the two cases above,
+#    which says as much about the *reverted* fix) but the window here was only ever given one
+#    chance to land. A single stalled window is a fact about scheduling that attempt, not
+#    evidence the fix regressed. Retrying the race (bounded, and only the "did it fire" setup
+#    check -- not the crash-safety check, which must hold on every attempt or fails outright)
+#    is the same kind of tolerance CI needs for any race it did not cause.
 # ---------------------------------------------------------------------------
+
+_CONCURRENT_RESUME_WINDOW_SECONDS = 2.0
+_CONCURRENT_RESUME_MAX_ATTEMPTS = 3
 
 
 def case_concurrent_resume_under_sustained_load_neither_crashes_nor_misses_an_answer() -> None:
     with tempfile.TemporaryDirectory() as tmp_str:
         trail = Path(tmp_str) / "trail.jsonl"
-        opener = FakeAdapter(trail_path=trail)
-        handles = []
-        stop = threading.Event()
         errors: list[str] = []
-        resolved = [0]
+        total_resolved = 0
+        total_opened = 0
+        attempts_run = 0
 
-        def open_loop() -> None:
-            i = 0
-            while not stop.is_set():
-                h = opener.open_human_decision(
-                    request_key=f"attempt-{i}",
-                    prompt=f"q{i}",
-                    options=[DecisionOption(id="yes", label="Yes"), DecisionOption(id="no", label="No")],
-                )
-                handles.append(h)
-                i += 1
+        for attempt in range(1, _CONCURRENT_RESUME_MAX_ATTEMPTS + 1):
+            attempts_run = attempt
+            opener = FakeAdapter(trail_path=trail)
+            handles = []
+            stop = threading.Event()
+            resolved = [0]
 
-        def resume_loop() -> None:
-            resumer = FakeAdapter(trail_path=trail)  # fresh instance, as a new heartbeat would build
-            while not stop.is_set():
-                if handles:
+            def open_loop() -> None:
+                i = 0
+                while not stop.is_set():
+                    h = opener.open_human_decision(
+                        request_key=f"attempt-{attempt}-{i}",
+                        prompt=f"q{i}",
+                        options=[DecisionOption(id="yes", label="Yes"), DecisionOption(id="no", label="No")],
+                    )
+                    handles.append(h)
+                    i += 1
+
+            def resume_loop() -> None:
+                resumer = FakeAdapter(trail_path=trail)  # fresh instance, as a new heartbeat would build
+                while not stop.is_set():
+                    if not handles:
+                        # Yield instead of spinning: nothing to resume yet, and a tight loop
+                        # here is exactly what can starve the opener thread of CPU (PRO-14).
+                        time.sleep(0.0005)
+                        continue
                     h = handles[-1]
                     try:
                         result = resumer.resume_human_decision(h)
@@ -208,13 +236,21 @@ def case_concurrent_resume_under_sustained_load_neither_crashes_nor_misses_an_an
                         errors.append(f"{type(e).__name__}: {e}")
                         stop.set()
 
-        threads = [threading.Thread(target=open_loop)] + [threading.Thread(target=resume_loop) for _ in range(3)]
-        for t in threads:
-            t.start()
-        time.sleep(2)
-        stop.set()
-        for t in threads:
-            t.join()
+            threads = [threading.Thread(target=open_loop)] + [threading.Thread(target=resume_loop) for _ in range(3)]
+            for t in threads:
+                t.start()
+            time.sleep(_CONCURRENT_RESUME_WINDOW_SECONDS)
+            stop.set()
+            for t in threads:
+                t.join()
+
+            total_resolved += resolved[0]
+            total_opened += len(handles)
+
+            if errors:
+                break  # a crash is a real failure; do not mask it by retrying
+            if resolved[0] > 0:
+                break  # the race fired this attempt -- no need to spend another window on it
 
         record(
             not errors,
@@ -224,10 +260,11 @@ def case_concurrent_resume_under_sustained_load_neither_crashes_nor_misses_an_an
             errors[0] if errors else "",
         )
         record(
-            resolved[0] > 0,
-            "setup: at least one concurrent resume actually resolved an answer, so the clean "
-            "run above is exercising the race, not skipping it",
-            f"resolved {resolved[0]} times across {len(handles)} opened decisions",
+            total_resolved > 0,
+            "setup: at least one concurrent resume actually resolved an answer within "
+            f"{attempts_run} attempt(s) of {_CONCURRENT_RESUME_WINDOW_SECONDS}s each, so the "
+            "clean run above is exercising the race, not skipping it",
+            f"resolved {total_resolved} times across {total_opened} opened decisions over {attempts_run} attempt(s)",
         )
 
 
