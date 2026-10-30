@@ -40,12 +40,19 @@ jobs:
       - name: The human release decision cannot be configured away (ADR-0005)
         run: python tools/test_negative.py
 
+      - name: core_version accepts SemVer-with-prerelease and rejects malformed versions
+        run: python tools/test_core_version.py
+
       - name: Declared roles, templates, gates and decisions exist and agree (ADR-0006)
         run: python tools/test_content.py
 
       - name: delivery apply installs cleanly and refuses what it must refuse (ADR-0001)
         if: ${{ !cancelled() }}
         run: python tools/test_apply.py
+
+      - name: delivery ledger derives correct measures and survives a bad trail (ADR-0003)
+        if: ${{ !cancelled() }}
+        run: python tools/test_ledger.py
 
       - name: The orchestration port contract holds across every adapter (ADR-0002)
         if: ${{ !cancelled() }}

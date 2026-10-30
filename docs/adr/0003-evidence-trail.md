@@ -27,10 +27,11 @@ decisions and runs — not by agents choosing to report. The emitting paths are:
 `stage.entered`, `stage.exited`, `gate.evaluated`, `human.intervened`, `rework.started`,
 `cost.sampled`, `artifact.produced`, `release.published`, `core.override_used`.
 
-**A derived ledger, never a hand-written one.** `evidence/ledger` reads the trail and
-renders lead time per stage, rework rate, defect escape, human-intervention count *and
-location*, cost per shipped change, and elapsed time. The same generator runs against both
-validation projects, so the comparison in M2 is mechanical.
+**A derived ledger, never a hand-written one.** `delivery ledger` (`delivery/ledger.py`),
+alongside `delivery validate | apply | status` rather than a separate `evidence/` entry
+point, reads the trail and renders lead time per stage, rework rate, defect escape,
+human-intervention count *and location*, cost per shipped change, and elapsed time. The same
+generator runs against both validation projects, so the comparison in M2 is mechanical.
 
 **Why JSONL in the repo rather than the platform.** The trail is evidence about a project
 and belongs with that project: it survives leaving Paperclip, it diffs in a pull request,

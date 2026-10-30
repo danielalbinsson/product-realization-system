@@ -240,11 +240,26 @@ def human_decision_problems(stages: list[Any], decisions: Any, rel: str) -> list
     if not isinstance(decisions, dict):
         return [f"{rel}: not a mapping"]
 
-    declared = {
-        d.get("id"): d
-        for d in (decisions.get("stage_decisions") or [])
-        if isinstance(d, dict)
-    }
+    stage_decisions_list = [d for d in (decisions.get("stage_decisions") or []) if isinstance(d, dict)]
+
+    declared = {d.get("id"): d for d in stage_decisions_list}
+
+    # One stage, at most one stage_decision (PRO-15): `delivery/ledger.py` classifies a
+    # `human.decision_answered` event by resolving its stage to the one `stage_decisions`
+    # entry declared for it, with no way to disambiguate if two claimed the same stage — and
+    # `lifecycle/stages.yaml`'s `human_decision` can only ever point at one of them, so the
+    # other would silently stop being reachable by anything that asks for it by stage.
+    stages_seen: dict[str, list[str]] = {}
+    for entry in stage_decisions_list:
+        sid = entry.get("stage")
+        if isinstance(sid, str):
+            stages_seen.setdefault(sid, []).append(entry.get("id"))
+    for sid, ids in stages_seen.items():
+        if len(ids) > 1:
+            problems.append(
+                f"{rel}: stage {sid!r} has {len(ids)} stage_decisions entries ({sorted(ids)}) — "
+                "a stage may declare at most one, or classification by stage is ambiguous"
+            )
 
     in_lifecycle: set[str] = set()
     for stage in stages:
