@@ -12,6 +12,7 @@ Run: python tools/test_stage_runner.py
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 import tempfile
@@ -90,14 +91,36 @@ def _assert_trail_valid(trail_path: Path, label: str) -> None:
     record(not problems, f"{label}: trail is validate.py-clean", "; ".join(problems))
 
 
-def _assert_gate_result_valid(path: Path, gate_id: str, blocking: bool, label: str) -> None:
-    result = json.loads(path.read_text(encoding="utf-8"))
+def _assert_gate_result_valid(path: Path, gate_id: str, blocking: bool, label: str, *, digest: str | None = None) -> None:
+    body = path.read_bytes()
+    if digest is not None:
+        record(
+            hashlib.sha256(body).hexdigest() == digest,
+            f"{label}: gate.evaluated's recorded digest matches the result file's actual bytes",
+        )
+    result = json.loads(body.decode("utf-8"))
     spec = _GATE_SPECS[gate_id]
     validator = load_schema("gates/gate-result.schema.json")
     shape_errors = [e.message for e in validator.iter_errors(result)]
     record(not shape_errors, f"{label}: gate-result matches schema", "; ".join(shape_errors))
     problems = gate_result_problems(result, spec, str(path), blocking)
     record(not problems, f"{label}: gate-result is validate.py-clean", "; ".join(problems))
+
+
+def _gate_result_artifact(trail_path: Path, stage_id: str, gate_id: str, *, nth: int = -1) -> dict:
+    """The `artifact` `{kind, path, digest}` off the nth `gate.evaluated` event recorded for
+    `(stage_id, gate_id)` — the one way a caller is meant to find a gate result, now that the
+    filename is content-addressed rather than fixed. Reading the trail rather than guessing a
+    filename is itself part of what this suite is proving: a result is recoverable only through
+    the event that names it."""
+    matches = [
+        e
+        for e in _trail_events(trail_path)
+        if e.get("type") == "gate.evaluated" and e.get("stage") == stage_id and e.get("gate") == gate_id
+    ]
+    artifact = matches[nth].get("artifact")
+    assert artifact is not None, f"gate.evaluated for ({stage_id}, {gate_id}) carries no artifact reference"
+    return artifact
 
 
 # ---------------------------------------------------------------------------
@@ -134,7 +157,10 @@ def case_fresh_run_no_decision_blocking_pass() -> None:
             str(types),
         )
         _assert_trail_valid(trail_path, "no-decision/pass")
-        _assert_gate_result_valid(tmp / "gates" / "discovery-evidence-sufficiency.json", "evidence-sufficiency", True, "no-decision/pass")
+        artifact = _gate_result_artifact(trail_path, "discovery", "evidence-sufficiency")
+        _assert_gate_result_valid(
+            Path(artifact["path"]), "evidence-sufficiency", True, "no-decision/pass", digest=artifact["digest"]
+        )
 
 
 def case_blocking_gate_with_a_skip_rolls_up_to_blocked_not_pass() -> None:
@@ -165,7 +191,10 @@ def case_blocking_gate_with_a_skip_rolls_up_to_blocked_not_pass() -> None:
         )
         record(outcome.outcome == "blocked", "a skip on a blocking gate rolls up to blocked", str(outcome.outcome))
         _assert_trail_valid(trail_path, "blocking-gate/skip")
-        _assert_gate_result_valid(tmp / "gates" / "discovery-evidence-sufficiency.json", "evidence-sufficiency", True, "blocking-gate/skip")
+        artifact = _gate_result_artifact(trail_path, "discovery", "evidence-sufficiency")
+        _assert_gate_result_valid(
+            Path(artifact["path"]), "evidence-sufficiency", True, "blocking-gate/skip", digest=artifact["digest"]
+        )
 
 
 def case_advisory_gate_with_a_skip_rolls_up_to_skipped() -> None:
@@ -194,7 +223,146 @@ def case_advisory_gate_with_a_skip_rolls_up_to_skipped() -> None:
         )
         record(outcome.outcome == "skipped", "a skip on an advisory gate rolls up to skipped, not blocked", str(outcome.outcome))
         _assert_trail_valid(trail_path, "advisory-gate/skip")
-        _assert_gate_result_valid(tmp / "gates" / "outcomes-outcome-reported.json", "outcome-reported", False, "advisory-gate/skip")
+        artifact = _gate_result_artifact(trail_path, "outcomes", "outcome-reported")
+        _assert_gate_result_valid(
+            Path(artifact["path"]), "outcome-reported", False, "advisory-gate/skip", digest=artifact["digest"]
+        )
+
+
+# ---------------------------------------------------------------------------
+# Accept: a gate evaluated twice for the same stage (the real trigger is rework: a rejected
+# decision exits the stage, and a later fresh run evaluates the same gate again) must leave
+# both evaluations durable and recoverable, not have the second overwrite the first.
+# ---------------------------------------------------------------------------
+
+
+def case_two_successive_gate_evaluations_both_remain_recoverable() -> None:
+    """The board's PR #16 review reproduced this: `_write_gate_result` wrote every evaluation
+    of a given stage+gate to the same fixed `{stage}-{gate}.json`, so a second evaluation
+    silently destroyed the first — and the first `gate.evaluated` event had nothing on it
+    pointing anywhere else, so there was no way to tell from the trail alone. Fixed by naming
+    the file after the digest of what it holds and putting that path+digest on the
+    `gate.evaluated` event itself (`gates/gate-result.schema.json`'s own words: "referenced by
+    digest from the gate.evaluated event"). This proves it the way it actually happens — two
+    fresh runs of the same stage, not a direct call into `_write_gate_result`."""
+    with tempfile.TemporaryDirectory() as tmp_s:
+        tmp = Path(tmp_s)
+        trail_path = _new_trail(tmp)
+        port = FakeAdapter(trail_path=trail_path)
+        gate = _gate_for("discovery")
+        ids = _criterion_ids(gate)
+
+        outcome1 = runner.run_stage(
+            port=port,
+            trail_path=trail_path,
+            work_item="wi-rerun",
+            stage_id="discovery",
+            gate=gate,
+            human_decision=_CORE_STAGES["discovery"]["human_decision"],
+            produce_artifacts=lambda: [runner.ArtifactSpec(kind="problem-brief", path="x/problem-brief.md")],
+            evaluate_gate=lambda artifacts: _all_pass(ids),
+            gate_results_dir=tmp / "gates",
+        )
+        record(outcome1.outcome == "pass", "first evaluation: all-pass rolls up to pass", str(outcome1.outcome))
+
+        def half_skipped(_artifacts):
+            verdicts = _all_pass(ids)
+            verdicts[0] = runner.CriterionVerdict(id=ids[0], verdict="skipped", note="rerun did not check this")
+            return verdicts
+
+        # classify_stage sees a closed stage.entered/stage.exited pair after outcome1 and reads
+        # this as fresh again — the same re-entry a rework loop produces in production, not a
+        # shape this test invented.
+        outcome2 = runner.run_stage(
+            port=port,
+            trail_path=trail_path,
+            work_item="wi-rerun",
+            stage_id="discovery",
+            gate=gate,
+            human_decision=_CORE_STAGES["discovery"]["human_decision"],
+            produce_artifacts=lambda: [runner.ArtifactSpec(kind="problem-brief", path="x/problem-brief.md")],
+            evaluate_gate=half_skipped,
+            gate_results_dir=tmp / "gates",
+        )
+        record(outcome2.outcome == "blocked", "second evaluation: a skip rolls up to blocked, not pass", str(outcome2.outcome))
+
+        gate_events = [
+            e
+            for e in _trail_events(trail_path)
+            if e.get("type") == "gate.evaluated" and e.get("stage") == "discovery" and e.get("gate") == gate["id"]
+        ]
+        record(len(gate_events) == 2, "two fresh runs record two gate.evaluated events", str(len(gate_events)))
+
+        ref1 = gate_events[0].get("artifact") if len(gate_events) == 2 else None
+        ref2 = gate_events[1].get("artifact") if len(gate_events) == 2 else None
+        record(bool(ref1 and ref2), "both gate.evaluated events carry an artifact reference", f"{ref1!r}, {ref2!r}")
+        record(
+            bool(ref1) and bool(ref2) and ref1.get("path") != ref2.get("path"),
+            "the two evaluations are recorded as two distinct files, not one overwriting the other",
+            f"{ref1} vs {ref2}",
+        )
+        record(
+            bool(ref1) and bool(ref2) and ref1.get("digest") != ref2.get("digest"),
+            "the two evaluations carry two distinct digests",
+        )
+
+        if ref1 and ref2:
+            for ref, expected_outcome, label in ((ref1, "pass", "first"), (ref2, "blocked", "second")):
+                path = Path(ref["path"])
+                record(path.is_file(), f"{label} evaluation's file still exists on disk", str(path))
+                body = path.read_bytes()
+                actual_digest = hashlib.sha256(body).hexdigest()
+                record(
+                    actual_digest == ref["digest"],
+                    f"{label} evaluation's recorded digest matches the file's current bytes",
+                    f"recorded={ref['digest']} actual={actual_digest}",
+                )
+                result = json.loads(body)
+                record(
+                    result.get("outcome") == expected_outcome,
+                    f"{label} evaluation's own verdict is recoverable from its file, not clobbered by the other",
+                    f"expected {expected_outcome!r}, file has {result.get('outcome')!r}",
+                )
+            _assert_gate_result_valid(Path(ref1["path"]), gate["id"], gate["blocking"], "two-evaluations/first", digest=ref1["digest"])
+            _assert_gate_result_valid(Path(ref2["path"]), gate["id"], gate["blocking"], "two-evaluations/second", digest=ref2["digest"])
+        _assert_trail_valid(trail_path, "two-evaluations")
+
+
+def case_fixed_filename_would_have_destroyed_the_first_evaluation() -> None:
+    """Mutation proof, not an assertion by comment: this writes the exact two payloads
+    `case_two_successive_gate_evaluations_both_remain_recoverable` produces through the fixed
+    `{stage}-{gate}.json` name `_write_gate_result` used before this fix, to show concretely
+    what that name did — the production code no longer contains this scheme to revert and
+    re-run, so this reconstructs it rather than calling a function that no longer exists."""
+    with tempfile.TemporaryDirectory() as tmp_s:
+        gates_dir = Path(tmp_s) / "gates"
+        gates_dir.mkdir()
+        old_style_path = gates_dir / "discovery-evidence-sufficiency.json"
+
+        first = {
+            "schema_version": 1, "gate": "evidence-sufficiency", "stage": "discovery",
+            "at": "2026-01-01T00:00:00Z", "blocking": True, "outcome": "pass",
+            "criteria": [{"id": "c1", "verdict": "pass"}],
+        }
+        second = {
+            **first, "outcome": "blocked",
+            "criteria": [{"id": "c1", "verdict": "skipped", "note": "rerun did not check this"}],
+        }
+
+        old_style_path.write_text(json.dumps(first), encoding="utf-8")
+        first_digest = hashlib.sha256(old_style_path.read_bytes()).hexdigest()
+        old_style_path.write_text(json.dumps(second), encoding="utf-8")  # the second evaluation, same fixed name
+
+        recovered = json.loads(old_style_path.read_text(encoding="utf-8"))
+        record(
+            recovered.get("outcome") != first.get("outcome"),
+            "fixed-name scheme: the first evaluation's outcome is gone, overwritten by the second",
+            f"file now reads outcome={recovered.get('outcome')!r}",
+        )
+        record(
+            hashlib.sha256(old_style_path.read_bytes()).hexdigest() != first_digest,
+            "fixed-name scheme: a digest recorded against the first evaluation no longer resolves to any real file",
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -306,7 +474,10 @@ def case_requirements_stage_pauses_then_resumes_to_approved() -> None:
             str(final_types),
         )
         _assert_trail_valid(trail_path, "requirements/approved")
-        _assert_gate_result_valid(tmp / "gates" / "requirements-definition-of-ready.json", "definition-of-ready", True, "requirements/approved")
+        artifact = _gate_result_artifact(trail_path, "requirements", "definition-of-ready")
+        _assert_gate_result_valid(
+            Path(artifact["path"]), "definition-of-ready", True, "requirements/approved", digest=artifact["digest"]
+        )
 
 
 def case_requirements_stage_rejected_records_rework_and_fails() -> None:
@@ -521,6 +692,8 @@ CASES = [
     case_fresh_run_no_decision_blocking_pass,
     case_blocking_gate_with_a_skip_rolls_up_to_blocked_not_pass,
     case_advisory_gate_with_a_skip_rolls_up_to_skipped,
+    case_two_successive_gate_evaluations_both_remain_recoverable,
+    case_fixed_filename_would_have_destroyed_the_first_evaluation,
     case_requirements_stage_pauses_then_resumes_to_approved,
     case_requirements_stage_rejected_records_rework_and_fails,
     case_paused_on_other_is_refused_not_resumed,

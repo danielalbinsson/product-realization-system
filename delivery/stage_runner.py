@@ -49,6 +49,7 @@ the named stage and decides; that decision is not this module's to make.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -231,9 +232,22 @@ def _write_gate_result(
     gate: dict[str, Any],
     verdicts: Sequence[CriterionVerdict],
     outcome: str,
-) -> Path:
+) -> tuple[Path, str]:
+    """Write one gate evaluation's result. Returns `(path, digest)` for the `gate.evaluated`
+    event to carry (`gates/gate-result.schema.json`: "referenced by digest from the
+    gate.evaluated event").
+
+    Named by the digest of what gets written, not by `{stage}-{gate}.json` alone: a rejected
+    human decision sends the stage back through `run_stage` from the top (rework), which
+    evaluates the same gate again, and a fixed name made the second evaluation silently
+    overwrite the first — destroying the exact result the first `gate.evaluated` event had
+    already pointed a future reader at. Content-addressing means two evaluations with
+    different verdicts are two files, so a digest recorded on the trail keeps resolving to
+    the bytes it was computed from no matter what runs afterwards; two evaluations with
+    identical content collapsing onto the same file is correct, not a collision, since there
+    is nothing to tell them apart.
+    """
     gate_results_dir.mkdir(parents=True, exist_ok=True)
-    path = gate_results_dir / f"{stage_id}-{gate['id']}.json"
     payload = {
         "schema_version": 1,
         "gate": gate["id"],
@@ -243,8 +257,11 @@ def _write_gate_result(
         "outcome": outcome,
         "criteria": [v.to_dict() for v in verdicts],
     }
-    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    return path
+    body = json.dumps(payload, indent=2, sort_keys=True) + "\n"
+    digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
+    path = gate_results_dir / f"{stage_id}-{gate['id']}-{digest[:16]}.json"
+    path.write_text(body, encoding="utf-8")
+    return path, digest
 
 
 def run_stage(
@@ -369,13 +386,24 @@ def run_stage(
 
     verdicts = tuple(evaluate_gate(artifacts))
     outcome = gates_mod.roll_up([v.verdict for v in verdicts], gate["blocking"])
+    gate_event: dict[str, Any] = {
+        "type": "gate.evaluated",
+        "stage": stage_id,
+        "work_item": work_item,
+        "gate": gate["id"],
+        "outcome": outcome,
+    }
     if gate_results_dir is not None:
-        _write_gate_result(
+        result_path, result_digest = _write_gate_result(
             gate_results_dir=gate_results_dir, stage_id=stage_id, gate=gate, verdicts=verdicts, outcome=outcome
         )
-    port.record_evidence(
-        {"type": "gate.evaluated", "stage": stage_id, "work_item": work_item, "gate": gate["id"], "outcome": outcome}
-    )
+        # Reuses the schema's existing generic `artifact` field (kind/path/digest) rather than
+        # adding a new one: `gate.evaluated` is a fixed M0 event type (ADR-0003) and `artifact`
+        # is already legal on any event, so this is the one way to link a result without a
+        # schema revision. Same shape `core.override_used` already uses for the same reason —
+        # a digest on the trail that still resolves to real bytes after other evaluations land.
+        gate_event["artifact"] = {"kind": "gate-result", "path": str(result_path), "digest": result_digest}
+    port.record_evidence(gate_event)
 
     if requires_decision:
         assert decision is not None  # guarded above
