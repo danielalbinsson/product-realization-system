@@ -44,6 +44,8 @@ def run_unit_cases() -> None:
     workflow = "jobs:\n  checks:\n    steps:\n      - run: python tools/check_identity.py\n"
     record(ccc.referenced(workflow, "check_identity.py"), "accept: a direct test step is referenced")
     record(not ccc.referenced(workflow, "check_containment.py"), "reject: a file not run by a step is not referenced")
+    ignored_job = "jobs:\n  checks:\n    continue-on-error: true\n    steps:\n      - run: python tools/check_identity.py\n"
+    record(not ccc.referenced(ignored_job, "check_identity.py"), "reject: a job allowed to fail does not enforce its checks")
 
 
 # ---------------------------------------------------------------------------

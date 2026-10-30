@@ -44,7 +44,9 @@ def referenced(workflow_text: str, filename: str) -> bool:
     if not isinstance(workflow, dict) or not isinstance(workflow.get("jobs"), dict):
         return False
     for job in workflow["jobs"].values():
-        if not isinstance(job, dict):
+        if not isinstance(job, dict) or job.get("continue-on-error") not in (None, False):
+            continue
+        if job.get("if") in (False, "false", "${{ false }}"):
             continue
         for step in job.get("steps", []):
             if not isinstance(step, dict) or step.get("continue-on-error") not in (None, False):
