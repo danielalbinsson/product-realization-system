@@ -10,6 +10,27 @@
 #
 # tools/validate.py checks this file against lifecycle/stages.yaml: every stage declaring a
 # human_decision must appear below, and every stage_decision below must exist there.
+#
+# ## request_key: what makes one attempt different from the next (ADR-0002, PRO-18)
+#
+# `open_human_decision` requires a `request_key` identifying the decision ATTEMPT. Reusing a
+# key is a retry — one decision, one card for the human, one request event, however many runs
+# ask. A new key is a new attempt, which the human must answer again even if the question is
+# word-for-word the one they answered last week.
+#
+# The `request_key` field on each decision below is the shape its key takes. It is written
+# here rather than left to each role prompt because getting it wrong is silent and serious in
+# both directions, and neither direction announces itself:
+#
+#   - too specific (anything that varies per run — a timestamp, a run id, a uuid) and every
+#     retry asks the human again, which looks like an indecisive sponsor rather than a bug;
+#   - too general (anything that does not change when the thing being decided changes) and a
+#     NEW approval is satisfied by an OLD answer. For approve-release that is a changed
+#     release shipping on an approval given for a different commit — ADR-0005's one
+#     unconditional guarantee, lost without a single error.
+#
+# The rule each shape below follows: the key names what is being decided, not when it was
+# asked and not how the question was worded.
 
 schema_version: 1
 
@@ -25,6 +46,11 @@ stage_decisions:
     required: true
     requested_via: requestHumanDecision        # the port operation, ADR-0002
     reason_code: "decision:approve-measures"
+    request_key: "approve-measures:<digest of the requirements and success-measures artifacts>"
+    request_key_why: >-
+      The measures themselves are what is being approved, so the key changes exactly when
+      they do. A rejected set that comes back edited is a new attempt and is asked again; a
+      run that retries after dying mid-ask is the same attempt and is not.
     decides: >-
       Whether these are the measures the work will be judged against. Everything downstream
       inherits them: the verification gate counts coverage of the acceptance conditions, and
@@ -52,8 +78,15 @@ stage_decisions:
     configurable: false                        # ADR-0005 — not weakenable by any project
     requested_via: requestHumanDecision
     reason_code: "decision:approve-release"
-    decides: >-
-      Whether this change ships. Agents open pull requests; a human merges and deploys.
+    request_key: "approve-release:<commit sha being released>"
+    request_key_why: >-
+      The commit is what is being approved, so it is what the key names. This is the decision
+      the content-derived key got wrong: approve-release asks the same sentence every time,
+      so before PRO-18 a second approval after rework resolved to the first one's answer and
+      a changed release would have shipped on an approval given for a different commit. A
+      reworked release is a different sha, so it is a different key, so it is asked again.
+      Never add the run id, the attempt number or a timestamp: those vary per retry, and a
+      key that varies per retry asks the human the same question on every heartbeat.
     options: [approve, reject]
     evidence_pack:
       - artifact: release-note

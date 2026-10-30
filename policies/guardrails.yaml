@@ -78,6 +78,30 @@ ci_status:
   source: actions_runs_by_head_sha
   unavailable: [checks_api, gh_pr_checks]
 
+git_operations:
+  # Any network git command (fetch, pull, push, ls-remote) can hang indefinitely rather
+  # than fail. Verified 2026-10-29: the host's global gitconfig sets
+  # credential.helper=osxkeychain ahead of this repo's own credential.helper=!gh auth
+  # git-credential. Git queries configured helpers in order on a 401 and stops at the
+  # first one that answers; osxkeychain is first, tries to show a macOS Keychain-access
+  # prompt, and blocks forever in a headless run because nothing can answer it. The
+  # request itself completes fine (confirmed with GIT_TRACE=1: TLS handshake, request
+  # sent, 401 received in under a second) — the hang is entirely in credential
+  # resolution, not the network or the PAT.
+  #
+  # Fix: make the gh helper the only one git consults for the command, without touching
+  # any gitconfig file (editing git config is off-limits; see repository rules):
+  #
+  #   git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch ...
+  #
+  # The first -c clears the accumulated helper list (including the global osxkeychain
+  # entry); the second adds back only the gh one. Apply this to every git subcommand
+  # that can talk to the remote. A plain `git fetch`/`git push` with no -c override will
+  # stall with no error and no timeout.
+  symptom: git_fetch_or_push_hangs_indefinitely
+  cause: osxkeychain_credential_helper_precedes_gh_helper
+  fix: git -c credential.helper= -c credential.helper='!gh auth git-credential' <command>
+
 spend:
   # The platform cap is monthly and resets. Programme-lifetime spend is tracked separately
   # and stops at the agreed figure regardless of month boundary.

@@ -11,16 +11,29 @@ is a one-method addition here, not a port change.
 
 from __future__ import annotations
 
-import time
 from pathlib import Path
 from typing import Sequence
 
 from adapters.paperclip.transport import PaperclipTransport
-from delivery.orchestration.port import DecisionOption, HumanDecision, OrchestrationPort
+from delivery.orchestration.port import DecisionHandle, DecisionOption, HumanDecision, OrchestrationPort
 
 
 class PaperclipAdapter(OrchestrationPort):
     name = "paperclip"
+
+    #: Paperclip answers a saved decision by waking a *later run*. There is no call to hold
+    #: open across that gap, so this adapter declares that it cannot block and
+    #: `await_human_decision` refuses rather than degrading into a sleep loop — which is
+    #: what this adapter did before the M1-10 amendment, and what the M1-3 finding was about.
+    _supports_blocking = False
+
+    #: True: the transport derives the interaction's `idempotencyKey` deterministically from
+    #: `request_key` (and `issue_id`) — see transport.py's "Decision-attempt identity" section
+    #: — so two calls to `_do_open_human_decision` with the same `request_key` resolve to one
+    #: platform decision rather than minting two. That is what closes the crash window between
+    #: a successful platform call and the trail append (PRO-19 finding 3): a retry that reopens
+    #: after a crash in that window lands on the same interaction instead of orphaning it.
+    _idempotent_request_key = True
 
     def __init__(
         self,
@@ -31,78 +44,58 @@ class PaperclipAdapter(OrchestrationPort):
         project: str,
         run: str,
         core_version: str,
-        poll_interval_seconds: float = 2.0,
-        timeout_seconds: float = 3600.0,
     ) -> None:
         super().__init__(trail_path=trail_path, project=project, run=run, core_version=core_version)
         self._transport = transport
         self._issue_id = issue_id
-        self._poll_interval = poll_interval_seconds
-        self._timeout = timeout_seconds
 
     def _do_create_work_item(self, *, title: str, parent: str | None) -> str:
         return self._transport.create_work_item(title=title, parent_issue_id=parent or self._issue_id)
 
-    def _do_request_human_decision(
+    def _do_open_human_decision(
         self,
         *,
+        request_key: str,
         prompt: str,
         options: Sequence[DecisionOption],
         work_item: str | None,
-    ) -> HumanDecision:
-        """Put a decision in front of a human; block until answered.
+    ) -> str:
+        """Save the decision on the issue and return its id. Returns straight away.
 
-        FINDING (M1-3): this is a faked blocking call over a resumable primitive, and the
-        fake is incomplete.
+        This is the half of the old `request_human_decision` that Paperclip can actually
+        do. The other half — getting the answer — is `_do_resume_human_decision`, called on
+        whatever run happens to be alive when the human has answered.
 
-        The port says "block until answered." Paperclip does not have a call that blocks:
-        an agent runs in short heartbeats, asking a human something is saving a decision
-        record and returning control, and the answer arrives by *waking a later heartbeat*,
-        not by a function call returning. There is no call stack to suspend across that gap.
-
-        What this method actually does is open the decision, then loop `poll_decision` with
-        a sleep, inside *this* process, for up to `timeout_seconds`. That reproduces
-        "blocks until answered" faithfully only for the slice of cases where the human
-        answers while this process happens to still be running and holding the loop open —
-        which is not how Paperclip is designed to be used. A real agent run is not expected
-        to sit in a sleep loop for the minutes or hours a human decision can take; the
-        platform's own model is: save the interaction, return, exit the heartbeat, and let a
-        *new* run pick up the answer later. This method cannot do that and still return a
-        `HumanDecision` to its caller, because "return later, in a different process" is not
-        an option Python's call/return model offers a synchronous port method.
-
-        So: either `request_human_decision`'s "block until answered" is the wrong contract
-        for an adapter whose platform is heartbeat-resumable rather than call-blocking, or
-        every such adapter has to carry this same poll-loop compromise. I believe it is the
-        former — the port's shape leaked a call-and-wait assumption that happens to be true
-        of a hypothetical synchronous platform and is not true of Paperclip, and will not be
-        true of a CLI/local adapter either (M2, ADR-0002), which has exactly the same
-        "ask, then come back later" shape when the question needs a person at a keyboard who
-        is not there right now. Reported as the ADR-0002 finding this task asked for; not
-        fixed here, because fixing it is a port-shape change (a two-phase `request` +
-        separate `resume`/poll operation) and this task is explicitly scoped to not widen
-        the port or wire stage runners to it. STILL UNRESOLVED after the PRO-4 review pass:
-        this finding is about the port's shape, not about whether the HTTP calls underneath
-        it are correct — fixing the wire contract (see transport.py) does not touch it, and
-        it must be resolved before any stage runner is wired to this adapter (M2+).
+        `request_key` goes down to the transport, which makes it the interaction's
+        `idempotencyKey`. Paperclip deduplicates on that key, so this is the layer at which
+        "same attempt" and "new attempt" become true of the control plane and not only of
+        our trail: two runs retrying one attempt leave the human one card to answer, and a
+        fresh attempt after rework gets a new card even though it reads identically to the
+        one they approved last week (PRO-18).
         """
         options_payload = [{"id": o.id, "label": o.label} for o in options]
         issue = work_item or self._issue_id
-        decision_id = self._transport.create_decision(issue_id=issue, prompt=prompt, options=options_payload)
+        return self._transport.create_decision(
+            issue_id=issue, prompt=prompt, options=options_payload, request_key=request_key
+        )
 
-        deadline = time.monotonic() + self._timeout
-        while True:
-            result = self._transport.poll_decision(decision_id=decision_id, issue_id=issue)
-            if result is not None:
-                return HumanDecision(
-                    option_id=result["option_id"],
-                    responder=result.get("responder"),
-                    reason=result.get("reason"),
-                )
-            if time.monotonic() >= deadline:
-                raise TimeoutError(
-                    f"request_human_decision: decision {decision_id!r} was not answered within "
-                    f"{self._timeout}s. Paperclip answers a saved decision on a later heartbeat; "
-                    "this adapter can only wait within the lifetime of the process that opened it."
-                )
-            time.sleep(self._poll_interval)
+    def _do_resume_human_decision(self, handle: DecisionHandle) -> HumanDecision | None:
+        """One poll, no loop. `None` means the human has not answered yet, which is an
+        ordinary state and not an error: the caller returns and tries again on a later run.
+
+        RESOLVED (M1-10): the M1-3 finding recorded here said the port's "block until
+        answered" contract was the wrong shape for a platform that answers on a later run,
+        and that fixing it was a port-shape change rather than an adapter change. ADR-0002
+        is amended and this is the adapter against the amended contract. The sleep loop,
+        its `poll_interval_seconds`/`timeout_seconds` constructor arguments, and the
+        TimeoutError they raised are all gone — there is nothing left to time out.
+        """
+        issue = handle.work_item or self._issue_id
+        result = self._transport.poll_decision(decision_id=handle.id, issue_id=issue)
+        if result is None:
+            return None
+        return HumanDecision(
+            option_id=result["option_id"],
+            responder=result.get("responder"),
+            reason=result.get("reason"),
+        )
