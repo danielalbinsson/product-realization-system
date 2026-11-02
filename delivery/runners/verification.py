@@ -17,7 +17,17 @@ no machine-readable head-SHA field for this module to read the criterion's subje
 commit this module actually checks against comes from `test-report.md`'s own `**Commit:**`
 line — where the template's own authoring comment already expects the finding to be recorded —
 not from the pull request. Reported back on PRO-14 as a contract gap between the gate file and
-the templates it names, for a human to decide whether to add the field or reread `reads`.
+the templates it names, for a human to decide whether to add the field or reread `reads`. Still
+unresolved as of this fix; still out of scope for it.
+
+That gap is not the same defect as the one this fix closes. Independent review of PR #19 showed
+`evaluate_gate` never compared the CI section's recorded `sha` against anything — a workflow run
+for a wholly different, or entirely fabricated, commit still satisfied `ci-green-on-head` as long
+as it was recorded `concluded success`. `evaluate_gate` now fails the criterion when that `sha`
+does not match the report's own `**Commit:**` line. That is a same-document consistency check,
+not a reach into the forge — it stops a caller's CI claim from being self-contradictory, it does
+not (and architecturally cannot, from here) prove the claim is true. The forge-reaching version,
+and the pull-request head-SHA field above, remain the same open finding they were before.
 
 Depends on the **requirements** stage's `requirements` artifact already being on disk at
 `project_root/.delivery/artifacts/requirements.md` (this stage's declared `inputs`,
@@ -286,6 +296,12 @@ def evaluate_gate(gate: dict[str, Any], project_root: Path) -> list[CriterionVer
     verdicts: dict[str, CriterionVerdict] = {}
 
     # --- ci-green-on-head -----------------------------------------------------------------
+    # A workflow run is only evidence of *this* change if it ran on the commit this report is
+    # actually about. The render side already computes that comparison ("Matches the head of
+    # the pull request: yes/no") but, until this fix, nothing on the read side checked it —
+    # so a workflow run recorded as `concluded success` passed regardless of which commit it
+    # was actually for, including a fabricated or unrelated one (PR #19 independent review).
+    commit_match = re.search(r"\*\*Commit:\*\*\s*(\S+)", test_report_body)
     ci_section = markdown.section(test_report_body, "CI on the head commit")
     run_match = re.search(r"Workflow run:\s*(\S+),\s*concluded\s*(\w+),\s*on\s*(\S+)", ci_section)
     if not ci_section or not run_match:
@@ -294,9 +310,17 @@ def evaluate_gate(gate: dict[str, Any], project_root: Path) -> list[CriterionVer
         )
     else:
         run_id, concluded, sha = run_match.group(1), run_match.group(2), run_match.group(3)
+        head_commit = commit_match.group(1) if commit_match else None
         if concluded.lower() != "success":
             verdicts["ci-green-on-head"] = _fail(
                 "ci-green-on-head", f"workflow run {run_id} on {sha} concluded {concluded!r}, not success"
+            )
+        elif not head_commit or sha != head_commit:
+            verdicts["ci-green-on-head"] = _fail(
+                "ci-green-on-head",
+                f"workflow run {run_id} concluded success on {sha}, but the test report's own "
+                f"recorded commit is {head_commit!r} — a green run for a different commit is "
+                "not CI green on this change's head",
             )
         else:
             verdicts["ci-green-on-head"] = _pass(
@@ -336,15 +360,26 @@ def evaluate_gate(gate: dict[str, Any], project_root: Path) -> list[CriterionVer
             )
 
     # --- security-checklist-complete --------------------------------------------------------
+    # Completeness means every *required* item has a verdict, not merely that every row present
+    # has one: until this fix, a checklist table missing rows entirely — e.g. a hand-authored
+    # security-review.md carrying only 1 of the 12 items in SECURITY_ITEMS — passed, because the
+    # loop only validated rows that existed and never checked which ids were absent (PR #19
+    # independent review).
     checklist = markdown.table(markdown.section(security_body, "Checklist"))
+    rows_by_id = {row.get("#", ""): row for row in checklist}
     if not checklist:
         verdicts["security-checklist-complete"] = _fail(
             "security-checklist-complete", "no security checklist found"
         )
     else:
         bad: list[str] = []
-        for row in checklist:
-            item_id = row.get("#", "?")
+        missing = [item_id for item_id, _ in SECURITY_ITEMS if item_id not in rows_by_id]
+        if missing:
+            bad.append(f"missing from the checklist entirely: {missing}")
+        for item_id, _ in SECURITY_ITEMS:
+            row = rows_by_id.get(item_id)
+            if row is None:
+                continue
             verdict = row.get("verdict", "").strip().lower()
             if verdict not in _VALID_SECURITY_VERDICTS:
                 bad.append(f"{item_id} has no verdict")

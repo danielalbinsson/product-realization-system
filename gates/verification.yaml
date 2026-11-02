@@ -27,10 +27,11 @@ criteria:
     reads:
       - artifact: pull-request
     fails_when: >-
-      No successful workflow run exists for the head SHA, or the newest run failed. Read
-      through workflow runs filtered by head SHA — the Checks API is not available to this
-      system's credential, and that constraint is recorded in policies/guardrails.yaml
-      rather than rediscovered here.
+      No successful workflow run exists for the head SHA, the newest run failed, or the
+      recorded run's commit does not match the change's own recorded head commit — a green
+      run for a different commit is not evidence for this one. Read through workflow runs
+      filtered by head SHA — the Checks API is not available to this system's credential, and
+      that constraint is recorded in policies/guardrails.yaml rather than rediscovered here.
 
   - id: acceptance-conditions-covered
     statement: Every acceptance condition is exercised by a test.
@@ -52,6 +53,8 @@ criteria:
     reads:
       - artifact: security-review
     fails_when: >-
-      An item has no verdict, or carries `not-applicable` with no reason. "Not applicable"
-      is a legitimate and common verdict; "not applicable" with nothing after it is an
-      unanswered question formatted as an answer.
+      Any of the twelve required items is missing from the checklist entirely, has no
+      verdict, or carries `not-applicable` with no reason. "Not applicable" is a legitimate
+      and common verdict; "not applicable" with nothing after it is an unanswered question
+      formatted as an answer. A checklist that is merely incomplete — missing rows rather
+      than rows with a bad verdict — is not a lesser problem than either.

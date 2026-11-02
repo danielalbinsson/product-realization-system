@@ -166,6 +166,99 @@ def case_no_recorded_ci_run_fails_ci_green_on_head() -> None:
         )
 
 
+def case_ci_green_on_a_different_commit_fails_ci_green_on_head() -> None:
+    """PR #19 independent review: a workflow run recorded `concluded success` passed
+    `ci-green-on-head` regardless of which commit it actually ran on — including a fabricated
+    or unrelated one, since nothing compared the CI section's `sha` to anything. Reproduces
+    that exact shape: a green run, but on a commit that is not this report's own."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _seed_requirements(root)
+        doc = _good_input()
+        mismatched_ci = runner.VerificationInput(**{**doc.__dict__, "ci_sha": "ffffff0"})
+        runner.produce_artifacts(root, mismatched_ci)
+        verdicts = {v.id: v for v in runner.evaluate_gate(_GATE, root)}
+        record(
+            verdicts["ci-green-on-head"].verdict == "fail",
+            "a green workflow run recorded on a commit other than this report's own fails ci-green-on-head",
+            verdicts["ci-green-on-head"].verdict,
+        )
+        record(
+            "ffffff0" in verdicts["ci-green-on-head"].note and doc.commit in verdicts["ci-green-on-head"].note,
+            "the failure note names both the run's commit and the report's own recorded commit",
+            verdicts["ci-green-on-head"].note,
+        )
+
+
+def case_ci_green_on_the_matching_commit_passes_ci_green_on_head() -> None:
+    """Sibling accept case to the one above: the same check must not fail a run that is
+    genuinely for this commit."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _seed_requirements(root)
+        runner.produce_artifacts(root, _good_input())
+        verdicts = {v.id: v for v in runner.evaluate_gate(_GATE, root)}
+        record(
+            verdicts["ci-green-on-head"].verdict == "pass",
+            "a green workflow run recorded on this report's own commit passes ci-green-on-head",
+            verdicts["ci-green-on-head"].verdict,
+        )
+
+
+def case_checklist_with_only_one_of_twelve_items_fails_security_checklist_complete() -> None:
+    """PR #19 independent review: `evaluate_gate` validated whichever rows happened to be in
+    the checklist table and never checked which of the twelve required ids were absent — so a
+    hand-authored security-review.md carrying only one row passed. Reproduces that directly:
+    a checklist table with a single valid-looking row, not built via `render_security_review`
+    (which always emits all twelve), the same shape an implementer could hand-author."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _seed_requirements(root)
+        runner.produce_artifacts(root, _good_input())
+        security_path = root / runner.SECURITY_REVIEW_REL
+        security_path.write_text(
+            """---
+artifact: security-review
+stage: verification
+role: quality-security-reviewer
+gate: verification
+---
+
+# Security review: invoice lookup
+
+- **Commit:** abc123
+- **Reviewer:** Quality, Security & Release Reviewer
+
+## Checklist
+
+| # | Item | Verdict | Note |
+|---|---|---|---|
+| S1 | Input handling | pass | reviewed |
+
+## Findings
+
+| id | Finding | Severity | Status | Accepted by, if open |
+|---|---|---|---|---|
+
+## What was not reviewed
+
+Nothing deliberately excluded.
+""",
+            encoding="utf-8",
+        )
+        verdicts = {v.id: v for v in runner.evaluate_gate(_GATE, root)}
+        record(
+            verdicts["security-checklist-complete"].verdict == "fail",
+            "a checklist carrying only 1 of the 12 required items fails security-checklist-complete",
+            verdicts["security-checklist-complete"].verdict,
+        )
+        record(
+            "S12" in verdicts["security-checklist-complete"].note and "S2" in verdicts["security-checklist-complete"].note,
+            "the failure note names the missing items, not just a generic complaint",
+            verdicts["security-checklist-complete"].note,
+        )
+
+
 def case_unasserted_acceptance_condition_fails_coverage() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
