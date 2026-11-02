@@ -51,6 +51,8 @@ ALLOWED_FILES = {
     "tools/test_discovery_runner.py",
     "tools/test_architecture_runner.py",
     "tools/test_implementation_runner.py",
+    "tools/test_verification_runner.py",
+    "tools/test_outcomes_runner.py",
     "tools/check_containment.py",
     "tools/test_containment.py",
     "tools/test_containment_bypass.py",

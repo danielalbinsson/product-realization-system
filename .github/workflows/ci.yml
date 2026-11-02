@@ -93,6 +93,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tools/test_implementation_runner.py
 
+      - name: The verification stage runner gates on CI status, acceptance coverage and the security checklist (PRO-14, S1b)
+        if: ${{ !cancelled() }}
+        run: python tools/test_verification_runner.py
+
+      - name: The outcomes stage runner gates on measure completeness and a genuinely generated ledger (PRO-14, S1b)
+        if: ${{ !cancelled() }}
+        run: python tools/test_outcomes_runner.py
+
       - name: The markdown table reader fails closed on a malformed row instead of dropping it (PRO-28)
         if: ${{ !cancelled() }}
         run: python tools/test_markdown.py
