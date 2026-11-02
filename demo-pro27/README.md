@@ -75,12 +75,23 @@ run completed inside the same wall-clock second (`stage_runner._now()` has secon
 resolution), so every event shares one `at` value. `read_trail`'s sort key is
 `(parse_at(e["at"]), event_id)` — the comment above it says this is "so a trail written out
 of timestamp order ... must still pair and measure correctly", but when every timestamp ties,
-the tiebreaker is a random UUID, not file order. Run `delivery ledger` against this demo's own
-trail and the stage pairing comes out scrambled: `architecture` shows one completed entry,
-`discovery` and `implementation` both show "incomplete (never exited)" — despite the trail
-above showing all three cleanly entered and exited in order. `ledger.md`/`ledger.json` are
-deliberately **not** included in this PR's evidence for that reason; including a
-known-misleading derived report would be worse than omitting it.
+the tiebreaker is a random UUID, not file order: whichever of a stage's `stage.entered` /
+`stage.exited` pair happens to have the lexicographically smaller `event_id` sorts first,
+regardless of which one was actually written first. When that UUID comparison lands the wrong
+way for a stage, its pairing comes out scrambled — reported as "incomplete (never exited)"
+even though the trail shows a clean enter-then-exit.
+
+**This specific trail does not trigger it.** PRO-28's review checked: with
+`.delivery/generated/` removed, `delivery ledger --target demo-pro27/project` reports `0
+problem(s)` and all three stages `Completed: 1`, repeatably. The event_ids this run happened to
+generate sort in causal order for all three stages, so the tiebreak never fires here — this
+demo's own trail is not a reproduction of the bug, only evidence that the *precondition*
+(same-second timestamps) is real. `ledger.md`/`ledger.json` are still deliberately **not**
+included in this PR's evidence, both because they add nothing a reader can't already see in
+the trail above and to avoid implying this trail is the repro. A minimal, deterministic repro
+is two hand-built events — a stage's `stage.exited` whose `event_id` happens to sort before its
+own `stage.entered`'s `event_id`, both with the same `at` — which reliably reproduces
+`orphan_stage_exits: 1` regardless of which real run's UUIDs land how.
 
 This is the same shape of finding PRO-26 was for the `requirements` demo (PRO-25): a real
 problem the attempt to produce honest, inspectable evidence turned up, reported rather than

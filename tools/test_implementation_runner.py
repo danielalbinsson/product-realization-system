@@ -126,6 +126,28 @@ def case_path_outside_the_plan_fails_paths_within_plan() -> None:
         )
 
 
+def case_embedded_pipe_in_a_changed_path_fails_closed_not_silently() -> None:
+    """PRO-28 review finding on PR #18: `markdown.table()` used to drop any row whose cell
+    count didn't match the header instead of failing, so a changed path containing a literal
+    `|` vanished from `changed_paths` entirely and `paths-within-plan` came back `pass` even
+    though the path was outside the plan. `change-scope` is the lifecycle's only fully
+    `automated` gate (gates/change-scope.yaml) — this is the gate the fix has to hold for."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _seed_plan(root)
+        doc = _good_input()
+        pipe_in_path = runner.ImplementationInput(
+            **{**doc.__dict__, "changed_paths": doc.changed_paths + ("unrelated/other.py | sneaky",)}
+        )
+        runner.produce_artifacts(root, pipe_in_path)
+        try:
+            runner.evaluate_gate(_GATE, root)
+        except ValueError:
+            record(True, "an embedded pipe in a changed path fails the gate evaluation closed")
+        else:
+            record(False, "an embedded pipe in a changed path must not silently pass change-scope")
+
+
 def case_reference_to_a_plan_change_that_does_not_exist_is_blocked_not_failed() -> None:
     """Could-not-evaluate and did-not-pass are different findings (gate-evaluation skill):
     a pull request naming a plan change the plan does not have is the former."""

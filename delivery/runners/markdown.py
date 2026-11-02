@@ -29,6 +29,13 @@ def table(text: str) -> list[dict[str, str]]:
 
     Assumes a header row followed by a `|---|---|` separator, which is all this package's
     own renderers ever produce. A section with no table at all returns `[]`.
+
+    Raises `ValueError` on a row whose cell count doesn't match the header — e.g. a free-text
+    column containing a literal `|` — rather than silently dropping it. `change-scope` is the
+    lifecycle's only fully `automated` gate (gates/change-scope.yaml); a row that quietly
+    vanishes from `changed_paths` here is a row that stops being checked against the plan at
+    all, which is a bypass of the one gate in this system with no human in the loop, not a
+    cosmetic parsing quirk (PRO-28 review finding on PR #18).
     """
     lines = [line for line in text.splitlines() if line.strip().startswith("|")]
     if len(lines) < 2:
@@ -38,6 +45,9 @@ def table(text: str) -> list[dict[str, str]]:
     for line in lines[2:]:
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
         if len(cells) != len(headers):
-            continue
+            raise ValueError(
+                f"malformed table row: expected {len(headers)} cell(s) (header {headers!r}), "
+                f"got {len(cells)}: {line.strip()!r}"
+            )
         rows.append(dict(zip(headers, cells)))
     return rows
