@@ -131,7 +131,13 @@ def case_embedded_pipe_in_a_changed_path_fails_closed_not_silently() -> None:
     count didn't match the header instead of failing, so a changed path containing a literal
     `|` vanished from `changed_paths` entirely and `paths-within-plan` came back `pass` even
     though the path was outside the plan. `change-scope` is the lifecycle's only fully
-    `automated` gate (gates/change-scope.yaml) — this is the gate the fix has to hold for."""
+    `automated` gate (gates/change-scope.yaml) — this is the gate the fix has to hold for.
+
+    `markdown.render_row` (added for the PRO-29 follow-up below) now rejects the embedded `|`
+    at render time, so the raise moves from `evaluate_gate` to `produce_artifacts` — earlier
+    and strictly stronger (the malformed value never reaches disk at all), but still the same
+    fail-closed outcome `stage_runner.run_stage` depends on: nothing between here and there
+    catches `ValueError`, so either call site crashing leaves the stage correctly un-exited."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         _seed_plan(root)
@@ -139,13 +145,42 @@ def case_embedded_pipe_in_a_changed_path_fails_closed_not_silently() -> None:
         pipe_in_path = runner.ImplementationInput(
             **{**doc.__dict__, "changed_paths": doc.changed_paths + ("unrelated/other.py | sneaky",)}
         )
-        runner.produce_artifacts(root, pipe_in_path)
         try:
-            runner.evaluate_gate(_GATE, root)
+            runner.produce_artifacts(root, pipe_in_path)
         except ValueError:
-            record(True, "an embedded pipe in a changed path fails the gate evaluation closed")
+            record(True, "an embedded pipe in a changed path fails closed, now at render time")
         else:
             record(False, "an embedded pipe in a changed path must not silently pass change-scope")
+
+
+def case_embedded_newline_in_a_changed_path_fails_closed_not_silently() -> None:
+    """PRO-29 review finding on PR #18: the PRO-28 fix only hardened the single-physical-line
+    case (a cell-count mismatch). A `changed_paths` entry with an embedded newline split the
+    real, out-of-plan path onto a line that no longer started with `|`, which the old filter
+    dropped *before* the cell-count check ever ran — so `paths-within-plan` came back `pass`
+    with the dangerous path never appearing in any parsed row at all. Closed two ways: (1)
+    `markdown.render_row` now rejects a newline at render time, same as it rejects `|`, so this
+    never reaches `table()` in a shape that could be misparsed; (2) `table()` itself now raises
+    on any non-blank line inside the table body that doesn't start with `|`, as an independent
+    backstop. This test exercises (1), the real renderer path; `tools/test_markdown.py` tests
+    (2) directly against the parser with the exact hand-crafted shape from the PRO-29 repro."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _seed_plan(root)
+        doc = _good_input()
+        newline_in_path = runner.ImplementationInput(
+            **{
+                **doc.__dict__,
+                "changed_paths": doc.changed_paths
+                + ("src/queue/sneaky.py | Yes | ok\nreal_outside_path.py",),
+            }
+        )
+        try:
+            runner.produce_artifacts(root, newline_in_path)
+        except ValueError:
+            record(True, "an embedded newline in a changed path fails closed at render time")
+        else:
+            record(False, "an embedded newline in a changed path must not silently pass change-scope")
 
 
 def case_reference_to_a_plan_change_that_does_not_exist_is_blocked_not_failed() -> None:

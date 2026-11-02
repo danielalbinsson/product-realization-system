@@ -81,10 +81,11 @@ class DiscoveryInput:
 
 def render_problem_brief(doc: DiscoveryInput) -> str:
     claims_rows = "\n".join(
-        f"| C{n} | {c.text} | {', '.join(c.evidence_ids)} |" for n, c in enumerate(doc.claims, 1)
+        markdown.render_row((f"C{n}", c.text, ", ".join(c.evidence_ids)))
+        for n, c in enumerate(doc.claims, 1)
     )
     assumptions_rows = "\n".join(
-        f"| A{n} | {a.text} | {a.falsifier} | {a.cost_to_check} |"
+        markdown.render_row((f"A{n}", a.text, a.falsifier, a.cost_to_check))
         for n, a in enumerate(doc.assumptions, 1)
     )
     return f"""---
@@ -132,7 +133,7 @@ gate: evidence-sufficiency
 
 def render_evidence_log(doc: DiscoveryInput) -> str:
     source_rows = "\n".join(
-        f"| {s.id} | {s.shows} | {s.source} | {s.date} | {s.strength} | {s.reachable_by} |"
+        markdown.render_row((s.id, s.shows, s.source, s.date, s.strength, s.reachable_by))
         for s in doc.sources
     )
     return f"""---

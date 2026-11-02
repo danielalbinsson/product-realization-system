@@ -78,8 +78,9 @@ def _outside_plan(changed_paths: tuple[str, ...], declared: tuple[str, ...]) -> 
 
 def render_pull_request(doc: ImplementationInput, declared: tuple[str, ...], outside: list[str]) -> str:
     paths_rows = "\n".join(
-        f"| {p} | {'No' if p in outside else 'Yes'} | "
-        f"{'outside the plan' if p in outside else '—'} |"
+        markdown.render_row(
+            (p, "No" if p in outside else "Yes", "outside the plan" if p in outside else "—")
+        )
         for p in doc.changed_paths
     )
     plan_refs = "\n".join(f"- Plan change: #{n}" for n in doc.refs())

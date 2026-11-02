@@ -108,10 +108,12 @@ gate: decision-record
 
 def render_plan(doc: ArchitectureInput) -> str:
     changes_rows = "\n".join(
-        f"| {c.n} | {c.change} | {'; '.join(c.paths)} | {c.satisfies} | {c.depends_on} |"
+        markdown.render_row((str(c.n), c.change, "; ".join(c.paths), c.satisfies, c.depends_on))
         for c in doc.changes
     )
-    risks_rows = "\n".join(f"| {r.risk} | {r.first_visible_as} | {r.response} |" for r in doc.risks)
+    risks_rows = "\n".join(
+        markdown.render_row((r.risk, r.first_visible_as, r.response)) for r in doc.risks
+    )
     return f"""---
 artifact: plan
 stage: architecture

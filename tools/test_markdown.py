@@ -96,6 +96,65 @@ def case_removing_the_malformed_row_restores_clean_parsing() -> None:
     )
 
 
+def case_embedded_newline_inside_the_table_body_raises() -> None:
+    """PRO-29 review finding on PR #18: the PRO-28 fix only caught a malformed row that stays
+    on one physical line. A free-text cell with an embedded `\\n` instead makes the back half
+    of that cell's own row land on a line that does not start with `|` — the exact shape a
+    naive `line.strip().startswith("|")` filter drops *before* the cell-count check ever runs.
+    This is the parser-level backstop: the hand-crafted text below is the literal repro from
+    the PRO-29 review, reproduced here against `table()` directly (not through a renderer),
+    so this test still catches a regression even if some future caller builds a table without
+    going through `markdown.render_row`."""
+    text = (
+        "| Path | In plan? | Why, if not |\n"
+        "|---|---|---|\n"
+        "| src/queue/sneaky.py | Yes | ok\n"
+        "real_outside_path.py | Yes | — |\n"
+    )
+    try:
+        rows = markdown.table(text)
+    except ValueError as exc:
+        record(True, "an embedded newline inside a row raises instead of silently dropping content")
+        record("real_outside_path.py" in str(exc), "the error names the offending line", str(exc))
+    else:
+        record(
+            False,
+            "an embedded newline inside a row must not silently drop the real path",
+            str(rows),
+        )
+
+
+def case_render_row_rejects_a_cell_containing_a_pipe() -> None:
+    try:
+        markdown.render_row(("fine", "has | a pipe", "fine"))
+    except ValueError:
+        record(True, "render_row rejects a cell containing a literal pipe")
+    else:
+        record(False, "render_row must reject a cell containing a literal pipe")
+
+
+def case_render_row_rejects_a_cell_containing_a_newline() -> None:
+    try:
+        markdown.render_row(("fine", "has\na newline", "fine"))
+    except ValueError:
+        record(True, "render_row rejects a cell containing a newline")
+    else:
+        record(False, "render_row must reject a cell containing a newline")
+
+
+def case_render_row_round_trips_clean_cells_through_table() -> None:
+    """The other half of the negative test: ordinary cells must still render and read back."""
+    header = markdown.render_row(("Path", "In plan?"))
+    sep = "|---|---|"
+    row = markdown.render_row(("src/a.py", "Yes"))
+    rows = markdown.table("\n".join((header, sep, row)))
+    record(
+        rows == [{"path": "src/a.py", "in plan?": "Yes"}],
+        "render_row output parses back cleanly through table()",
+        str(rows),
+    )
+
+
 def main() -> int:
     for name, func in sorted(globals().items()):
         if name.startswith("case_") and callable(func):
