@@ -1,0 +1,58 @@
+# PRO-27 demo project — a real on-disk target for the discovery, architecture and
+# implementation stage runners, kept (not a tempfile.TemporaryDirectory()) so the board can
+# open it without rebuilding it. Not a real pilot; see demo-pro27/README.md.
+
+schema_version: 1
+core_version: 0.1.0
+
+project:
+  key: pro27-demo
+  name: PRO-27 demo (invoice lookup)
+  description: >-
+    Disposable project used to demonstrate the discovery, architecture and implementation
+    stage runners end to end, against something that stays on disk.
+
+repository:
+  # Not a real repository (ADR-0004: a core file may not name one; this demo is not a
+  # fixture under fixtures/ either, so it holds itself to the same rule rather than naming
+  # one of the programme's actual three repositories).
+  forge: github
+  owner: example-owner
+  name: example-pro27-demo
+  default_branch: main
+
+orchestration:
+  adapter: local
+
+stages:
+  discovery:
+    enabled: true
+  requirements:
+    enabled: true
+  architecture:
+    enabled: true
+  implementation:
+    enabled: true
+  verification:
+    enabled: true
+  release:
+    enabled: true
+  outcomes:
+    enabled: true
+
+ci:
+  runtime: node-22
+  install: npm ci
+  test: npm test
+  lint: npm run lint
+
+measures:
+  - id: placeholder
+    statement: >-
+      Not this demo's concern — the requirements stage sets this. Illustrative only.
+    source: .delivery/evidence
+    baseline: null
+    direction: maintain
+
+owners:
+  human_sponsor: example-sponsor
