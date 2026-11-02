@@ -1,0 +1,30 @@
+# PRO-27 demo transcript
+
+## 1. discovery
+
+discovery -> status=exited outcome=pass
+
+## 2. architecture
+
+architecture -> status=exited outcome=pass
+
+## 3. implementation
+
+implementation -> status=exited outcome=pass
+
+## Trail
+
+stage.entered        stage=discovery
+artifact.produced    stage=discovery  artifact=problem-brief
+artifact.produced    stage=discovery  artifact=evidence-log
+gate.evaluated       stage=discovery  artifact=gate-result  gate=evidence-sufficiency outcome=pass
+stage.exited         stage=discovery  outcome=pass
+stage.entered        stage=architecture
+artifact.produced    stage=architecture  artifact=adr
+artifact.produced    stage=architecture  artifact=plan
+gate.evaluated       stage=architecture  artifact=gate-result  gate=decision-record outcome=pass
+stage.exited         stage=architecture  outcome=pass
+stage.entered        stage=implementation
+artifact.produced    stage=implementation  artifact=pull-request
+gate.evaluated       stage=implementation  artifact=gate-result  gate=change-scope outcome=pass
+stage.exited         stage=implementation  outcome=pass

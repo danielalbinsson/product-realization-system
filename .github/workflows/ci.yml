@@ -81,6 +81,22 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tools/test_stage_runner.py
 
+      - name: The discovery stage runner gates on real evidence, not just a roll-up (PRO-27)
+        if: ${{ !cancelled() }}
+        run: python tools/test_discovery_runner.py
+
+      - name: The architecture stage runner gates on a real ADR and plan (PRO-27)
+        if: ${{ !cancelled() }}
+        run: python tools/test_architecture_runner.py
+
+      - name: The implementation stage runner gates the diff against the plan it depends on (PRO-27)
+        if: ${{ !cancelled() }}
+        run: python tools/test_implementation_runner.py
+
+      - name: The markdown table reader fails closed on a malformed row instead of dropping it (PRO-28)
+        if: ${{ !cancelled() }}
+        run: python tools/test_markdown.py
+
       - name: The containment check rejects and accepts correctly (ADR-0002)
         if: ${{ !cancelled() }}
         run: python tools/test_containment.py
