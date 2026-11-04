@@ -104,7 +104,11 @@
         "install": { "type": "string" },
         "test": { "type": "string" },
         "lint": { "type": "string" },
-        "build": { "type": "string" }
+        "build": { "type": "string" },
+        "required_workflow": {
+          "type": "string",
+          "description": "The workflow (by name or file path, e.g. 'ci' or '.github/workflows/ci.yml') whose latest attempt on a PR's live head decides the verification stage's ci-green-on-head criterion (PRO-34, ADR-0007). Read by the GitHub forge adapter at construction time — never by a runner-supplied document."
+        }
       }
     },
     "measures": {

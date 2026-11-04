@@ -1,0 +1,31 @@
+{
+  "at": "2026-11-02T15:55:10Z",
+  "blocking": true,
+  "criteria": [
+    {
+      "evidence": [
+        ".delivery/artifacts/test-report.md#ci-on-the-head-commit"
+      ],
+      "id": "ci-green-on-head",
+      "verdict": "pass"
+    },
+    {
+      "evidence": [
+        ".delivery/artifacts/test-report.md#acceptance-condition-coverage"
+      ],
+      "id": "acceptance-conditions-covered",
+      "verdict": "pass"
+    },
+    {
+      "evidence": [
+        ".delivery/artifacts/security-review.md#checklist"
+      ],
+      "id": "security-checklist-complete",
+      "verdict": "pass"
+    }
+  ],
+  "gate": "verification",
+  "outcome": "pass",
+  "schema_version": 1,
+  "stage": "verification"
+}

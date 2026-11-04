@@ -27,10 +27,13 @@ criteria:
     reads:
       - artifact: pull-request
     fails_when: >-
-      No successful workflow run exists for the head SHA, or the newest run failed. Read
-      through workflow runs filtered by head SHA — the Checks API is not available to this
-      system's credential, and that constraint is recorded in policies/guardrails.yaml
-      rather than rediscovered here.
+      The forge, asked directly by PR number for the required workflow's latest attempt on
+      the PR's own live head, reports that attempt completed with an adverse conclusion. No
+      run, a run still in progress, or a run with no pass/fail verdict of its own is blocked,
+      not a fail — only a real, adverse verdict from the live head counts. Read through
+      workflow runs filtered by head SHA — the Checks API is not available to this system's
+      credential, and that constraint is recorded in policies/guardrails.yaml rather than
+      rediscovered here.
 
   - id: acceptance-conditions-covered
     statement: Every acceptance condition is exercised by a test.
@@ -52,6 +55,8 @@ criteria:
     reads:
       - artifact: security-review
     fails_when: >-
-      An item has no verdict, or carries `not-applicable` with no reason. "Not applicable"
-      is a legitimate and common verdict; "not applicable" with nothing after it is an
-      unanswered question formatted as an answer.
+      Any of the twelve required items is missing from the checklist entirely, has no
+      verdict, or carries `not-applicable` with no reason. "Not applicable" is a legitimate
+      and common verdict; "not applicable" with nothing after it is an unanswered question
+      formatted as an answer. A checklist that is merely incomplete — missing rows rather
+      than rows with a bad verdict — is not a lesser problem than either.

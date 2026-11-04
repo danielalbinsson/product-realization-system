@@ -109,6 +109,20 @@ def run_unit_cases() -> None:
             'segment = f"/api/" f"issues"\n',
             "references a platform API path",
         ),
+        (
+            # PRO-34: the forge adapter is reachable only from adapters/, same discipline as
+            # every orchestration adapter (ADR-0002, extended to the forge port by ADR-0007).
+            "reject: 'import adapters.github.forge' outside adapters/",
+            "delivery/runners/verification.py",
+            "import adapters.github.forge\n",
+            "imports an adapter module",
+        ),
+        (
+            "reject: 'from adapters.fake import forge' outside adapters/",
+            "delivery/forge/port.py",
+            "from adapters.fake import forge\n",
+            "imports an adapter module",
+        ),
     ]
     for label, rel, text, needle in python_cases:
         violations = cc.violations_in_python(rel, text)
