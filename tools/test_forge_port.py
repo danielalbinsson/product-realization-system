@@ -241,7 +241,9 @@ def case_success_on_the_live_head_passes() -> None:
 # Guard: FakeForge itself holds the port's one invariant — no caller-supplied SHA is accepted
 # as input anywhere on its public surface (delivery/forge/port.py's module docstring). A fake
 # that took a head_sha parameter on get_pr_head_ci_status would reintroduce the PRO-34 defect
-# one layer up, so this is checked directly against the port's abstract signature.
+# one layer up, so this is checked directly against the port's abstract signature *and* against
+# the concrete FakeForge — the ABC alone does not require an override to match its signature,
+# so checking only the abstract base is blind to what FakeForge actually accepts.
 # ---------------------------------------------------------------------------
 
 
@@ -255,6 +257,20 @@ def case_get_pr_head_ci_status_takes_no_sha_parameter() -> None:
         str(sig),
     )
     record(list(sig.parameters.keys()) == ["self", "pr_number"], "the only input is pr_number", str(sig))
+
+    fake_sig = inspect.signature(FakeForge.get_pr_head_ci_status)
+    record(
+        "head_sha" not in fake_sig.parameters
+        and "commit" not in fake_sig.parameters
+        and "sha" not in fake_sig.parameters,
+        "FakeForge.get_pr_head_ci_status accepts no SHA-shaped parameter",
+        str(fake_sig),
+    )
+    record(
+        list(fake_sig.parameters.keys()) == ["self", "pr_number"],
+        "the only input is pr_number (FakeForge)",
+        str(fake_sig),
+    )
 
 
 def main() -> int:
