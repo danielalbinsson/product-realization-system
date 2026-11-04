@@ -1,33 +1,42 @@
-"""The `verification` stage runner (PRO-14, S1b): `produce_artifacts` + `evaluate_gate` for
-`delivery.stage_runner.run_stage`, against `gates/verification.yaml`.
+"""The `verification` stage runner (PRO-14, S1b; forge read PRO-34): `produce_artifacts` +
+`evaluate_gate` for `delivery.stage_runner.run_stage`, against `gates/verification.yaml`.
 
-See the package docstring for what `evaluate_gate` here is and is not: a structural proxy for
-the gate's `agent_judgement` criteria, reading the artifacts back from disk. `verification.yaml`
-is `kind: automated+checklist` — one of its three criteria, `ci-green-on-head`, is declared
-`method: automated` rather than `agent_judgement`, but it gets the same proxy treatment here as
-the other two: the genuinely automated version reads workflow runs filtered by head SHA from
-the forge, which is adapter territory (`tools/check_containment.py` forbids this module from
-reaching it directly), not something `delivery/runners` can do on its own. This module reads
-back whatever `produce_artifacts` wrote to `test-report.md`'s own "CI on the head commit"
-section instead.
+See the package docstring for what `evaluate_gate` here is and is not for the two
+`agent_judgement` criteria: a structural proxy, reading the artifacts back from disk.
+`ci-green-on-head` is different — it is declared `method: automated`, and as of PRO-34 it is
+genuinely automated: it calls `delivery.forge.port.ForgePort.get_pr_head_ci_status` (adapter
+territory, reached only through the port — `tools/check_containment.py` forbids this module
+from importing `adapters.*` directly) with the stage's `pr_number`, and reads nothing
+CI-related back from `test-report.md`.
 
-That is itself a finding, not a design choice made quietly: `gates/verification.yaml` declares
-`ci-green-on-head` as `reads: [artifact: pull-request]`, but `templates/pull-request.md` carries
-no machine-readable head-SHA field for this module to read the criterion's subject from. The
-commit this module actually checks against comes from `test-report.md`'s own `**Commit:**`
-line — where the template's own authoring comment already expects the finding to be recorded —
-not from the pull request. Reported back on PRO-14 as a contract gap between the gate file and
-the templates it names, for a human to decide whether to add the field or reread `reads`. Still
-unresolved as of this fix; still out of scope for it.
+**PRO-34: this replaces a document-only check that a self-consistent fabrication could pass.**
+Before this fix, `evaluate_gate` parsed `test-report.md`'s own "CI on the head commit" section
+— a workflow run id, a conclusion, and a commit SHA — and trusted all three, because they all
+came from the one document the caller (and only the caller) controlled. A fabrication
+(`commit="not-a-real-commit"`, a matching fake run id, `concluded="success"`) satisfied it. A
+same-document consistency check landed first (requiring the recorded SHA to match the report's
+own `**Commit:**` line) and closed the *self-contradictory* version of the lie, but a caller
+whose fabricated fields agreed with each other still passed — the root cause was structural,
+not a missing comparison, because nothing outside the document was ever consulted. This fix is
+that: `get_pr_head_ci_status` resolves the PR's live head itself from the forge and reports the
+required workflow's latest attempt on it, so a report's own prose about CI is no longer part of
+the decision at all — see `delivery/forge/port.py` for the "no SHA crosses the port boundary
+inbound" invariant that makes this hold, and ADR-0007 for why this is a second port rather than
+a fifth `OrchestrationPort` operation.
 
-That gap is not the same defect as the one this fix closes. Independent review of PR #19 showed
-`evaluate_gate` never compared the CI section's recorded `sha` against anything — a workflow run
-for a wholly different, or entirely fabricated, commit still satisfied `ci-green-on-head` as long
-as it was recorded `concluded success`. `evaluate_gate` now fails the criterion when that `sha`
-does not match the report's own `**Commit:**` line. That is a same-document consistency check,
-not a reach into the forge — it stops a caller's CI claim from being self-contradictory, it does
-not (and architecturally cannot, from here) prove the claim is true. The forge-reaching version,
-and the pull-request head-SHA field above, remain the same open finding they were before.
+`VerificationInput`'s `workflow_run_id` / `ci_concluded` / `ci_sha` fields and the "CI on the
+head commit" section of the rendered `test-report.md` are kept for human-readable context — an
+author's own account of what they saw — but are decorative as far as this criterion is
+concerned; nothing in `evaluate_gate` reads them. `pr_number` is the one new piece of plumbing
+this fix adds (PRO-34, section 2.6): it travels as its own parameter to `run`/`evaluate_gate`,
+never through `VerificationInput` or the rendered document, precisely so that nothing written
+to disk can stand in for it.
+
+`gates/verification.yaml`'s own `reads: [artifact: pull-request]` for this criterion, flagged
+in an earlier version of this docstring as a contract gap against `templates/pull-request.md`
+carrying no machine-readable head-SHA field, is moot now in the way that matters: this
+criterion no longer reads a head SHA from any artifact at all, machine-readable or not — it
+asks the forge, by PR number, for a SHA it resolves itself.
 
 Depends on the **requirements** stage's `requirements` artifact already being on disk at
 `project_root/.delivery/artifacts/requirements.md` (this stage's declared `inputs`,
@@ -46,6 +55,7 @@ from typing import Any
 
 from delivery import evidence as evidence_mod
 from delivery import stage_runner
+from delivery.forge.port import ForgePort, ForgeUnavailable
 from delivery.orchestration.port import OrchestrationPort
 from delivery.runners import markdown
 from delivery.stage_runner import ArtifactSpec, CriterionVerdict, StageOutcome
@@ -251,8 +261,83 @@ def _fail(cid: str, note: str) -> CriterionVerdict:
     return CriterionVerdict(id=cid, verdict="fail", note=note)
 
 
-def _pass(cid: str, evidence: tuple[str, ...] = ()) -> CriterionVerdict:
-    return CriterionVerdict(id=cid, verdict="pass", evidence=evidence)
+def _blocked(cid: str, note: str) -> CriterionVerdict:
+    return CriterionVerdict(id=cid, verdict="blocked", note=note)
+
+
+def _pass(cid: str, evidence: tuple[str, ...] = (), note: str | None = None) -> CriterionVerdict:
+    return CriterionVerdict(id=cid, verdict="pass", evidence=evidence, note=note)
+
+
+# PRO-34 section 2.9: a workflow run "ran and returned a verdict; the verdict is adverse" —
+# `fail`, kept separate from "ran, produced no usable verdict" (`skipped`/`neutral`, below).
+# Collapsing either set into the other is the exact defect PRO-34's brief calls out, so the
+# membership of each set is the one thing the matching accept/reject test cases exist to pin.
+_ADVERSE_CONCLUSIONS = frozenset({"failure", "cancelled", "timed_out", "startup_failure", "action_required"})
+_NO_VERDICT_CONCLUSIONS = frozenset({"skipped", "neutral"})
+
+
+def _evaluate_ci_green_on_head(forge: ForgePort, pr_number: int | None) -> CriterionVerdict:
+    """PRO-34: ask the forge, by PR number, for the required workflow's latest attempt on the
+    PR's live head — never the report's own prose. See the module docstring for the defect
+    this replaces and `delivery/forge/port.py` for the "no SHA crosses the port boundary
+    inbound" invariant this call relies on.
+
+    Three outcomes, kept deliberately distinct (PRO-34 section 2.7): `fail` only when the
+    forge reports the required workflow *completed* with an adverse conclusion — a real,
+    adverse verdict. Anything short of that — missing PR identity, the forge unavailable, no
+    run yet, a run still queued or in progress, or a run that completed with no pass/fail
+    verdict of its own (`skipped`, `neutral`) — is `blocked`, never `fail` and never `pass`.
+    `pass` only when the live head, the required workflow, and a `completed`/`success`
+    attempt all resolved.
+    """
+    cid = "ci-green-on-head"
+
+    if not isinstance(pr_number, int) or isinstance(pr_number, bool) or pr_number <= 0:
+        return _blocked(
+            cid,
+            f"repository={forge.repository}: no usable pull request number was given to the "
+            f"verification stage (pr_number={pr_number!r}) — nothing to ask the forge about, "
+            "so this cannot be evaluated either way",
+        )
+
+    try:
+        status = forge.get_pr_head_ci_status(pr_number=pr_number)
+    except ForgeUnavailable as exc:
+        return _blocked(
+            cid,
+            f"repository={forge.repository} pr_number={pr_number}: the forge could not answer "
+            f"({exc}) — nothing was established, so this is not evaluated as a pass or a fail",
+        )
+
+    identifiers = (
+        f"repository={forge.repository}",
+        f"pr_number={pr_number}",
+        f"head_sha={status.head_sha}",
+        f"workflow={status.workflow}",
+        f"run_id={status.run_id}",
+        f"run_attempt={status.run_attempt}",
+        f"run_url={status.run_url}",
+    )
+    recorded = " ".join(identifiers)
+
+    if status.status != "completed":
+        return _blocked(cid, f"{recorded}: latest attempt status={status.status!r}, not yet completed")
+    if status.conclusion == "success":
+        return CriterionVerdict(id=cid, verdict="pass", note=recorded)
+    if status.conclusion in _ADVERSE_CONCLUSIONS:
+        return _fail(
+            cid,
+            f"{recorded} conclusion={status.conclusion!r}: the required workflow's latest "
+            "attempt on the live head completed and did not succeed",
+        )
+    # _NO_VERDICT_CONCLUSIONS, or any conclusion this port has never seen before: ran, but
+    # produced nothing this criterion can call a pass or a fail.
+    return _blocked(
+        cid,
+        f"{recorded} conclusion={status.conclusion!r}: the required workflow ran but its "
+        "conclusion is not a pass/fail verdict",
+    )
 
 
 def _table_block(section_text: str) -> str:
@@ -286,9 +371,20 @@ def _declared_acceptance_conditions(requirements_body: str) -> list[str]:
     return seen
 
 
-def evaluate_gate(gate: dict[str, Any], project_root: Path) -> list[CriterionVerdict]:
-    """Each criterion's concrete, decidable half — see the module docstring for what this is
-    not (a live check against the forge, or a real reading of free-text judgement)."""
+def evaluate_gate(
+    gate: dict[str, Any],
+    project_root: Path,
+    *,
+    forge: ForgePort,
+    pr_number: int | None,
+) -> list[CriterionVerdict]:
+    """Each criterion's concrete, decidable half. `ci-green-on-head` is the exception to the
+    module docstring's "structural proxy" description — see there, and `_evaluate_ci_green_on_
+    head`, for why it is a genuine, live check against `forge` rather than a proxy over an
+    artifact. `pr_number` is PRO-34's one new plumbing field (section 2.6): it reaches here as
+    its own parameter, never through `VerificationInput` or anything written to disk, so that
+    a runner-supplied document has no path to standing in for it.
+    """
     requirements_body = (project_root / REQUIREMENTS_REL).read_text(encoding="utf-8")
     test_report_body = (project_root / TEST_REPORT_REL).read_text(encoding="utf-8")
     security_body = (project_root / SECURITY_REVIEW_REL).read_text(encoding="utf-8")
@@ -296,36 +392,7 @@ def evaluate_gate(gate: dict[str, Any], project_root: Path) -> list[CriterionVer
     verdicts: dict[str, CriterionVerdict] = {}
 
     # --- ci-green-on-head -----------------------------------------------------------------
-    # A workflow run is only evidence of *this* change if it ran on the commit this report is
-    # actually about. The render side already computes that comparison ("Matches the head of
-    # the pull request: yes/no") but, until this fix, nothing on the read side checked it —
-    # so a workflow run recorded as `concluded success` passed regardless of which commit it
-    # was actually for, including a fabricated or unrelated one (PR #19 independent review).
-    commit_match = re.search(r"\*\*Commit:\*\*\s*(\S+)", test_report_body)
-    ci_section = markdown.section(test_report_body, "CI on the head commit")
-    run_match = re.search(r"Workflow run:\s*(\S+),\s*concluded\s*(\w+),\s*on\s*(\S+)", ci_section)
-    if not ci_section or not run_match:
-        verdicts["ci-green-on-head"] = _fail(
-            "ci-green-on-head", "no recorded workflow run for the head commit in the test report"
-        )
-    else:
-        run_id, concluded, sha = run_match.group(1), run_match.group(2), run_match.group(3)
-        head_commit = commit_match.group(1) if commit_match else None
-        if concluded.lower() != "success":
-            verdicts["ci-green-on-head"] = _fail(
-                "ci-green-on-head", f"workflow run {run_id} on {sha} concluded {concluded!r}, not success"
-            )
-        elif not head_commit or sha != head_commit:
-            verdicts["ci-green-on-head"] = _fail(
-                "ci-green-on-head",
-                f"workflow run {run_id} concluded success on {sha}, but the test report's own "
-                f"recorded commit is {head_commit!r} — a green run for a different commit is "
-                "not CI green on this change's head",
-            )
-        else:
-            verdicts["ci-green-on-head"] = _pass(
-                "ci-green-on-head", evidence=(f"{TEST_REPORT_REL}#ci-on-the-head-commit",)
-            )
+    verdicts["ci-green-on-head"] = _evaluate_ci_green_on_head(forge, pr_number)
 
     # --- acceptance-conditions-covered -----------------------------------------------------
     declared_acs = _declared_acceptance_conditions(requirements_body)
@@ -403,9 +470,18 @@ def run(
     stage: dict[str, Any],
     gate: dict[str, Any],
     doc: VerificationInput,
+    forge: ForgePort,
+    pr_number: int | None,
     gate_results_dir: Path | None = None,
     actor: dict[str, Any] | None = None,
 ) -> StageOutcome:
+    """`forge` and `pr_number` are PRO-34's addition: the orchestration port's work item
+    carries `work_item` (an id string) exactly as it always has, and `pr_number` is carried
+    alongside it as a sibling parameter — the single integer field PRO-34 section 2.6 adds —
+    rather than folded into `doc`, which is the thing that gets rendered to disk. Keeping it
+    out of `doc` is what keeps it out of `test-report.md`: `evaluate_gate` reaches `pr_number`
+    straight from this call, never by reading anything `produce_artifacts` wrote.
+    """
     return stage_runner.run_stage(
         port=port,
         trail_path=trail_path,
@@ -414,7 +490,7 @@ def run(
         gate=gate,
         human_decision=stage.get("human_decision"),
         produce_artifacts=lambda: produce_artifacts(project_root, doc),
-        evaluate_gate=lambda _artifacts: evaluate_gate(gate, project_root),
+        evaluate_gate=lambda _artifacts: evaluate_gate(gate, project_root, forge=forge, pr_number=pr_number),
         gate_results_dir=gate_results_dir,
         actor=actor,
     )

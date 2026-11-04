@@ -97,6 +97,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tools/test_verification_runner.py
 
+      - name: ci-green-on-head asks the forge by PR number and keeps fail/blocked/pass separate (ADR-0007, PRO-34)
+        if: ${{ !cancelled() }}
+        run: python tools/test_forge_port.py
+
+      - name: The GitHub forge adapter speaks the real REST contract and never takes a caller-supplied SHA (ADR-0007, PRO-34)
+        if: ${{ !cancelled() }}
+        run: python tools/test_github_forge.py
+
       - name: The outcomes stage runner gates on measure completeness and a genuinely generated ledger (PRO-14, S1b)
         if: ${{ !cancelled() }}
         run: python tools/test_outcomes_runner.py
@@ -145,7 +153,8 @@ jobs:
             docs/adr/0003-evidence-trail.md \
             docs/adr/0004-no-hardcoded-identity.md \
             docs/adr/0005-release-decision-is-non-configurable.md \
-            docs/adr/0006-human-decision-points.md
+            docs/adr/0006-human-decision-points.md \
+            docs/adr/0007-forge-port.md
           do
             if [ ! -f "$adr" ]; then
               echo "missing ADR: $adr"

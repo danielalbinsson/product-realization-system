@@ -53,6 +53,8 @@ ALLOWED_FILES = {
     "tools/test_implementation_runner.py",
     "tools/test_verification_runner.py",
     "tools/test_outcomes_runner.py",
+    "tools/test_forge_port.py",
+    "tools/test_github_forge.py",
     "tools/check_containment.py",
     "tools/test_containment.py",
     "tools/test_containment_bypass.py",
