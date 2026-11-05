@@ -23,6 +23,14 @@ Same `doc` -> identical rendered bodies -> identical digest -> identical request
 `open_human_decision`'s own retry fast path (`delivery/orchestration/port.py`) resolves to the
 one decision already recorded, so asking again with nothing changed does not put a second card
 in front of the human. A changed requirement or measure changes the digest, which is a decision
+
+`run`'s `commit` parameter (S2 continued, PRO-38) is unrelated to `request_key`: it is the
+candidate commit this work item's whole lifecycle run is for — the caller's assertion, carried
+unchanged across all seven stages (`docs/adr/0008-candidate-commit-identity.md`) — not a second
+identity for this stage's own decision. `requirements` runs before any code exists, same as
+`discovery`, so it has nothing of its own to derive a commit from; it stamps the caller's
+assertion anyway so `release`'s `prior-gates-passed-on-commit` has this stage's `gate.evaluated`
+event to check.
 of its own and must be answered again even though the prompt's wording never changes
 (`tools/test_requirements_runner.py` proves both directions directly against the port, the same
 way `tools/test_decision_request_key.py` proves the general contract).
@@ -269,9 +277,12 @@ def run(
     stage: dict[str, Any],
     gate: dict[str, Any],
     doc: RequirementsInput,
+    commit: str,
     gate_results_dir: Path | None = None,
     actor: dict[str, Any] | None = None,
 ) -> StageOutcome:
+    """`commit` is the module docstring's candidate commit — required, not defaulted, and not
+    to be confused with `request_key`'s digest-of-artifacts shape (see the module docstring)."""
     decision = DecisionRequest(
         request_key=request_key(doc),
         prompt=f"Approve the requirements and success measures for {doc.short_name!r}?",
@@ -293,4 +304,5 @@ def run(
         decision=decision,
         gate_results_dir=gate_results_dir,
         actor=actor,
+        commit=commit,
     )

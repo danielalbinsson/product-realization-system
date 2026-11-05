@@ -115,12 +115,12 @@ def _good_input(acs: tuple[str, ...] = ("AC-1", "AC-2")) -> runner.VerificationI
     )
     return runner.VerificationInput(
         change="invoice lookup",
-        commit="abc123",
+        commit="abc1234567890abc1234567890abc1234567890",
         pull_request_id="#42",
         test_plan="Unit and integration tests against the queue consumer.",
         workflow_run_id="41000000000",
         ci_concluded="success",
-        ci_sha="abc123",
+        ci_sha="abc1234567890abc1234567890abc1234567890",
         coverage=coverage,
         uncovered_notes="None.",
         defects=(),

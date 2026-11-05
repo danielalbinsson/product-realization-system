@@ -9,27 +9,27 @@ gate: decision-record
 
 ## Approach
 
-A queue decouples intake from processing so bursts are absorbed rather than timed out; the consumer writes to a small search index support queries directly.
+Consume the queue and index results asynchronously.
 
 ## Changes
 
 | # | Change | Paths it may touch | Satisfies | Depends on |
 |---|---|---|---|---|
-| 1 | Add the queue consumer and search index | src/queue/**; src/search/** | R1, R2 | — |
+| 1 | Add the queue consumer and index writer | src/queue/** | R1 | — |
 
 ## Sequence
 
-Single change; no ordering constraint against other work.
+Ship the consumer and index together; backfill once both are live.
 
 ## Risks
 
 | Risk | First visible as | Response |
 |---|---|---|
-| Queue backlog grows unbounded under sustained load | consumer lag metric rising | add backpressure and alert on lag |
+| backlog growth under sustained load | queue depth alert | scale consumers horizontally |
 
 ## Rollback
 
-Disable the consumer and fall back to the existing spreadsheet; the queue itself is additive.
+Disable the consumer; fall back to the spreadsheet until re-enabled.
 
 ## Out of plan
 

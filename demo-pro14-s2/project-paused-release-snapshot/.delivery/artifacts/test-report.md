@@ -7,24 +7,24 @@ gate: verification
 
 # Test report: invoice lookup
 
-- **Commit:** a1b2c3d4e5f60718293a4b5c6d7e8f9012345678
+- **Commit:** f7a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1
 - **Pull request:** #42
 
 ## The plan behind this report
 
-Unit and integration tests against the queue consumer and the search index.
+Unit and integration tests against the queue consumer and index writer.
 
 ## CI on the head commit
 
-- Workflow run: 41000000001, concluded success, on a1b2c3d4e5f60718293a4b5c6d7e8f9012345678
+- Workflow run: 99000000001, concluded success, on f7a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1
 - Matches the head of the pull request: yes
 
 ## Acceptance condition coverage
 
 | AC | Requirement | Test | Asserts it? | Result |
 |---|---|---|---|---|
-| AC-1 | R1 | test_search_p95_latency | Yes | pass |
-| AC-2 | R2 | test_search_reflects_recent_lookups | Yes | pass |
+| AC-1 | R1 | test_lookup_by_order_id_latency | Yes | pass |
+| AC-2 | R2 | test_lookup_by_email_latency | Yes | pass |
 
 **Coverage:** 2 of 2 acceptance conditions — threshold
 `acceptance_condition_coverage` is 1.0 for this project.
@@ -41,4 +41,4 @@ None.
 
 ## What this report does not establish
 
-Load and concurrency beyond the simulated burst were not exercised.
+Load and concurrency were not exercised beyond the committed test plan.

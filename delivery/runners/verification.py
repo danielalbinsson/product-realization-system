@@ -481,6 +481,15 @@ def run(
     rather than folded into `doc`, which is the thing that gets rendered to disk. Keeping it
     out of `doc` is what keeps it out of `test-report.md`: `evaluate_gate` reaches `pr_number`
     straight from this call, never by reading anything `produce_artifacts` wrote.
+
+    `doc.commit` is now forwarded to `stage_runner.run_stage` (S2 continued, PRO-38) — it
+    already existed on `VerificationInput` as the commit this report's CI section is about, but
+    until this fix nothing passed it on to the trail's `gate.evaluated` event, which is the one
+    thing `release`'s `prior-gates-passed-on-commit` actually reads
+    (`docs/adr/0008-candidate-commit-identity.md`). `doc.commit` must be the same candidate
+    commit the caller has already threaded through the other four runners for this work item —
+    this module does not check that itself; a mismatch here is exactly what `prior-gates-
+    passed-on-commit` exists to catch downstream, at `release`.
     """
     return stage_runner.run_stage(
         port=port,
@@ -493,4 +502,5 @@ def run(
         evaluate_gate=lambda _artifacts: evaluate_gate(gate, project_root, forge=forge, pr_number=pr_number),
         gate_results_dir=gate_results_dir,
         actor=actor,
+        commit=doc.commit,
     )

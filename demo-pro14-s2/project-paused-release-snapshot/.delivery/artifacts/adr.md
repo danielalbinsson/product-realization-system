@@ -5,24 +5,24 @@ role: architect
 gate: decision-record
 ---
 
-# ADR-0001 — Use a queue between intake and processing
+# ADR-0001 — Add a queue consumer and search index
 
 - **Status:** accepted
 - **Date:** 2026-11-05
-- **Decides:** R1, R2
+- **Decides:** How invoice lookups are served under burst load.
 
 ## Context
 
-Invoice lookup requests arrive in bursts that overload synchronous processing, and the existing spreadsheet is not queryable at the volume support now handles.
+Support cannot locate invoices quickly against the shared spreadsheet.
 
 ## Decision
 
-We will queue invoice lookup requests and process them asynchronously, with results written to a searchable index support queries directly.
+Add an async queue consumer and a search index fed from it.
 
 ## Consequences
 
-Adds the operational complexity of a queue and a consumer process; lookups become eventually consistent rather than immediate, which AC-2 bounds at 5 minutes.
+Lookups are fast; eventual consistency is introduced between write and searchability.
 
 ## Alternatives rejected
 
-- **Synchronous lookup against a new index** — attractive because simpler to reason about and nothing to operate asynchronously. Rejected because cannot absorb the existing burst pattern without requests timing out, which is the condition discovery measured
+- **Scale the database** — attractive because no new moving parts. Rejected because cost at this volume, and still synchronous

@@ -11,16 +11,16 @@ gate: definition-of-ready
 
 | id | Requirement | Acceptance condition | Traces to | Priority |
 |---|---|---|---|---|
-| R1 | Support can search invoices by customer or invoice number | AC-1: a search over 10k invoices returns within 1s at the 95th percentile | C1 | must |
-| R2 | Search results reflect lookups processed within the last 5 minutes | AC-2: a lookup processed more than 5 minutes ago always appears in search results | A1 | must |
+| R1 | Support can look up an invoice by order id in under 1s | AC-1: a search returns within 1s | C1 | must |
+| R2 | Support can look up an invoice by customer email in under 2s | AC-2: a search returns within 2s | C1 | must |
 
 ## Out of scope
 
-The support-facing UI redesign is not in scope; tracked as a separate plan entry. Bulk export of lookup history is not in scope for this iteration.
+Bulk export is not covered.
 
 ## Constraints
 
-Must not change the invoice API's external contract.
+Must work within existing infra; no new managed services.
 
 ## Open questions
 

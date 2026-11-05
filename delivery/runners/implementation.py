@@ -8,6 +8,14 @@ Depends on the **architecture** stage's `plan` artifact already being on disk at
 `project_root/.delivery/artifacts/plan.md` — this stage's declared `inputs` (`lifecycle/
 stages.yaml`). A project running this stage on its own, without architecture, gets a clear
 `FileNotFoundError` rather than a gate that silently has nothing to check the diff against.
+
+`run`'s `commit` parameter (S2 continued, PRO-38) is the candidate commit this work item's whole
+lifecycle run is for — the caller's assertion, carried unchanged across all seven stages
+(`docs/adr/0008-candidate-commit-identity.md`), not derived from `doc.changed_paths` or anything
+else this module reads. `implementation` is the stage where that commit first has real code
+behind it, but it still does not inspect a repository to learn its own SHA — the orchestrator
+driving the lifecycle names it, the same way `release`'s `doc.commit` always has been a caller
+assertion rather than something a stage looks up.
 """
 
 from __future__ import annotations
@@ -212,9 +220,11 @@ def run(
     stage: dict[str, Any],
     gate: dict[str, Any],
     doc: ImplementationInput,
+    commit: str,
     gate_results_dir: Path | None = None,
     actor: dict[str, Any] | None = None,
 ) -> StageOutcome:
+    """`commit` is the module docstring's candidate commit — required, not defaulted."""
     return stage_runner.run_stage(
         port=port,
         trail_path=trail_path,
@@ -226,4 +236,5 @@ def run(
         evaluate_gate=lambda _artifacts: evaluate_gate(gate, project_root),
         gate_results_dir=gate_results_dir,
         actor=actor,
+        commit=commit,
     )

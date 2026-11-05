@@ -361,32 +361,33 @@ def case_end_to_end_pauses_then_resumes_to_approved_and_chains_into_architecture
             why_now="The spreadsheet is near its row limit.",
             recommendation="Proceed to requirements.",
         )
+        chain_commit = "abc1234567890abc1234567890abc1234567890"
         discovery_outcome = discovery_runner.run(
             port=port, trail_path=trail_path, work_item="wi", project_root=root,
             stage=_CORE_STAGES["discovery"],
             gate=effective_gate(_CORE_STAGES["discovery"], None, _GATE_SPECS["evidence-sufficiency"]),
-            doc=discovery_doc, gate_results_dir=gates_dir,
+            doc=discovery_doc, commit=chain_commit, gate_results_dir=gates_dir,
         )
         record(discovery_outcome.status == "exited" and discovery_outcome.outcome == "pass", "discovery exits clean, seeding a real problem-brief.md")
 
         req_doc = _good_input()
         outcome1 = runner.run(
             port=port, trail_path=trail_path, work_item="wi", project_root=root,
-            stage=_STAGE, gate=_GATE, doc=req_doc, gate_results_dir=gates_dir,
+            stage=_STAGE, gate=_GATE, doc=req_doc, commit=chain_commit, gate_results_dir=gates_dir,
         )
         record(outcome1.status == "paused", "fresh requirements call pauses, does not block", outcome1.status)
         record(outcome1.decision_handle.request_key == runner.request_key(req_doc), "the paused handle carries the computed request_key")
 
         outcome_unanswered = runner.run(
             port=port, trail_path=trail_path, work_item="wi", project_root=root,
-            stage=_STAGE, gate=_GATE, doc=req_doc, gate_results_dir=gates_dir,
+            stage=_STAGE, gate=_GATE, doc=req_doc, commit=chain_commit, gate_results_dir=gates_dir,
         )
         record(outcome_unanswered.status == "paused", "resuming before an answer pauses again, does not re-run the work")
 
         port.answer(outcome1.decision_handle.id, "approve", reason="measures look right")
         outcome2 = runner.run(
             port=port, trail_path=trail_path, work_item="wi", project_root=root,
-            stage=_STAGE, gate=_GATE, doc=req_doc, gate_results_dir=gates_dir,
+            stage=_STAGE, gate=_GATE, doc=req_doc, commit=chain_commit, gate_results_dir=gates_dir,
         )
         record(outcome2.status == "exited" and outcome2.outcome == "pass", "resuming with an answer exits the stage", str(outcome2.outcome))
 
@@ -427,6 +428,7 @@ def case_end_to_end_pauses_then_resumes_to_approved_and_chains_into_architecture
             port=port, trail_path=trail_path, work_item="wi", project_root=root,
             stage=_CORE_STAGES["architecture"],
             gate=effective_gate(_CORE_STAGES["architecture"], None, _GATE_SPECS["decision-record"]),
+            commit=chain_commit,
             doc=arch_doc, gate_results_dir=gates_dir,
         )
         record(
@@ -438,6 +440,21 @@ def case_end_to_end_pauses_then_resumes_to_approved_and_chains_into_architecture
         final_lines = trail_path.read_text(encoding="utf-8").splitlines()
         final_problems = evidence_problems(final_lines, str(trail_path), validator)
         record(not final_problems, "the full discovery->requirements->architecture chain is validate.py-clean", "; ".join(final_problems))
+
+        # PRO-38 S2 continued: all three stages were asserted against one candidate commit —
+        # confirm it actually landed on each stage's own gate.evaluated event, not just on the
+        # last one, since `release`'s prior-gates-passed-on-commit reads every prior stage.
+        final_events = [json.loads(line) for line in final_lines if line.strip()]
+        commits_by_stage = {
+            e["stage"]: e.get("commit")
+            for e in final_events
+            if e["type"] == "gate.evaluated" and e["stage"] in ("discovery", "requirements", "architecture")
+        }
+        record(
+            commits_by_stage == {"discovery": chain_commit, "requirements": chain_commit, "architecture": chain_commit},
+            "discovery, requirements and architecture all stamp the same candidate commit",
+            str(commits_by_stage),
+        )
 
 
 CASES = [

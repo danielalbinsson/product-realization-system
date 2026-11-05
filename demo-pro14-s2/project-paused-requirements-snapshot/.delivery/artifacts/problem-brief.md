@@ -9,31 +9,31 @@ gate: evidence-sufficiency
 
 ## The condition
 
-Support spends two days locating invoices, forty times a week.
+Support spends two days locating invoices.
 
 ## Who this affects, and how much
 
-Support team, ~40 requests a week, 2 days median resolution.
+Support team, ~40 requests/week.
 
 ## Claims
 
 | # | Claim | Evidence |
 |---|---|---|
-| C1 | Support resolves ~40 invoice-location requests/week | E1, E2 |
+| C1 | Support resolves ~40 invoice-location requests/week | E1 |
 
 ## Assumptions
 
 | # | Assumption | What would falsify it | Cost to check |
 |---|---|---|---|
-| A1 | Request volume is steady month to month | A sustained spike in tickets next month | 1 day to check against October's export |
+| A1 | Volume is steady | a sustained spike | 1 day |
 
 ## What is already true
 
-Support maintains a shared spreadsheet of recent lookups today; it is not searchable.
+A shared spreadsheet exists.
 
 ## Why now
 
-Nothing forces this quarter, but the spreadsheet is near its row limit.
+The spreadsheet is near its row limit.
 
 ## Recommendation
 

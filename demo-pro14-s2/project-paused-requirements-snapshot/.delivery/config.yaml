@@ -1,5 +1,6 @@
-# PRO-38 S2 demo project — a real on-disk target for the requirements and release stage
-# runners, the two that carry a required human decision. Kept (not a tempfile.TemporaryDirectory())
+# PRO-38 S2 demo project (regenerated, S2 continued, 2026-11-05) — a real on-disk target for
+# all six runner-backed lifecycle stages up to and including release, the one carrying the
+# system's unconditional human decision (ADR-0005). Kept (not a tempfile.TemporaryDirectory())
 # so the board can open it directly. Not a real pilot; see demo-pro14-s2/README.md.
 
 schema_version: 1
@@ -9,8 +10,9 @@ project:
   key: pro38-s2-demo
   name: PRO-38 S2 demo (invoice lookup)
   description: >-
-    Disposable project used to demonstrate the requirements and release stage runners end to
-    end, chained onto the five runners built in PRO-27 and PRO-14 S1b.
+    Disposable project used to demonstrate discovery through release running end to end on one
+    candidate commit (docs/adr/0008-candidate-commit-identity.md), chained onto the five runners
+    built in PRO-27 and PRO-14 S1b.
 
 repository:
   # Not a real repository (ADR-0004): this demo holds itself to the same rule fixtures/ does.

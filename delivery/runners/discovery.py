@@ -4,6 +4,14 @@
 See the package docstring for what `evaluate_gate` here is and is not: a structural proxy for
 the gate's `agent_judgement` criteria, reading the artifacts back from disk rather than from
 the `DiscoveryInput` that produced them.
+
+`run`'s `commit` parameter (S2 continued, PRO-38) is the candidate commit this work item's whole
+lifecycle run is for, asserted by the caller and threaded unchanged into every stage — see
+`docs/adr/0008-candidate-commit-identity.md`. `discovery` runs before any code exists, so it has
+nothing of its own to derive a commit from; it stamps the caller's assertion anyway, the same way
+`release`'s `request_key` has always been the caller's assertion rather than something a stage
+derives, so that `release`'s `prior-gates-passed-on-commit` has something to check this stage's
+`gate.evaluated` event against.
 """
 
 from __future__ import annotations
@@ -251,12 +259,16 @@ def run(
     stage: dict[str, Any],
     gate: dict[str, Any],
     doc: DiscoveryInput,
+    commit: str,
     gate_results_dir: Path | None = None,
     actor: dict[str, Any] | None = None,
 ) -> StageOutcome:
     """Run the `discovery` stage against `project_root`. `stage` is `lifecycle/stages.yaml`'s
     `discovery` entry; `gate` is its **effective** gate (`delivery.stages.effective_gate`,
-    criteria inlined) — same contract `stage_runner.run_stage` takes directly."""
+    criteria inlined) — same contract `stage_runner.run_stage` takes directly.
+
+    `commit` is the module docstring's candidate commit — required, not defaulted, so a caller
+    cannot silently skip provenance for this stage the way an optional parameter would invite."""
     return stage_runner.run_stage(
         port=port,
         trail_path=trail_path,
@@ -268,4 +280,5 @@ def run(
         evaluate_gate=lambda _artifacts: evaluate_gate(gate, project_root),
         gate_results_dir=gate_results_dir,
         actor=actor,
+        commit=commit,
     )

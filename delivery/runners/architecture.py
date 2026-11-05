@@ -3,6 +3,12 @@
 
 See the package docstring for what `evaluate_gate` here is and is not: a structural proxy for
 the gate's `agent_judgement` criteria, reading the artifacts back from disk.
+
+`run`'s `commit` parameter (S2 continued, PRO-38) is the candidate commit this work item's whole
+lifecycle run is for, asserted by the caller and threaded unchanged into every stage — see
+`docs/adr/0008-candidate-commit-identity.md`. `architecture` runs before implementation exists,
+so it has nothing of its own to derive a commit from; it stamps the caller's assertion anyway so
+`release`'s `prior-gates-passed-on-commit` has this stage's `gate.evaluated` event to check.
 """
 
 from __future__ import annotations
@@ -241,9 +247,11 @@ def run(
     stage: dict[str, Any],
     gate: dict[str, Any],
     doc: ArchitectureInput,
+    commit: str,
     gate_results_dir: Path | None = None,
     actor: dict[str, Any] | None = None,
 ) -> StageOutcome:
+    """`commit` is the module docstring's candidate commit — required, not defaulted."""
     return stage_runner.run_stage(
         port=port,
         trail_path=trail_path,
@@ -255,4 +263,5 @@ def run(
         evaluate_gate=lambda _artifacts: evaluate_gate(gate, project_root),
         gate_results_dir=gate_results_dir,
         actor=actor,
+        commit=commit,
     )

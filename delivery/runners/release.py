@@ -66,14 +66,25 @@ at all"). Three ways a prior stage can fail this now, not one:
    version of this failure and the easiest to miss" — or a `gate.evaluated` whose commit was
    never recorded at all, same risk, undetectable until now).
 
-(3) is new, and has a real, immediate consequence worth stating plainly rather than leaving
-implicit: `delivery.stage_runner.run_stage`'s `commit` parameter — the thing that lets a
-`gate.evaluated` event carry this at all — is opt-in per caller (see its docstring), and today
-only this module's own `run()` passes it. None of `discovery`, `requirements`, `architecture`,
-`implementation`, or `verification` stamp `commit` on their `gate.evaluated` events yet, so a
-real project running all seven stages will see this criterion report case (3) for every one of
-them — correctly, not as a false positive — until a follow-up threads `commit` through those
-five runners too. That is the fail-closed trade this change makes deliberately: a prior gate's
+(3) was new as of the board's 2026-11-05 review, and had a real, immediate consequence: at that
+point `discovery`, `requirements`, `architecture`, `implementation` and `verification` stamped no
+`commit` on their `gate.evaluated` events at all, so a real seven-stage project run reported case
+(3) for every one of them — correctly, not as a false positive, per this module's fail-closed
+intent, but leaving the gate permanently red on its own evidence until fixed.
+
+**S2 continued (PRO-38, board direction 2026-11-05): fixed.** All five of those runners now take
+a required `commit` and forward it to `stage_runner.run_stage`, carrying it onto their own
+`gate.evaluated` events the same way this module's `run()` always has. See `docs/adr/
+0008-candidate-commit-identity.md` for what "the candidate commit" means for stages that run
+before any code exists, and for the two tensions that prose raises (pre-implementation stages
+have no SHA of their own; `verification` stamps the commit it read CI on, which may not be the
+exact commit that ships if the merge is not a fast-forward) — resolved there by treating the
+candidate commit as one value the orchestrator asserts and threads unchanged through every stage
+of one work item's run, not something any stage derives. `demo-pro14-s2/` is a real seven-stage
+run against one such candidate commit, with `prior-gates-passed-on-commit` passing because every
+prior stage actually ran on it, not because the criterion was loosened.
+
+That fail-closed trade is still exactly as deliberate as it was before this fix: a prior gate's
 tie to the commit being released going unproven is treated as not having been proven, the same
 way an unreadable trail line is treated as not having been read (`CorruptEvidenceTrail`) rather
 than as "probably fine." The release stage's human decision (`approve-release`) still opens and

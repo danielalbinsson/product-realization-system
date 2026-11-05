@@ -41,7 +41,10 @@ criteria:
       A gate result on the trail refers to a different commit than the one being released,
       or a blocking gate has no `gate.evaluated` event at all for this change. Gates passing
       on an earlier commit of the same branch is the common version of this failure and the
-      easiest to miss.
+      easiest to miss. "The commit being released" is the one candidate commit asserted for
+      this work item's whole run (docs/adr/0008-candidate-commit-identity.md) — every stage,
+      including the ones that run before any code exists, is expected to have been evaluated
+      against that same value, not a stand-in for it.
 
   - id: rollback-path-named
     statement: A rollback path is named.
