@@ -140,7 +140,7 @@ def case_full_coverage_and_complete_checklist_passes_every_criterion() -> None:
         root = Path(tmp)
         _seed_requirements(root)
         runner.produce_artifacts(root, _good_input())
-        verdicts = {v.id: v for v in runner.evaluate_gate(_GATE, root, forge=_good_forge(), pr_number=_PR_NUMBER)}
+        verdicts = {v.id: v for v in runner.evaluate_gate(_GATE, root, forge=_good_forge(), pr_number=_PR_NUMBER, commit=_HEAD_SHA)}
         record(
             all(v.verdict == "pass" for v in verdicts.values()),
             "a fully covered, CI-green, complete-checklist report passes all three criteria",
@@ -148,13 +148,41 @@ def case_full_coverage_and_complete_checklist_passes_every_criterion() -> None:
         )
 
 
+def case_evaluate_gate_fails_ci_green_on_head_when_the_explicit_commit_does_not_match_the_live_head() -> None:
+    """PRO-38 (board review of PR #21): `evaluate_gate`'s own `commit` parameter — not a
+    document field — is what gets checked against the forge-resolved live head. Everything
+    else here is the ordinary good-path fixture; only `commit` is asserted wrong, proving
+    `evaluate_gate` genuinely forwards it to `_evaluate_ci_green_on_head` rather than the
+    wiring being exercised only through a pre-mismatched document."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _seed_requirements(root)
+        runner.produce_artifacts(root, _good_input())
+        wrong_commit = "f" * 40
+        verdicts = {
+            v.id: v
+            for v in runner.evaluate_gate(_GATE, root, forge=_good_forge(), pr_number=_PR_NUMBER, commit=wrong_commit)
+        }
+        record(
+            verdicts["ci-green-on-head"].verdict == "fail",
+            "evaluate_gate fails ci-green-on-head when the commit it is called with does not match the live head",
+            verdicts["ci-green-on-head"].verdict,
+        )
+        record(
+            f"head_sha={_HEAD_SHA}" in (verdicts["ci-green-on-head"].note or ""),
+            "the note records the forge-resolved head the explicit commit was checked against",
+            verdicts["ci-green-on-head"].note,
+        )
+
+
 # PRO-34: `ci-green-on-head` no longer reads anything CI-related from the document at all — the
 # full accept/reject matrix for it (fabricated fields, green-on-the-wrong-commit, queued,
-# adverse conclusions, skipped/neutral, forge unavailable, missing PR identity, success) lives
-# in tools/test_forge_port.py against `_evaluate_ci_green_on_head` directly, including the
-# both-directions fail/blocked checks PRO-34 section 2.7 calls for. What belongs here is proof
-# that `evaluate_gate` actually wires `forge` and `pr_number` through to that function, rather
-# than re-litigating the matrix a second time against a second entry point.
+# adverse conclusions, skipped/neutral, forge unavailable, missing PR identity, candidate/head
+# mismatch, success) lives in tools/test_forge_port.py against `_evaluate_ci_green_on_head`
+# directly, including the both-directions fail/blocked checks PRO-34 section 2.7 (and PRO-38's
+# candidate/head identity check) calls for. What belongs here is proof that `evaluate_gate`
+# actually wires `forge`, `pr_number` and `commit` through to that function, rather than
+# re-litigating the matrix a second time against a second entry point.
 
 
 def case_evaluate_gate_fails_ci_green_on_head_when_the_forge_reports_an_adverse_conclusion() -> None:
@@ -164,7 +192,9 @@ def case_evaluate_gate_fails_ci_green_on_head_when_the_forge_reports_an_adverse_
         runner.produce_artifacts(root, _good_input())
         verdicts = {
             v.id: v
-            for v in runner.evaluate_gate(_GATE, root, forge=_good_forge(conclusion="failure"), pr_number=_PR_NUMBER)
+            for v in runner.evaluate_gate(
+                _GATE, root, forge=_good_forge(conclusion="failure"), pr_number=_PR_NUMBER, commit=_HEAD_SHA
+            )
         }
         record(
             verdicts["ci-green-on-head"].verdict == "fail",
@@ -190,7 +220,7 @@ def case_evaluate_gate_blocks_ci_green_on_head_when_the_forge_is_unavailable() -
         runner.produce_artifacts(root, _good_input())
         forge = FakeForge()
         forge.script_unavailable(_PR_NUMBER, reason="simulated outage")
-        verdicts = {v.id: v for v in runner.evaluate_gate(_GATE, root, forge=forge, pr_number=_PR_NUMBER)}
+        verdicts = {v.id: v for v in runner.evaluate_gate(_GATE, root, forge=forge, pr_number=_PR_NUMBER, commit=_HEAD_SHA)}
         record(
             verdicts["ci-green-on-head"].verdict == "blocked",
             "evaluate_gate blocks ci-green-on-head when the forge cannot answer, not fail and not pass",
@@ -203,7 +233,7 @@ def case_evaluate_gate_blocks_ci_green_on_head_with_no_pr_number() -> None:
         root = Path(tmp)
         _seed_requirements(root)
         runner.produce_artifacts(root, _good_input())
-        verdicts = {v.id: v for v in runner.evaluate_gate(_GATE, root, forge=_good_forge(), pr_number=None)}
+        verdicts = {v.id: v for v in runner.evaluate_gate(_GATE, root, forge=_good_forge(), pr_number=None, commit=_HEAD_SHA)}
         record(
             verdicts["ci-green-on-head"].verdict == "blocked",
             "evaluate_gate blocks ci-green-on-head when no pr_number was given, never pass",
@@ -211,11 +241,16 @@ def case_evaluate_gate_blocks_ci_green_on_head_with_no_pr_number() -> None:
         )
 
 
-def case_evaluate_gate_ignores_fabricated_ci_fields_in_the_document() -> None:
-    """PRO-34's own reproduction of the PR #19 finding: a document claiming a fabricated
-    commit, run id and 'success' conclusion must not influence the verdict at all — the forge
-    the stage was actually given reports no run on its own scripted head, so the only honest
-    verdict is blocked, regardless of what the document says."""
+def case_evaluate_gate_ignores_fabricated_ci_narrative_fields_but_checks_the_explicit_commit() -> None:
+    """PRO-34's own reproduction of the PR #19 finding, updated for PRO-38 (board review of PR
+    #21): `ci_sha`, `workflow_run_id` and `ci_concluded` are the document's own narrative about
+    CI and must not influence the verdict at all — they are never read. `commit`, in contrast,
+    is no longer merely "in the document": `run` forwards `doc.commit` to `evaluate_gate` as
+    its own explicit parameter, the same channel `pr_number` uses (see the module docstring),
+    precisely so it is checked rather than ignored. So a fabricated `commit` here does not get
+    quietly dropped — it gets held to the forge's resolved live head and fails because the two
+    disagree, which is a stronger, more specific result than the old "no run on the live head"
+    `blocked` this case used to assert before that check existed."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         _seed_requirements(root)
@@ -232,15 +267,23 @@ def case_evaluate_gate_ignores_fabricated_ci_fields_in_the_document() -> None:
         runner.produce_artifacts(root, fabricated)
         forge = FakeForge()
         forge.script(_PR_NUMBER, head_sha=_HEAD_SHA, workflow="ci", status=None, conclusion=None)
-        verdicts = {v.id: v for v in runner.evaluate_gate(_GATE, root, forge=forge, pr_number=_PR_NUMBER)}
+        verdicts = {
+            v.id: v
+            for v in runner.evaluate_gate(_GATE, root, forge=forge, pr_number=_PR_NUMBER, commit=fabricated.commit)
+        }
         record(
-            verdicts["ci-green-on-head"].verdict != "pass",
-            "a fabricated, self-consistent document never passes ci-green-on-head",
+            verdicts["ci-green-on-head"].verdict == "fail",
+            "a fabricated commit that does not match the forge-resolved live head fails ci-green-on-head",
             verdicts["ci-green-on-head"].verdict,
         )
         record(
-            "not-a-real-commit" not in (verdicts["ci-green-on-head"].note or ""),
-            "the fabricated fields do not even appear in the recorded verdict",
+            "nonexistent-workflow" not in (verdicts["ci-green-on-head"].note or ""),
+            "the document's own fabricated workflow_run_id does not even appear in the recorded verdict",
+            verdicts["ci-green-on-head"].note,
+        )
+        record(
+            f"head_sha={_HEAD_SHA}" in (verdicts["ci-green-on-head"].note or ""),
+            "the note records the forge-resolved head the fabricated commit was checked against",
             verdicts["ci-green-on-head"].note,
         )
 
@@ -286,7 +329,7 @@ Nothing deliberately excluded.
 """,
             encoding="utf-8",
         )
-        verdicts = {v.id: v for v in runner.evaluate_gate(_GATE, root, forge=_good_forge(), pr_number=_PR_NUMBER)}
+        verdicts = {v.id: v for v in runner.evaluate_gate(_GATE, root, forge=_good_forge(), pr_number=_PR_NUMBER, commit=_HEAD_SHA)}
         record(
             verdicts["security-checklist-complete"].verdict == "fail",
             "a checklist carrying only 1 of the 12 required items fails security-checklist-complete",
@@ -309,7 +352,7 @@ def case_unasserted_acceptance_condition_fails_coverage() -> None:
             for r in doc.coverage
         )
         runner.produce_artifacts(root, runner.VerificationInput(**{**doc.__dict__, "coverage": coverage}))
-        verdicts = {v.id: v for v in runner.evaluate_gate(_GATE, root, forge=_good_forge(), pr_number=_PR_NUMBER)}
+        verdicts = {v.id: v for v in runner.evaluate_gate(_GATE, root, forge=_good_forge(), pr_number=_PR_NUMBER, commit=_HEAD_SHA)}
         record(
             verdicts["acceptance-conditions-covered"].verdict == "fail",
             "an acceptance condition the test report does not claim to assert fails coverage",
@@ -323,7 +366,7 @@ def case_acceptance_condition_missing_from_report_fails_coverage() -> None:
         _seed_requirements(root)
         doc = _good_input()
         runner.produce_artifacts(root, runner.VerificationInput(**{**doc.__dict__, "coverage": doc.coverage[:1]}))
-        verdicts = {v.id: v for v in runner.evaluate_gate(_GATE, root, forge=_good_forge(), pr_number=_PR_NUMBER)}
+        verdicts = {v.id: v for v in runner.evaluate_gate(_GATE, root, forge=_good_forge(), pr_number=_PR_NUMBER, commit=_HEAD_SHA)}
         record(
             verdicts["acceptance-conditions-covered"].verdict == "fail",
             "an acceptance condition absent from the test report entirely fails coverage",
@@ -337,7 +380,7 @@ def case_no_acceptance_conditions_declared_fails_coverage() -> None:
         _seed_requirements(root, acs=())
         doc = _good_input()
         runner.produce_artifacts(root, runner.VerificationInput(**{**doc.__dict__, "coverage": ()}))
-        verdicts = {v.id: v for v in runner.evaluate_gate(_GATE, root, forge=_good_forge(), pr_number=_PR_NUMBER)}
+        verdicts = {v.id: v for v in runner.evaluate_gate(_GATE, root, forge=_good_forge(), pr_number=_PR_NUMBER, commit=_HEAD_SHA)}
         record(
             verdicts["acceptance-conditions-covered"].verdict == "fail",
             "a requirements artifact with no acceptance conditions fails coverage rather than vacuously passing",
@@ -352,7 +395,7 @@ def case_missing_security_verdict_fails_checklist_complete() -> None:
         doc = _good_input()
         trimmed = tuple(v for v in doc.security_verdicts if v.id != "S5")
         runner.produce_artifacts(root, runner.VerificationInput(**{**doc.__dict__, "security_verdicts": trimmed}))
-        verdicts = {v.id: v for v in runner.evaluate_gate(_GATE, root, forge=_good_forge(), pr_number=_PR_NUMBER)}
+        verdicts = {v.id: v for v in runner.evaluate_gate(_GATE, root, forge=_good_forge(), pr_number=_PR_NUMBER, commit=_HEAD_SHA)}
         record(
             verdicts["security-checklist-complete"].verdict == "fail",
             "a checklist item with no verdict fails security-checklist-complete",
@@ -370,7 +413,7 @@ def case_not_applicable_with_no_reason_fails_checklist_complete() -> None:
             for v in doc.security_verdicts
         )
         runner.produce_artifacts(root, runner.VerificationInput(**{**doc.__dict__, "security_verdicts": swapped}))
-        verdicts = {v.id: v for v in runner.evaluate_gate(_GATE, root, forge=_good_forge(), pr_number=_PR_NUMBER)}
+        verdicts = {v.id: v for v in runner.evaluate_gate(_GATE, root, forge=_good_forge(), pr_number=_PR_NUMBER, commit=_HEAD_SHA)}
         record(
             verdicts["security-checklist-complete"].verdict == "fail",
             "'not-applicable' with no reason fails security-checklist-complete",
@@ -388,7 +431,7 @@ def case_not_applicable_with_a_reason_passes_checklist_complete() -> None:
             for v in doc.security_verdicts
         )
         runner.produce_artifacts(root, runner.VerificationInput(**{**doc.__dict__, "security_verdicts": swapped}))
-        verdicts = {v.id: v for v in runner.evaluate_gate(_GATE, root, forge=_good_forge(), pr_number=_PR_NUMBER)}
+        verdicts = {v.id: v for v in runner.evaluate_gate(_GATE, root, forge=_good_forge(), pr_number=_PR_NUMBER, commit=_HEAD_SHA)}
         record(
             verdicts["security-checklist-complete"].verdict == "pass",
             "'not-applicable' with a stated reason is a legitimate, passing verdict",

@@ -24,13 +24,25 @@ the decision at all — see `delivery/forge/port.py` for the "no SHA crosses the
 inbound" invariant that makes this hold, and ADR-0007 for why this is a second port rather than
 a fifth `OrchestrationPort` operation.
 
+**PRO-38 (board review of PR #21): resolving the live head is not the same as verifying the
+candidate commit.** PRO-34 closed the document-fabrication hole above, but left a second,
+narrower one: `get_pr_head_ci_status` resolves and reports on the PR's live head, and nothing
+compared that head to `doc.commit` — the candidate commit this verification is supposedly *for*,
+which `run` separately stamps onto the trail's `gate.evaluated` event. A candidate that had gone
+stale (a rebase or force-push after verification last ran, moving the PR's live head to a
+different commit) or was simply asserted wrong still got a `pass` whenever the PR's *current*
+head happened to be green, with the trail recording that pass against the stale or wrong
+commit — not the one CI actually ran on. `_evaluate_ci_green_on_head` now takes the candidate
+commit as a third explicit parameter, the same channel `pr_number` uses, and fails closed when
+it does not equal the forge-resolved `head_sha` before it ever looks at status or conclusion.
+
 `VerificationInput`'s `workflow_run_id` / `ci_concluded` / `ci_sha` fields and the "CI on the
 head commit" section of the rendered `test-report.md` are kept for human-readable context — an
 author's own account of what they saw — but are decorative as far as this criterion is
 concerned; nothing in `evaluate_gate` reads them. `pr_number` is the one new piece of plumbing
-this fix adds (PRO-34, section 2.6): it travels as its own parameter to `run`/`evaluate_gate`,
-never through `VerificationInput` or the rendered document, precisely so that nothing written
-to disk can stand in for it.
+PRO-34 adds (section 2.6), and `commit` (PRO-38) travels the same way: both reach `run`/
+`evaluate_gate` as their own parameters, never through `VerificationInput`'s rendered document,
+precisely so that nothing written to disk can stand in for either.
 
 `gates/verification.yaml`'s own `reads: [artifact: pull-request]` for this criterion, flagged
 in an earlier version of this docstring as a contract gap against `templates/pull-request.md`
@@ -277,19 +289,43 @@ _ADVERSE_CONCLUSIONS = frozenset({"failure", "cancelled", "timed_out", "startup_
 _NO_VERDICT_CONCLUSIONS = frozenset({"skipped", "neutral"})
 
 
-def _evaluate_ci_green_on_head(forge: ForgePort, pr_number: int | None) -> CriterionVerdict:
+def _evaluate_ci_green_on_head(
+    forge: ForgePort, pr_number: int | None, candidate_commit: str | None
+) -> CriterionVerdict:
     """PRO-34: ask the forge, by PR number, for the required workflow's latest attempt on the
     PR's live head — never the report's own prose. See the module docstring for the defect
     this replaces and `delivery/forge/port.py` for the "no SHA crosses the port boundary
     inbound" invariant this call relies on.
 
-    Three outcomes, kept deliberately distinct (PRO-34 section 2.7): `fail` only when the
-    forge reports the required workflow *completed* with an adverse conclusion — a real,
-    adverse verdict. Anything short of that — missing PR identity, the forge unavailable, no
-    run yet, a run still queued or in progress, or a run that completed with no pass/fail
-    verdict of its own (`skipped`, `neutral`) — is `blocked`, never `fail` and never `pass`.
-    `pass` only when the live head, the required workflow, and a `completed`/`success`
-    attempt all resolved.
+    `candidate_commit` reaches here the same way `pr_number` does (PRO-38, board review of PR
+    #21): as its own explicit parameter, never read from `test-report.md`'s body. It is the
+    candidate commit the caller has already threaded through this work item's other stages
+    (`doc.commit`, forwarded by `verification.run` — ADR-0008). **Before PRO-38's board review
+    this was never compared to anything**: `evaluate_gate` asked the forge about the PR's live
+    head and recorded a verdict, and `verification.run` separately stamped `doc.commit` onto
+    the trail's `gate.evaluated` event, with nothing checking the two names were the same
+    commit. A caller asserting a stale or wrong candidate — a rebase after verification last
+    ran, or a fabrication — got a `pass` on the candidate it named, backed only by CI that ran
+    on some other commit entirely. `prior-gates-passed-on-commit` at `release` then read that
+    recorded `commit` at face value, because nothing upstream of it had ever been wrong before.
+
+    So identity is checked first, ahead of status/conclusion, in the same spirit as the existing
+    `pr_number` guard just below: no usable candidate at all (`None`, empty) is `blocked` — the
+    same "nothing to ask about" shape as no usable `pr_number` — but a candidate that *is*
+    given and does not equal the forge's resolved live head is `fail`, not `blocked`, because it
+    is not an absence of information. The forge answered; its answer is just about a different
+    commit than the one this call claims to be verifying, which is exactly the shape of a stale
+    assertion (a rebase after verification last ran) or a fabricated one, and fails closed
+    rather than evaluating CI for a commit nobody actually ran.
+
+    Outcomes once a usable candidate and PR identity are both in hand, the three from PRO-34
+    section 2.7: `fail` when the live head does not match the candidate, or when it does and
+    the forge reports the required workflow *completed* with an adverse conclusion on it — both
+    real, adverse verdicts. Anything short of that — the forge unavailable, no run yet, a run
+    still queued or in progress, or a run that completed with no pass/fail verdict of its own
+    (`skipped`, `neutral`) — is `blocked`, never `fail` and never `pass`. `pass` only when the
+    live head matches the candidate, the required workflow ran, and its latest attempt is a
+    `completed`/`success`.
     """
     cid = "ci-green-on-head"
 
@@ -314,12 +350,29 @@ def _evaluate_ci_green_on_head(forge: ForgePort, pr_number: int | None) -> Crite
         f"repository={forge.repository}",
         f"pr_number={pr_number}",
         f"head_sha={status.head_sha}",
+        f"candidate_commit={candidate_commit!r}",
         f"workflow={status.workflow}",
         f"run_id={status.run_id}",
         f"run_attempt={status.run_attempt}",
         f"run_url={status.run_url}",
     )
     recorded = " ".join(identifiers)
+
+    if not isinstance(candidate_commit, str) or not candidate_commit.strip():
+        return _blocked(
+            cid,
+            f"{recorded}: no usable candidate commit was given to the verification stage "
+            f"(candidate_commit={candidate_commit!r}) — nothing to check the live head "
+            "against, so this cannot be evaluated either way",
+        )
+
+    if status.head_sha != candidate_commit:
+        return _fail(
+            cid,
+            f"{recorded}: the candidate commit this verification is for does not match the "
+            "forge-resolved live head of the pull request — nothing the forge reports about "
+            "that head establishes anything about the candidate being verified",
+        )
 
     if status.status != "completed":
         return _blocked(cid, f"{recorded}: latest attempt status={status.status!r}, not yet completed")
@@ -377,13 +430,19 @@ def evaluate_gate(
     *,
     forge: ForgePort,
     pr_number: int | None,
+    commit: str,
 ) -> list[CriterionVerdict]:
     """Each criterion's concrete, decidable half. `ci-green-on-head` is the exception to the
     module docstring's "structural proxy" description — see there, and `_evaluate_ci_green_on_
     head`, for why it is a genuine, live check against `forge` rather than a proxy over an
-    artifact. `pr_number` is PRO-34's one new plumbing field (section 2.6): it reaches here as
-    its own parameter, never through `VerificationInput` or anything written to disk, so that
-    a runner-supplied document has no path to standing in for it.
+    artifact. `pr_number` is PRO-34's one plumbing field (section 2.6): it reaches here as its
+    own parameter, never through `VerificationInput` or anything written to disk, so that a
+    runner-supplied document has no path to standing in for it. `commit` (PRO-38, board review
+    of PR #21) reaches here the same way: it is the candidate commit this verification is for
+    — `doc.commit`, the same value `run` forwards to `stage_runner.run_stage` to stamp the
+    trail's `gate.evaluated` event — passed as its own explicit parameter so `_evaluate_ci_
+    green_on_head` can hold the forge-resolved live head to the same identity that ends up
+    recorded as this stage's provenance, rather than the two silently being allowed to diverge.
     """
     requirements_body = (project_root / REQUIREMENTS_REL).read_text(encoding="utf-8")
     test_report_body = (project_root / TEST_REPORT_REL).read_text(encoding="utf-8")
@@ -392,7 +451,7 @@ def evaluate_gate(
     verdicts: dict[str, CriterionVerdict] = {}
 
     # --- ci-green-on-head -----------------------------------------------------------------
-    verdicts["ci-green-on-head"] = _evaluate_ci_green_on_head(forge, pr_number)
+    verdicts["ci-green-on-head"] = _evaluate_ci_green_on_head(forge, pr_number, commit)
 
     # --- acceptance-conditions-covered -----------------------------------------------------
     declared_acs = _declared_acceptance_conditions(requirements_body)
@@ -482,14 +541,22 @@ def run(
     out of `doc` is what keeps it out of `test-report.md`: `evaluate_gate` reaches `pr_number`
     straight from this call, never by reading anything `produce_artifacts` wrote.
 
-    `doc.commit` is now forwarded to `stage_runner.run_stage` (S2 continued, PRO-38) — it
-    already existed on `VerificationInput` as the commit this report's CI section is about, but
-    until this fix nothing passed it on to the trail's `gate.evaluated` event, which is the one
-    thing `release`'s `prior-gates-passed-on-commit` actually reads
-    (`docs/adr/0008-candidate-commit-identity.md`). `doc.commit` must be the same candidate
-    commit the caller has already threaded through the other four runners for this work item —
-    this module does not check that itself; a mismatch here is exactly what `prior-gates-
-    passed-on-commit` exists to catch downstream, at `release`.
+    `doc.commit` is forwarded to `stage_runner.run_stage` (S2 continued, PRO-38) — it already
+    existed on `VerificationInput` as the commit this report's CI section is about, and is
+    stamped onto the trail's `gate.evaluated` event, which is the one thing `release`'s
+    `prior-gates-passed-on-commit` actually reads (`docs/adr/0008-candidate-commit-identity.md`).
+
+    `doc.commit` must be the same candidate commit the caller has already threaded through the
+    other four runners for this work item — this module does not check *that* itself; a
+    mismatch against one of those other stages is exactly what `prior-gates-passed-on-commit`
+    exists to catch downstream, at `release`. But `doc.commit` against *the forge's own
+    resolved live head for `pr_number`* is checked here, not left to be caught downstream
+    (board review of PR #21, same PRO-38 continuation): `evaluate_gate` is handed `doc.commit`
+    as well as `pr_number`, so `_evaluate_ci_green_on_head` can refuse to call a candidate
+    `pass` when the commit this call claims to be verifying is not the commit the forge actually
+    ran CI on. Without that, a caller could assert any `doc.commit` it liked — stale after a
+    rebase, or simply wrong — and get a `pass` backed by CI that never ran on it, with the
+    `gate.evaluated` event recording the asserted commit as if it had.
     """
     return stage_runner.run_stage(
         port=port,
@@ -499,7 +566,9 @@ def run(
         gate=gate,
         human_decision=stage.get("human_decision"),
         produce_artifacts=lambda: produce_artifacts(project_root, doc),
-        evaluate_gate=lambda _artifacts: evaluate_gate(gate, project_root, forge=forge, pr_number=pr_number),
+        evaluate_gate=lambda _artifacts: evaluate_gate(
+            gate, project_root, forge=forge, pr_number=pr_number, commit=doc.commit
+        ),
         gate_results_dir=gate_results_dir,
         actor=actor,
         commit=doc.commit,

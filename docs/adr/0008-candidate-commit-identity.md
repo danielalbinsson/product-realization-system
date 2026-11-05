@@ -1,6 +1,9 @@
 # ADR-0008 — The candidate commit is one value the caller asserts, not something any stage derives
 
-- **Status:** accepted
+- **Status:** accepted — **amended 2026-11-05 (PRO-38, board review of PR #21)**, see
+  *Amendment: `verification` must check its own assertion against the forge*. The amendment
+  closes an enforcement gap in one stage; the decision below — that the candidate commit is a
+  caller-asserted value, not derived — stands unchanged.
 - **Date:** 2026-11-05
 - **Milestone:** M1 (PRO-38, S2 continued)
 
@@ -104,6 +107,51 @@ a commit. Two supported paths exist instead, both achievable without new machine
 - `prior-gates-passed-on-commit`'s strict-equality behaviour is unchanged by this ADR. Nothing
   about the criterion was loosened to make a demo pass; the fix is entirely in getting five more
   runners to supply the provenance the criterion was already, correctly, demanding.
+
+## Amendment: `verification` must check its own assertion against the forge (2026-11-05, board review of PR #21)
+
+**What was wrong.** The decision above says every stage stamps the candidate commit as "one
+value the caller asserts," and that none of the five non-`verification` stages can do better,
+because none of them has any way to check that assertion against anything external —
+`discovery`, `requirements` and `architecture` run before code exists, and `implementation` has
+no forge call of its own. `verification` is different: it already asks the forge, by PR number,
+for the PR's live head (`gates/verification.yaml`'s `ci-green-on-head`). PR #21 as first written
+did not use that fact — it called the forge to decide whether CI was green, and separately
+stamped `doc.commit` onto the trail as the candidate, and never compared the two. The board's
+independent reproduction: a seven-stage run where every stage, `verification` included, asserts
+candidate commit B, while the forge's actual live head is a different commit, A. `verification`
+recorded `pass`/B anyway — true to the letter of "the caller asserts it," but false to the fact
+that this was the one stage with an independent way to know better and did not use it. `release`'s
+`prior-gates-passed-on-commit` then read that recorded `pass`/B at face value, because nothing
+upstream of it had ever lied before.
+
+**Why this is an amendment, not a reversal.** The decision that the candidate commit is a
+caller-asserted value, threaded unchanged through every stage, still holds — `discovery` through
+`implementation` still have no way to check it and still don't try. What changes is narrower:
+`verification` already holds a second, independent source of truth about one specific commit (the
+forge's live head) every time it runs, and from here on it is obligated to use it, because
+not using it means its own CI check is answering a question about a commit it was never asked
+to verify against the commit the trail says it did verify.
+
+**The fix.** `delivery.runners.verification._evaluate_ci_green_on_head` takes the candidate
+commit as a third explicit parameter — reaching it the same way `pr_number` already does, never
+through `VerificationInput` or the rendered document — and checks it against the forge-resolved
+`head_sha` before it looks at status or conclusion at all. No candidate given is `blocked` (the
+same "nothing to ask about" shape `pr_number`'s own absence already had); a candidate that
+disagrees with the live head is `fail`, not `blocked`, because the forge did answer — it just
+answered about a different commit than the one this call claims to be verifying. See
+`delivery/runners/verification.py`'s docstring and `gates/verification.yaml`'s `ci-green-on-head`
+`fails_when` prose for the detail; `tools/test_forge_port.py` and
+`tools/test_seven_stage_candidate_commit.py` carry the matching accept/reject cases, the latter
+reproducing the board's exact seven-stage scenario end to end.
+
+**What this does not fix, and does not claim to.** `discovery`, `requirements`, `architecture`
+and `implementation` still cannot be checked against anything external — this amendment does not
+give them one. A caller that asserts a wrong candidate commit to one of those four stages is
+still only caught the way the original ADR always caught it: by a later stage's prior-gate scan
+at `release` noticing the trail disagrees with itself, not by the stage in question knowing
+better. That asymmetry is real, is a property of which stages happen to talk to a forge, and is
+not this amendment's to resolve.
 
 ## Alternatives rejected
 

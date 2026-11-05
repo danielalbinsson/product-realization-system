@@ -9,6 +9,13 @@ one checking the criterion is evaluated against what the forge reports, never ag
 in a document, and that `fail` and `blocked` are never collapsed into each other in either
 direction.
 
+PRO-38 (board review of PR #21) added a second identity dimension on top of PRO-34's: every
+case below now passes a `candidate_commit` alongside `pr_number`, and most of them deliberately
+set it equal to the scripted `head_sha` so the existing status/conclusion matrix is unaffected
+by the new check. The cases that vary `candidate_commit` on purpose — a mismatch against an
+otherwise-green live head, and an absent candidate — live in their own section near the bottom,
+next to the sibling accept case that proves matching identities still pass.
+
 Run: python tools/test_forge_port.py
 """
 
@@ -60,7 +67,7 @@ def case_fabricated_fields_are_never_consulted_never_pass() -> None:
     # forge resolves, and no run of the required workflow exists on it at all — exactly what
     # "not-a-real-commit" / "nonexistent-workflow" would mean if asked of a real forge.
     forge.script(19, head_sha="60dd5e8d7f404ce453cafcc09583a0be4115ed2b", workflow="ci", status=None, conclusion=None)
-    verdict = _evaluate_ci_green_on_head(forge, 19)
+    verdict = _evaluate_ci_green_on_head(forge, 19, "60dd5e8d7f404ce453cafcc09583a0be4115ed2b")
     record(verdict.verdict != "pass", "a fabricated commit/run/conclusion never passes", verdict.verdict)
     record(verdict.verdict == "blocked", "no run of the required workflow on the live head is blocked", verdict.verdict)
 
@@ -82,7 +89,7 @@ def case_green_run_on_an_unrelated_commit_never_passes() -> None:
         status=None,
         conclusion=None,
     )
-    verdict = _evaluate_ci_green_on_head(forge, 19)
+    verdict = _evaluate_ci_green_on_head(forge, 19, "60dd5e8d7f404ce453cafcc09583a0be4115ed2b")
     record(verdict.verdict == "blocked", "a green run that exists only on an unrelated commit is blocked, never pass", verdict.verdict)
     record(verdict.verdict != "pass", "never pass", verdict.verdict)
 
@@ -95,7 +102,7 @@ def case_green_run_on_an_unrelated_commit_never_passes() -> None:
 def case_no_run_on_live_head_is_blocked() -> None:
     forge = FakeForge()
     forge.script(7, head_sha="abc1234", workflow="ci", status=None, conclusion=None)
-    verdict = _evaluate_ci_green_on_head(forge, 7)
+    verdict = _evaluate_ci_green_on_head(forge, 7, "abc1234")
     record(verdict.verdict == "blocked", "no run of the required workflow on the live head is blocked", verdict.verdict)
     _assert_identifiers_recorded(verdict.note or "", pr_number=7, repository=forge.repository, head_sha="abc1234")
 
@@ -103,14 +110,14 @@ def case_no_run_on_live_head_is_blocked() -> None:
 def case_queued_attempt_is_blocked() -> None:
     forge = FakeForge()
     forge.script(7, head_sha="abc1234", workflow="ci", status="queued", conclusion=None, run_id="900", run_attempt=1)
-    verdict = _evaluate_ci_green_on_head(forge, 7)
+    verdict = _evaluate_ci_green_on_head(forge, 7, "abc1234")
     record(verdict.verdict == "blocked", "a queued attempt is blocked, not pass and not fail", verdict.verdict)
 
 
 def case_in_progress_attempt_is_blocked() -> None:
     forge = FakeForge()
     forge.script(7, head_sha="abc1234", workflow="ci", status="in_progress", conclusion=None, run_id="901", run_attempt=1)
-    verdict = _evaluate_ci_green_on_head(forge, 7)
+    verdict = _evaluate_ci_green_on_head(forge, 7, "abc1234")
     record(verdict.verdict == "blocked", "an in-progress attempt is blocked, not pass and not fail", verdict.verdict)
 
 
@@ -134,7 +141,7 @@ def _adverse_case(conclusion: str):
             run_attempt=1,
             run_url="https://example.invalid/actions/runs/41482354644",
         )
-        verdict = _evaluate_ci_green_on_head(forge, 19)
+        verdict = _evaluate_ci_green_on_head(forge, 19, "60dd5e8d7f404ce453cafcc09583a0be4115ed2b")
         record(verdict.verdict == "fail", f"conclusion={conclusion!r} fails ci-green-on-head", verdict.verdict)
         record(verdict.verdict != "blocked", f"conclusion={conclusion!r} is not collapsed into blocked", verdict.verdict)
         record(verdict.verdict != "pass", f"conclusion={conclusion!r} is not collapsed into pass", verdict.verdict)
@@ -163,7 +170,7 @@ def _no_verdict_case(conclusion: str):
     def case() -> None:
         forge = FakeForge()
         forge.script(3, head_sha="def5678", workflow="ci", status="completed", conclusion=conclusion, run_id="5", run_attempt=1)
-        verdict = _evaluate_ci_green_on_head(forge, 3)
+        verdict = _evaluate_ci_green_on_head(forge, 3, "def5678")
         record(verdict.verdict == "blocked", f"conclusion={conclusion!r} (ran, no verdict) is blocked", verdict.verdict)
         record(verdict.verdict != "fail", f"conclusion={conclusion!r} is not collapsed into fail", verdict.verdict)
 
@@ -183,7 +190,7 @@ case_conclusion_neutral_is_blocked = _no_verdict_case("neutral")
 def case_forge_unavailable_is_blocked() -> None:
     forge = FakeForge()
     forge.script_unavailable(19, reason="GET /repos/.../pulls/19 -> HTTP 503")
-    verdict = _evaluate_ci_green_on_head(forge, 19)
+    verdict = _evaluate_ci_green_on_head(forge, 19, "60dd5e8d7f404ce453cafcc09583a0be4115ed2b")
     record(verdict.verdict == "blocked", "a forge that cannot answer is blocked", verdict.verdict)
     record(verdict.verdict != "fail", "unavailable is not collapsed into fail", verdict.verdict)
     record(verdict.verdict != "pass", "unavailable is never pass", verdict.verdict)
@@ -196,7 +203,7 @@ def case_forge_unavailable_is_blocked() -> None:
 
 def case_pr_identity_absent_is_blocked() -> None:
     forge = FakeForge()
-    verdict = _evaluate_ci_green_on_head(forge, None)
+    verdict = _evaluate_ci_green_on_head(forge, None, "60dd5e8d7f404ce453cafcc09583a0be4115ed2b")
     record(verdict.verdict == "blocked", "no pr_number at all is blocked", verdict.verdict)
     record(verdict.verdict != "pass", "absent identity is never pass", verdict.verdict)
 
@@ -204,7 +211,7 @@ def case_pr_identity_absent_is_blocked() -> None:
 def case_pr_identity_unparseable_is_blocked() -> None:
     forge = FakeForge()
     for bad in ("nineteen", "19.5", -1, 0, True):
-        verdict = _evaluate_ci_green_on_head(forge, bad)  # type: ignore[arg-type]
+        verdict = _evaluate_ci_green_on_head(forge, bad, "60dd5e8d7f404ce453cafcc09583a0be4115ed2b")  # type: ignore[arg-type]
         record(verdict.verdict == "blocked", f"unparseable pr identity {bad!r} is blocked", verdict.verdict)
         record(verdict.verdict != "pass", f"unparseable pr identity {bad!r} is never pass", verdict.verdict)
 
@@ -227,7 +234,7 @@ def case_success_on_the_live_head_passes() -> None:
         run_attempt=1,
         run_url="https://example.invalid/actions/runs/41482354644",
     )
-    verdict = _evaluate_ci_green_on_head(forge, 19)
+    verdict = _evaluate_ci_green_on_head(forge, 19, "60dd5e8d7f404ce453cafcc09583a0be4115ed2b")
     record(verdict.verdict == "pass", "a success completed attempt on the live head passes", verdict.verdict)
     _assert_identifiers_recorded(
         verdict.note or "", pr_number=19, repository=forge.repository, head_sha="60dd5e8d7f404ce453cafcc09583a0be4115ed2b"
@@ -235,6 +242,52 @@ def case_success_on_the_live_head_passes() -> None:
     record("run_id=41482354644" in (verdict.note or ""), "note records run_id", verdict.note)
     record("run_attempt=1" in (verdict.note or ""), "note records run_attempt", verdict.note)
     record("run_url=" in (verdict.note or ""), "note records run_url", verdict.note)
+
+
+# ---------------------------------------------------------------------------
+# Case: PRO-38 (board review of PR #21) — the candidate commit this call claims to verify does
+# not match the forge-resolved live head, even though CI on that live head is genuinely green.
+# This is the exact reproduction the board gave: "all stages asserting B while the forge
+# reports head A" — modelled here directly at the unit the criterion is decided in, not just
+# at the end-to-end level. Must fail, never block and never pass: the forge answered, it just
+# answered about a different commit than the one being verified.
+# ---------------------------------------------------------------------------
+
+
+def case_candidate_commit_mismatching_the_live_head_fails_even_when_ci_is_green() -> None:
+    forge = FakeForge(repository="fake-owner/fake-repo")
+    forge.script(
+        19,
+        head_sha="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",  # the forge's real, live head: "A"
+        workflow="ci",
+        status="completed",
+        conclusion="success",
+        run_id="41482354644",
+        run_attempt=1,
+        run_url="https://example.invalid/actions/runs/41482354644",
+    )
+    verdict = _evaluate_ci_green_on_head(forge, 19, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")  # asserted candidate: "B"
+    record(verdict.verdict == "fail", "a candidate that does not match the live head fails, even though CI on the live head is green", verdict.verdict)
+    record(verdict.verdict != "blocked", "a resolved mismatch is not collapsed into blocked — the forge did answer", verdict.verdict)
+    record(verdict.verdict != "pass", "a candidate/head mismatch is never a pass", verdict.verdict)
+    note = verdict.note or ""
+    record("head_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" in note, "the note records the forge-resolved head", note)
+    record("candidate_commit='bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'" in note, "the note records the mismatched candidate", note)
+
+
+def case_candidate_commit_absent_is_blocked() -> None:
+    """Symmetric with `case_pr_identity_absent_is_blocked`: nothing to check the live head
+    against is "nothing established", not a confirmed mismatch."""
+    forge = FakeForge(repository="fake-owner/fake-repo")
+    forge.script(
+        19, head_sha="60dd5e8d7f404ce453cafcc09583a0be4115ed2b", workflow="ci",
+        status="completed", conclusion="success", run_id="1", run_attempt=1, run_url="https://example.invalid/actions/runs/1",
+    )
+    for bad in (None, "", "   "):
+        verdict = _evaluate_ci_green_on_head(forge, 19, bad)
+        record(verdict.verdict == "blocked", f"no usable candidate commit ({bad!r}) is blocked", verdict.verdict)
+        record(verdict.verdict != "pass", f"an absent candidate ({bad!r}) is never pass", verdict.verdict)
+        record(verdict.verdict != "fail", f"an absent candidate ({bad!r}) is not a confirmed mismatch", verdict.verdict)
 
 
 # ---------------------------------------------------------------------------

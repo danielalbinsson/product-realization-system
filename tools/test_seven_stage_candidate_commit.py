@@ -20,9 +20,27 @@ Deliverable 4 of the continuation asks for both directions proven the way `reque
   also wrote to — proving the failing direction is not an artefact of the seed helper being
   asked to produce a mismatch on request.
 
+Board review of PR #21 found a second, narrower gap in the same area: every stage above asserts
+its candidate commit as a bare value nothing cross-checks against anything live, but
+`verification` *can* be cross-checked — it already asks the forge about the PR's head for
+`ci-green-on-head`. Two more cases close that gap end to end, the same way the two above cover
+`request_key`'s both directions:
+
+- `case_verification_fails_when_the_forge_resolved_head_does_not_match_the_candidate_commit` —
+  every stage, including `verification`, asserts candidate "B", but the forge is scripted to
+  report the PR's live head as a different commit "A" (a rebase or force-push after
+  `verification` was last asked to run). Reproduces the board's exact finding against PR #21:
+  before the fix, `verification` recorded pass/B regardless, and `release` exited pass on
+  evidence that never actually established B as green.
+- `case_verification_passes_when_the_forge_resolved_head_matches_the_candidate_commit` — the
+  sibling accept case: when the forge's live head genuinely is the candidate, the chain still
+  passes end to end.
+
 `tools/test_release_runner.py` keeps its own unit-level accept/reject pairs for
 `prior-gates-passed-on-commit` (missing commit, wrong work item, etc.) against a hand-seeded
-trail — this file does not duplicate those; it proves the two directions end to end instead.
+trail, and `tools/test_forge_port.py` keeps the unit-level matrix for `ci-green-on-head` itself
+(including the candidate/head mismatch, PRO-38) — this file does not duplicate those; it proves
+the directions end to end, against real runner calls, instead.
 
 Run: python tools/test_seven_stage_candidate_commit.py
 """
@@ -86,12 +104,23 @@ def _run_chain(
     forge: FakeForge,
     commit_for: Callable[[str], str],
     work_item: str = _WORK_ITEM,
+    verification_forge_head: str | None = None,
+    expect_verification_outcome: str = "pass",
 ) -> dict[str, object]:
     """Run all seven stages for real, in order, each against `commit_for(stage_id)`. Both
     decision-bearing stages pause then are resumed with `approve` before the chain continues —
     the ordinary path, not the paused snapshot (see `tools/test_release_runner.py` for that
     shape already proven). Returns the final `release` outcome and the trail path for the
     caller to inspect.
+
+    `verification_forge_head`, if given, is what the forge is scripted to report as the PR's
+    live head for the `verification` stage — independently of `commit_for("verification")`,
+    the candidate commit `verification` asserts it is for. Defaults to matching
+    `commit_for("verification")` (the ordinary, honest case). The two are deliberately set
+    apart in `case_verification_fails_when_the_forge_resolved_head_does_not_match_the_
+    candidate_commit` below, to reproduce the board's exact finding against PR #21: a real
+    seven-stage run where every stage asserts candidate commit B while the forge reports the
+    PR's live head as A.
     """
     discovery_doc = discovery_runner.DiscoveryInput(
         short_name="invoice lookup",
@@ -188,8 +217,9 @@ def _run_chain(
         raise AssertionError(f"implementation did not exit clean: {impl_outcome}")
 
     verification_commit = commit_for("verification")
+    resolved_forge_head = verification_commit if verification_forge_head is None else verification_forge_head
     forge.script(
-        _PR_NUMBER, head_sha=verification_commit, workflow="ci", status="completed",
+        _PR_NUMBER, head_sha=resolved_forge_head, workflow="ci", status="completed",
         conclusion="success", run_id="1", run_attempt=1, run_url="https://example.invalid/actions/runs/1",
     )
     verif_doc = verification_runner.VerificationInput(
@@ -213,8 +243,10 @@ def _run_chain(
         stage=_CORE_STAGES["verification"], gate=_gate_for("verification"),
         doc=verif_doc, forge=forge, pr_number=_PR_NUMBER, gate_results_dir=gates_dir,
     )
-    if verif_outcome.status != "exited" or verif_outcome.outcome != "pass":
-        raise AssertionError(f"verification did not exit clean: {verif_outcome}")
+    if verif_outcome.status != "exited" or verif_outcome.outcome != expect_verification_outcome:
+        raise AssertionError(
+            f"verification did not exit with outcome={expect_verification_outcome!r}: {verif_outcome}"
+        )
 
     release_commit = commit_for("release")
     release_doc = release_runner.ReleaseInput(
@@ -334,9 +366,103 @@ def case_seven_stage_chain_with_one_stage_on_a_different_commit_fails_prior_gate
         )
 
 
+def case_verification_fails_when_the_forge_resolved_head_does_not_match_the_candidate_commit() -> None:
+    """Board review of PR #21, reproduced end to end: every stage — including `verification` —
+    asserts the same candidate commit "B", but the forge reports the PR's live head as a
+    different commit "A" (modelling a rebase or force-push after `verification` was last asked
+    to run). Before this fix, `verification` recorded pass/B regardless of what the forge
+    actually resolved, and `release`'s `prior-gates-passed-on-commit` read that recorded pass/B
+    at face value and exited pass too — the exact defect the board found and rejected PR #21
+    for. After the fix, `ci-green-on-head` fails closed on the mismatch, `verification` exits
+    `fail` (not `pass`), and `prior-gates-passed-on-commit` correctly reports `verification` as
+    not having established the commit actually being released."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        trail_path = root / ".delivery/evidence/trail.jsonl"
+        gates_dir = root / ".delivery/artifacts/gates"
+        port = FakeAdapter(trail_path=trail_path, decide=lambda _p, _o: None)
+        forge = FakeForge(repository="fake-owner/fake-repo")
+
+        forge_head = "a" * 40  # the forge's real, live head: "A"
+
+        result = _run_chain(
+            root, port=port, trail_path=trail_path, gates_dir=gates_dir, forge=forge,
+            commit_for=lambda _stage: _CANDIDATE_COMMIT,  # every stage, including verification, asserts "B"
+            work_item="wi-seven-stage-forge-mismatch",
+            verification_forge_head=forge_head,
+            expect_verification_outcome="fail",
+        )
+        outcome = result["release_outcome"]
+        record(
+            outcome.status == "exited",
+            "release still exits (the human decision is independent of the gate verdict)",
+            str(outcome),
+        )
+
+        gate_result = _release_gate_result(trail_path, "wi-seven-stage-forge-mismatch")
+        criteria = {c["id"]: c for c in gate_result["criteria"]}
+        record(
+            criteria["prior-gates-passed-on-commit"]["verdict"] == "fail",
+            "prior-gates-passed-on-commit fails when verification's own CI check never established the candidate as green",
+            criteria["prior-gates-passed-on-commit"],
+        )
+        note = criteria["prior-gates-passed-on-commit"].get("note", "")
+        record("verification" in note, "the failure names verification as the offending stage", note)
+
+        events = [json.loads(line) for line in trail_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        verif_gate_event = next(
+            e
+            for e in events
+            if e["type"] == "gate.evaluated"
+            and e["stage"] == "verification"
+            and e["work_item"] == "wi-seven-stage-forge-mismatch"
+        )
+        record(
+            verif_gate_event["outcome"] == "fail",
+            "verification's own gate.evaluated event records fail, not pass, when the forge-resolved head does not match the candidate",
+            verif_gate_event,
+        )
+
+
+def case_verification_passes_when_the_forge_resolved_head_matches_the_candidate_commit() -> None:
+    """Sibling accept case to the mismatch above, proven explicitly against the forge-identity
+    check rather than only incidentally via the ordinary good-path chain: matching identities
+    must still pass, not just mismatched ones fail."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        trail_path = root / ".delivery/evidence/trail.jsonl"
+        gates_dir = root / ".delivery/artifacts/gates"
+        port = FakeAdapter(trail_path=trail_path, decide=lambda _p, _o: None)
+        forge = FakeForge(repository="fake-owner/fake-repo")
+
+        result = _run_chain(
+            root, port=port, trail_path=trail_path, gates_dir=gates_dir, forge=forge,
+            commit_for=lambda _stage: _CANDIDATE_COMMIT,
+            work_item="wi-seven-stage-forge-match",
+            verification_forge_head=_CANDIDATE_COMMIT,  # the forge's live head genuinely is the candidate
+            expect_verification_outcome="pass",
+        )
+        outcome = result["release_outcome"]
+        record(
+            outcome.status == "exited" and outcome.outcome == "pass",
+            "release exits pass when the forge-resolved head matches the candidate",
+            str(outcome),
+        )
+
+        gate_result = _release_gate_result(trail_path, "wi-seven-stage-forge-match")
+        criteria = {c["id"]: c for c in gate_result["criteria"]}
+        record(
+            criteria["prior-gates-passed-on-commit"]["verdict"] == "pass",
+            "prior-gates-passed-on-commit passes when verification's forge-checked identity genuinely matches the candidate",
+            criteria["prior-gates-passed-on-commit"],
+        )
+
+
 CASES = [
     case_seven_stage_chain_on_one_candidate_commit_passes_prior_gates_passed_on_commit,
     case_seven_stage_chain_with_one_stage_on_a_different_commit_fails_prior_gates_passed_on_commit,
+    case_verification_fails_when_the_forge_resolved_head_does_not_match_the_candidate_commit,
+    case_verification_passes_when_the_forge_resolved_head_matches_the_candidate_commit,
 ]
 
 
