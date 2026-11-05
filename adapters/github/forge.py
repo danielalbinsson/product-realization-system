@@ -4,10 +4,12 @@
    place a head commit enters the system for `ci-green-on-head` — it is read from the forge,
    never accepted as a parameter (`delivery/forge/port.py`'s module docstring).
 2. `GET /repos/{owner}/{repo}/actions/runs?head_sha=<that sha>` -> every workflow run that has
-   ever executed on that exact commit. Filtered to the configured `required_workflow`, then
-   to the one with the highest `run_number` — GitHub does not document run ordering in this
-   listing, and `run_number` is the one monotonically increasing field every run carries, so
-   it is what "latest" means here rather than list order or `created_at` string comparison.
+   ever executed on that exact commit. Filtered to runs whose own `head_sha` actually equals
+   the one just resolved (PRO-38: never assume the query parameter did the filtering — see
+   `_latest_required_run`) and to the configured `required_workflow`, then to the one with the
+   highest `run_number` — GitHub does not document run ordering in this listing, and
+   `run_number` is the one monotonically increasing field every run carries, so it is what
+   "latest" means here rather than list order or `created_at` string comparison.
 
 Both reads are demonstrated under the fine-grained PAT this programme holds (`Actions:
 read-only`, `Contents`/`Pull requests: read-write`) — see PRO-34's brief, section 4. Neither
@@ -105,6 +107,19 @@ class GitHubForge(ForgePort):
         return str(head_sha)
 
     def _latest_required_run(self, head_sha: str) -> dict[str, Any] | None:
+        """The required workflow's highest-`run_number` entry among runs on exactly `head_sha`.
+
+        PRO-38 hardening: the `?head_sha=` query parameter asks GitHub to filter server-side,
+        but this method used to trust that filter completely and match a returned run on
+        workflow name/path alone — never re-checking the run's own `head_sha` against the one
+        it asked for. A run that comes back on a different commit (a stale index, a query bug,
+        a future response shape this adapter has not seen) was treated as if it ran on the live
+        head simply because it was in the list GitHub returned for that query. The `head_sha`
+        equality check below is independent of the query string: it holds even if the server
+        side filter is wrong, absent, or bypassed, which `tools/test_github_forge.py`'s
+        mismatched-head-sha case proves by feeding exactly such a run through and asserting it
+        is excluded despite otherwise matching on workflow and having the highest `run_number`.
+        """
         payload = self._get(
             f"/repos/{self._owner}/{self._repo}/actions/runs?head_sha={head_sha}&per_page=100"
         )
@@ -117,6 +132,7 @@ class GitHubForge(ForgePort):
             run
             for run in runs
             if isinstance(run, dict)
+            and run.get("head_sha") == head_sha
             and (
                 run.get("name") == self._required_workflow
                 or str(run.get("path", "")).endswith(f"/{self._required_workflow}")

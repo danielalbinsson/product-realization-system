@@ -1,11 +1,12 @@
-"""Concrete stage runners (PRO-27, PRO-14 S1b): one `produce_artifacts` + one `evaluate_gate`
-per stage, plumbed into the generic `delivery.stage_runner.run_stage` (PRO-14).
+"""Concrete stage runners (PRO-27, PRO-14 S1b, PRO-38 S2): one `produce_artifacts` + one
+`evaluate_gate` per stage, plumbed into the generic `delivery.stage_runner.run_stage` (PRO-14).
 
 `discovery`, `architecture`, `implementation` (PRO-27, S1a), `verification` and `outcomes`
-(S1b) are the five built here — of the six stages `delivery/stage_runner.py` left for later,
-every one that carries no required human decision (`release` and `requirements` do, and are
-out of scope; `requirements`'s output is a declared *input* to two of these five, and is
-hand-seeded by their test suites until a runner for it exists).
+(S1b) carry no required human decision. `requirements` and `release` (PRO-38, S2) are the two
+that do — the two `delivery/stage_runner.py`'s pause/resume path exists for in the first place.
+All seven of `lifecycle/stages.yaml`'s stages now have a runner here; `requirements`'s output
+(a declared *input* to `architecture`, `verification` and `outcomes`) is produced by a real
+stage run rather than hand-seeded by each of their test suites, as it was before this PR.
 
 `evaluate_gate` in each module is a deterministic structural check, not an agent's judgement:
 every gate these five stages clear declares at least one criterion `method: agent_judgement`

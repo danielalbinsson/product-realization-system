@@ -138,6 +138,7 @@ def case_success_reads_head_then_runs_filtered_by_that_head() -> None:
                     "id": 41482354644,
                     "name": "ci",
                     "path": ".github/workflows/ci.yml",
+                    "head_sha": "60dd5e8d7f404ce453cafcc09583a0be4115ed2b",
                     "status": "completed",
                     "conclusion": "success",
                     "run_attempt": 1,
@@ -163,7 +164,7 @@ def case_success_reads_head_then_runs_filtered_by_that_head() -> None:
 def case_no_matching_workflow_in_the_runs_list_resolves_head_with_no_run() -> None:
     fake = FakeUrlopen()
     fake.script("GET", PULLS_URL, body={"head": {"sha": "60dd5e8d7f404ce453cafcc09583a0be4115ed2b"}})
-    fake.script("GET", RUNS_URL, body={"workflow_runs": [{"id": 1, "name": "lint", "path": ".github/workflows/lint.yml", "status": "completed", "conclusion": "success", "run_number": 1}]})
+    fake.script("GET", RUNS_URL, body={"workflow_runs": [{"id": 1, "name": "lint", "path": ".github/workflows/lint.yml", "head_sha": "60dd5e8d7f404ce453cafcc09583a0be4115ed2b", "status": "completed", "conclusion": "success", "run_number": 1}]})
     forge = _forge(fake)
     status = forge.get_pr_head_ci_status(pr_number=19)
     record(status.head_sha == "60dd5e8d7f404ce453cafcc09583a0be4115ed2b", "head is still resolved")
@@ -179,9 +180,9 @@ def case_multiple_runs_of_the_required_workflow_picks_the_highest_run_number() -
         RUNS_URL,
         body={
             "workflow_runs": [
-                {"id": 1, "name": "ci", "path": ".github/workflows/ci.yml", "status": "completed", "conclusion": "failure", "run_number": 3},
-                {"id": 2, "name": "ci", "path": ".github/workflows/ci.yml", "status": "completed", "conclusion": "success", "run_number": 9},
-                {"id": 3, "name": "ci", "path": ".github/workflows/ci.yml", "status": "queued", "conclusion": None, "run_number": 5},
+                {"id": 1, "name": "ci", "path": ".github/workflows/ci.yml", "head_sha": "60dd5e8d7f404ce453cafcc09583a0be4115ed2b", "status": "completed", "conclusion": "failure", "run_number": 3},
+                {"id": 2, "name": "ci", "path": ".github/workflows/ci.yml", "head_sha": "60dd5e8d7f404ce453cafcc09583a0be4115ed2b", "status": "completed", "conclusion": "success", "run_number": 9},
+                {"id": 3, "name": "ci", "path": ".github/workflows/ci.yml", "head_sha": "60dd5e8d7f404ce453cafcc09583a0be4115ed2b", "status": "queued", "conclusion": None, "run_number": 5},
             ]
         },
     )
@@ -189,6 +190,52 @@ def case_multiple_runs_of_the_required_workflow_picks_the_highest_run_number() -
     status = forge.get_pr_head_ci_status(pr_number=19)
     record(status.run_id == "2", "the highest run_number among matching runs is treated as latest", status.run_id)
     record(status.conclusion == "success", "latest run's own conclusion is used")
+
+
+@with_token
+def case_run_with_mismatched_head_sha_is_excluded_even_with_the_highest_run_number() -> None:
+    """PRO-38 hardening: `_latest_required_run` used to filter the `actions/runs?head_sha=...`
+    response by workflow name/path only, trusting GitHub's own query filter to have excluded
+    everything else. Plants a run that claims the required workflow and the highest
+    `run_number` in the list but carries a *different* `head_sha` than the one just resolved
+    from the PR — exactly what a stale index, a query bug, or a scripted double standing in
+    for the forge without reproducing its filtering would produce. Before the fix this run won
+    `max(..., key=run_number)` outright; the fix must exclude it regardless of its run_number."""
+    fake = FakeUrlopen()
+    fake.script("GET", PULLS_URL, body={"head": {"sha": "60dd5e8d7f404ce453cafcc09583a0be4115ed2b"}})
+    fake.script(
+        "GET",
+        RUNS_URL,
+        body={
+            "workflow_runs": [
+                {
+                    "id": 999,
+                    "name": "ci",
+                    "path": ".github/workflows/ci.yml",
+                    "head_sha": "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+                    "status": "completed",
+                    "conclusion": "success",
+                    "run_number": 99,
+                },
+                {
+                    "id": 1,
+                    "name": "ci",
+                    "path": ".github/workflows/ci.yml",
+                    "head_sha": "60dd5e8d7f404ce453cafcc09583a0be4115ed2b",
+                    "status": "completed",
+                    "conclusion": "success",
+                    "run_number": 1,
+                },
+            ]
+        },
+    )
+    forge = _forge(fake)
+    status = forge.get_pr_head_ci_status(pr_number=19)
+    record(
+        status.run_id == "1",
+        "the mismatched-head run is excluded even though it has the highest run_number",
+        status.run_id,
+    )
 
 
 @with_token

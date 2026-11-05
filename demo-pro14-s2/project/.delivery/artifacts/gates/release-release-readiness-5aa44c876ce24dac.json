@@ -1,0 +1,38 @@
+{
+  "at": "2026-11-05T12:42:14Z",
+  "blocking": true,
+  "criteria": [
+    {
+      "evidence": [
+        ".delivery/artifacts/release-note.md#gate-results-on-this-commit"
+      ],
+      "id": "prior-gates-passed-on-commit",
+      "verdict": "pass"
+    },
+    {
+      "evidence": [
+        ".delivery/artifacts/release-note.md#rollback"
+      ],
+      "id": "rollback-path-named",
+      "verdict": "pass"
+    },
+    {
+      "evidence": [
+        ".delivery/artifacts/security-review.md#findings"
+      ],
+      "id": "open-security-findings-within-limit",
+      "verdict": "pass"
+    },
+    {
+      "evidence": [
+        ".delivery/artifacts/release-note.md#what-changed-for-users"
+      ],
+      "id": "release-note-states-user-visible-change",
+      "verdict": "pass"
+    }
+  ],
+  "gate": "release-readiness",
+  "outcome": "pass",
+  "schema_version": 1,
+  "stage": "release"
+}
