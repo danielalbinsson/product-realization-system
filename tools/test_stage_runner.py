@@ -480,6 +480,86 @@ def case_requirements_stage_pauses_then_resumes_to_approved() -> None:
         )
 
 
+def case_resuming_with_a_different_request_key_is_refused_not_silently_resolved() -> None:
+    """Board review of PR #20 (2026-11-05): the generic mechanism behind both decision-bearing
+    stages. `classify_stage` finds a pending decision by (stage, work_item) alone, with no
+    notion of *which attempt* — correct as long as only one attempt is ever in flight, wrong the
+    moment a resuming call is for a different candidate than the one still pending. Proven here
+    directly against `run_stage`, independent of either runner, so the guard is known to be a
+    property of the generic machinery and not an accident of how `release.py`/`requirements.py`
+    happen to call it."""
+    with tempfile.TemporaryDirectory() as tmp_s:
+        tmp = Path(tmp_s)
+        trail_path = _new_trail(tmp)
+        port = FakeAdapter(trail_path=trail_path, decide=lambda _p, _o: None)
+        gate = _gate_for("requirements")
+        ids = _criterion_ids(gate)
+
+        outcome1 = runner.run_stage(
+            port=port,
+            trail_path=trail_path,
+            work_item="wi-mismatch",
+            stage_id="requirements",
+            gate=gate,
+            human_decision=_CORE_STAGES["requirements"]["human_decision"],
+            produce_artifacts=_produce_requirements_artifacts,
+            evaluate_gate=lambda artifacts: _all_pass(ids),
+            decision=_requirements_decision("approve-measures:digest-v1"),
+            gate_results_dir=tmp / "gates",
+        )
+        record(outcome1.status == "paused", "fresh call with digest-v1 pauses", outcome1.status)
+
+        # The artifacts changed underneath the pending decision (a new digest), and a caller
+        # resumes naming the *new* attempt's key while the old one is still unanswered.
+        raised = False
+        try:
+            runner.run_stage(
+                port=port,
+                trail_path=trail_path,
+                work_item="wi-mismatch",
+                stage_id="requirements",
+                gate=gate,
+                human_decision=_CORE_STAGES["requirements"]["human_decision"],
+                produce_artifacts=lambda: (_ for _ in ()).throw(AssertionError("must not re-run while resolving a mismatch")),
+                evaluate_gate=lambda artifacts: _all_pass(ids),
+                decision=_requirements_decision("approve-measures:digest-v2"),
+                gate_results_dir=tmp / "gates",
+            )
+        except runner.StageBlockedOnCandidateMismatch as exc:
+            raised = True
+            record(
+                "digest-v1" in str(exc) and "digest-v2" in str(exc),
+                "the error names both the pending key and the one just asked for",
+                str(exc),
+            )
+        record(raised, "a resume naming a different request_key is refused rather than resolved against the pending one")
+
+        events_after_mismatch = [e["type"] for e in _trail_events(trail_path)]
+        record(
+            events_after_mismatch == ["stage.entered", "artifact.produced", "artifact.produced", "gate.evaluated", "human.decision_requested"],
+            "the refused mismatch records nothing new",
+            str(events_after_mismatch),
+        )
+
+        # The pending (digest-v1) decision is still answerable normally: the guard rejects the
+        # wrong candidate, not every resume.
+        port.answer(outcome1.decision_handle.id, "approve", reason="measures look right")
+        outcome2 = runner.run_stage(
+            port=port,
+            trail_path=trail_path,
+            work_item="wi-mismatch",
+            stage_id="requirements",
+            gate=gate,
+            human_decision=_CORE_STAGES["requirements"]["human_decision"],
+            produce_artifacts=lambda: (_ for _ in ()).throw(AssertionError("must not re-run on an answered resume")),
+            evaluate_gate=lambda artifacts: _all_pass(ids),
+            decision=_requirements_decision("approve-measures:digest-v1"),
+            gate_results_dir=tmp / "gates",
+        )
+        record(outcome2.status == "exited" and outcome2.outcome == "pass", "resuming with the matching key still exits normally", str(outcome2.outcome))
+        _assert_trail_valid(trail_path, "requirements/mismatch-then-matched")
+
+
 def case_requirements_stage_rejected_records_rework_and_fails() -> None:
     with tempfile.TemporaryDirectory() as tmp_s:
         tmp = Path(tmp_s)
@@ -743,6 +823,7 @@ CASES = [
     case_two_successive_gate_evaluations_both_remain_recoverable,
     case_fixed_filename_would_have_destroyed_the_first_evaluation,
     case_requirements_stage_pauses_then_resumes_to_approved,
+    case_resuming_with_a_different_request_key_is_refused_not_silently_resolved,
     case_requirements_stage_rejected_records_rework_and_fails,
     case_paused_on_other_is_refused_not_resumed,
     case_corrupt_trail_propagates_uncaught_from_run_stage,

@@ -3,11 +3,9 @@
 `delivery/stage_runner.py` and `gates/verification.yaml`.
 
 Same discipline as `tools/test_implementation_runner.py`: accept and reject cases both, one
-pair per criterion. `requirements.md` is hand-seeded rather than produced by a runner — no
-`requirements` runner exists yet (it carries a required human decision and is out of scope for
-this slice) — in the same shape `test_implementation_runner.py` seeds `plan.md` from a real
-`architecture` run, except there is no stage to call, so the fixture is written directly in the
-template's own shape.
+pair per criterion. `requirements.md` is produced by the real `requirements` stage runner
+(PRO-38, S2) via `_seed_requirements` below, rather than hand-written — the hand-seeded
+fixture this file used before that runner existed is retired.
 
 Run: python tools/test_verification_runner.py
 """
@@ -27,7 +25,9 @@ import yaml  # noqa: E402
 
 from adapters.fake.adapter import FakeAdapter  # noqa: E402
 from adapters.fake.forge import FakeForge  # noqa: E402
+from delivery.runners import requirements as requirements_runner  # noqa: E402
 from delivery.runners import verification as runner  # noqa: E402
+from delivery.runners.discovery import PROBLEM_BRIEF_REL  # noqa: E402
 from delivery.stages import effective_gate  # noqa: E402
 from validate import evidence_problems, gate_result_problems, gate_specs_by_id, load_schema  # noqa: E402
 
@@ -73,39 +73,36 @@ _GATE = effective_gate(_STAGE, None, _GATE_SPECS[_STAGE["gate"]["id"]])
 
 
 def _seed_requirements(root: Path, *, acs: tuple[str, ...] = ("AC-1", "AC-2")) -> None:
-    """A real `requirements.md`, hand-written in the template's own shape (no runner exists
-    yet to produce it — see the module docstring)."""
-    rows = "\n".join(f"| R{n} | Requirement {n} | {ac}: something observable | C1 | must |" for n, ac in enumerate(acs, 1))
-    body = f"""---
-artifact: requirements
-stage: requirements
-role: product-analyst
-gate: definition-of-ready
----
-
-# Requirements: invoice lookup
-
-## Requirements
-
-| id | Requirement | Acceptance condition | Traces to | Priority |
-|---|---|---|---|---|
-{rows}
-
-## Out of scope
-
-Nothing.
-
-## Constraints
-
-None.
-
-## Open questions
-
-None.
-"""
-    path = root / runner.REQUIREMENTS_REL
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(body, encoding="utf-8")
+    """A real `requirements.md`, produced by `delivery.runners.requirements.produce_artifacts`
+    (PRO-38) rather than hand-written — see the module docstring. `requirements.py`'s own
+    declared input (`problem-brief.md`) is seeded minimally first."""
+    problem_brief_path = root / PROBLEM_BRIEF_REL
+    problem_brief_path.parent.mkdir(parents=True, exist_ok=True)
+    if not problem_brief_path.exists():
+        problem_brief_path.write_text("# Problem brief: invoice lookup\n", encoding="utf-8")
+    requirements = tuple(
+        requirements_runner.RequirementRow(
+            id=f"R{n}", requirement=f"Requirement {n}", acceptance_condition=f"{ac}: something observable",
+            traces_to="C1", priority="must",
+        )
+        for n, ac in enumerate(acs, 1)
+    )
+    doc = requirements_runner.RequirementsInput(
+        short_name="invoice lookup",
+        requirements=requirements,
+        out_of_scope="Nothing.",
+        constraints="None.",
+        open_questions="None.",
+        measures=(
+            requirements_runner.MeasureRow(
+                id="M1", measure="placeholder", source="dashboard", baseline="0", direction="increase",
+                target="1", by_when="2026-12-01",
+            ),
+        ),
+        how_each_measure_could_mislead="n/a",
+        what_we_are_not_measuring="n/a",
+    )
+    requirements_runner.produce_artifacts(root, doc)
 
 
 def _good_input(acs: tuple[str, ...] = ("AC-1", "AC-2")) -> runner.VerificationInput:

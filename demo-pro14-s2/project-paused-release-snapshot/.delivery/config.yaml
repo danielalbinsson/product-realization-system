@@ -1,0 +1,56 @@
+# PRO-38 S2 demo project — a real on-disk target for the requirements and release stage
+# runners, the two that carry a required human decision. Kept (not a tempfile.TemporaryDirectory())
+# so the board can open it directly. Not a real pilot; see demo-pro14-s2/README.md.
+
+schema_version: 1
+core_version: 0.1.0
+
+project:
+  key: pro38-s2-demo
+  name: PRO-38 S2 demo (invoice lookup)
+  description: >-
+    Disposable project used to demonstrate the requirements and release stage runners end to
+    end, chained onto the five runners built in PRO-27 and PRO-14 S1b.
+
+repository:
+  # Not a real repository (ADR-0004): this demo holds itself to the same rule fixtures/ does.
+  forge: github
+  owner: example-owner
+  name: example-pro38-s2-demo
+  default_branch: main
+
+orchestration:
+  adapter: local
+
+stages:
+  discovery:
+    enabled: true
+  requirements:
+    enabled: true
+  architecture:
+    enabled: true
+  implementation:
+    enabled: true
+  verification:
+    enabled: true
+  release:
+    enabled: true
+  outcomes:
+    enabled: true
+
+ci:
+  runtime: node-22
+  install: npm ci
+  test: npm test
+  lint: npm run lint
+
+measures:
+  - id: placeholder
+    statement: >-
+      Not this demo's concern — the requirements stage sets this. Illustrative only.
+    source: .delivery/evidence
+    baseline: null
+    direction: maintain
+
+owners:
+  human_sponsor: example-sponsor

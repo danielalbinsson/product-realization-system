@@ -4,8 +4,9 @@
 non-blocking gate.
 
 Same discipline as `tools/test_verification_runner.py`: accept and reject cases both, one pair
-per criterion. `success-measures.md` is hand-seeded for the same reason `requirements.md` is
-there — no `requirements` runner exists yet.
+per criterion. `success-measures.md` is produced by the real `requirements` stage runner
+(PRO-38, S2) via `_seed_success_measures` below, rather than hand-written — the hand-seeded
+fixture this file used before that runner existed is retired.
 
 Run: python tools/test_outcomes_runner.py
 """
@@ -26,6 +27,8 @@ import yaml  # noqa: E402
 from adapters.fake.adapter import FakeAdapter  # noqa: E402
 from delivery import evidence as evidence_mod  # noqa: E402
 from delivery.runners import outcomes as runner  # noqa: E402
+from delivery.runners import requirements as requirements_runner  # noqa: E402
+from delivery.runners.discovery import PROBLEM_BRIEF_REL  # noqa: E402
 from delivery.stages import effective_gate  # noqa: E402
 from validate import evidence_problems, gate_result_problems, gate_specs_by_id, load_schema  # noqa: E402
 
@@ -51,38 +54,36 @@ _GENERATED_AT = "2026-11-02T00:00:00Z"
 
 
 def _seed_success_measures(root: Path, *, measure_ids: tuple[str, ...] = ("M1", "M2")) -> None:
-    rows = "\n".join(f"| {m} | Measure {m} | dashboard | 10 | increase | 20 | 2026-12-01 |" for m in measure_ids)
-    body = f"""---
-artifact: success-measures
-stage: requirements
-role: product-analyst
-gate: definition-of-ready
-decision: approve-measures
----
-
-# Success measures: invoice lookup
-
-## Measures
-
-| id | Measure | Source | Baseline | Direction | Target | By when |
-|---|---|---|---|---|---|---|
-{rows}
-
-## How each measure could mislead
-
-Volume could rise for unrelated reasons.
-
-## What we are not measuring
-
-Qualitative satisfaction.
-
-## Process measurement
-
-Not configured here.
-"""
-    path = root / runner.SUCCESS_MEASURES_REL
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(body, encoding="utf-8")
+    """A real `success-measures.md`, produced by `delivery.runners.requirements.produce_artifacts`
+    (PRO-38) rather than hand-written — see the module docstring. `requirements.py`'s own
+    declared input (`problem-brief.md`) is seeded minimally first."""
+    problem_brief_path = root / PROBLEM_BRIEF_REL
+    problem_brief_path.parent.mkdir(parents=True, exist_ok=True)
+    if not problem_brief_path.exists():
+        problem_brief_path.write_text("# Problem brief: invoice lookup\n", encoding="utf-8")
+    measures = tuple(
+        requirements_runner.MeasureRow(
+            id=m, measure=f"Measure {m}", source="dashboard", baseline="10", direction="increase",
+            target="20", by_when="2026-12-01",
+        )
+        for m in measure_ids
+    )
+    doc = requirements_runner.RequirementsInput(
+        short_name="invoice lookup",
+        requirements=(
+            requirements_runner.RequirementRow(
+                id="R1", requirement="placeholder", acceptance_condition="AC-1: something observable",
+                traces_to="C1", priority="must",
+            ),
+        ),
+        out_of_scope="Nothing.",
+        constraints="None.",
+        open_questions="None.",
+        measures=measures,
+        how_each_measure_could_mislead="Volume could rise for unrelated reasons.",
+        what_we_are_not_measuring="Qualitative satisfaction.",
+    )
+    requirements_runner.produce_artifacts(root, doc)
 
 
 def _seed_trail(trail_path: Path) -> None:
