@@ -69,6 +69,7 @@ __all__ = [
     "ArtifactSpec",
     "CriterionVerdict",
     "DecisionRequest",
+    "StageBlockedOnCandidateMismatch",
     "StageBlockedOnUnknownState",
     "StageOutcome",
     "classify_stage",
@@ -82,6 +83,38 @@ class StageBlockedOnUnknownState(RuntimeError):
     See the module docstring's `paused_on_other` row for why this is refused rather than
     guessed at. The message names the stage and the trail so an operator has exactly what
     they need to go look.
+    """
+
+
+class StageBlockedOnCandidateMismatch(RuntimeError):
+    """A resuming call names a `request_key` that does not match the pending decision found on
+    the trail (PRO-38 follow-up, board review of PR #20).
+
+    `classify_stage` finds `paused_on_human` by stage id and work item alone — it has no notion
+    of *which attempt* is pending, only that one is. That is fine as long as the candidate being
+    resumed is the same one that opened the pending decision. It stops being fine the moment the
+    candidate changes while the decision is still open: `requirements`'s digest-of-artifacts key
+    and `release`'s commit-only key both change when their underlying artifact does, by design
+    (`policies/human-decisions.yaml`), specifically so a reworked attempt gets its own card. A
+    resume that ignores the caller's current `request_key` and blindly answers whatever handle
+    `pending_decisions()` happens to return defeats that: an approval already sitting on the
+    trail for the *old* candidate gets silently credited to the *new* one the moment it answers,
+    because nothing ever compared the two. For `release` that is exactly ADR-0005's one
+    unconditional guarantee broken — a reworked release at a different commit resolving to an
+    earlier commit's approval — without a single bad `request_key` ever being minted; the keys
+    were right, the resume just never looked at them.
+
+    So a resuming call that supplies a `decision` is making a claim about which attempt it is
+    for, and `run_stage` now holds it to that claim: a `request_key` that does not match the
+    pending handle's is refused here rather than silently resolved against the wrong one. The
+    fix is the same shape as `paused_on_other` — refuse and name what an operator needs to look
+    at, not guess which of two candidates the human meant to answer. The pending decision for
+    the old candidate still needs an answer (or to be superseded by an operator); this module
+    does not invent a way to withdraw it, because the port has no such operation (ADR-0002) and
+    inventing one is not this fix's job. A caller resuming the *same* candidate — the ordinary,
+    intended retry — is unaffected: its `request_key` matches the handle it is about to resume,
+    by construction, and `decision` remains optional on resume precisely for callers with no
+    candidate identity to assert (see `run_stage`'s docstring).
     """
 
 
@@ -232,6 +265,7 @@ def _write_gate_result(
     gate: dict[str, Any],
     verdicts: Sequence[CriterionVerdict],
     outcome: str,
+    commit: str | None = None,
 ) -> tuple[Path, str]:
     """Write one gate evaluation's result. Returns `(path, digest)` for the `gate.evaluated`
     event to carry (`gates/gate-result.schema.json`: "referenced by digest from the
@@ -257,6 +291,8 @@ def _write_gate_result(
         "outcome": outcome,
         "criteria": [v.to_dict() for v in verdicts],
     }
+    if commit is not None:
+        payload["commit"] = commit
     body = json.dumps(payload, indent=2, sort_keys=True) + "\n"
     digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
     path = gate_results_dir / f"{stage_id}-{gate['id']}-{digest[:16]}.json"
@@ -277,6 +313,7 @@ def run_stage(
     decision: DecisionRequest | None = None,
     gate_results_dir: Path | None = None,
     actor: dict[str, Any] | None = None,
+    commit: str | None = None,
 ) -> StageOutcome:
     """Run — or resume — one stage. See the module docstring for the full sequence.
 
@@ -290,14 +327,30 @@ def run_stage(
     `human_decision` is the stage's `human_decision` field from `lifecycle/stages.yaml`
     (`None`, or a mapping with `required`). When it requires one, `decision` must be supplied
     on the **first** call (the one that opens it) with a `request_key` naming this attempt
-    (ADR-0002, PRO-18); it is not required on a resuming call, which resolves purely from the
-    trail. Passing a stale `decision` into a resuming call is harmless — `open_human_decision`
-    treats a repeated key as the retry it is — but is unnecessary.
+    (ADR-0002, PRO-18); it is not required on a resuming call, which otherwise resolves purely
+    from the trail. Passing the **same** `request_key` into a resuming call is harmless —
+    `open_human_decision` treats a repeated key as the retry it is — but is unnecessary.
 
-    Raises `StageBlockedOnUnknownState` for `paused_on_other` and `CorruptEvidenceTrail` for
-    an unreadable trail line; both propagate rather than being caught into a status, because
-    both are exactly the cases this runner must not guess its way past (see the module
-    docstring and `_read_trail_events`).
+    Passing a **different** `request_key` into a resuming call is not harmless, and is no
+    longer silently accepted: it means the candidate changed while a decision for the old one
+    is still pending, and resuming would otherwise answer the new call with whatever the old
+    attempt's decision resolves to — an earlier candidate's approval consumed by a changed one.
+    See `StageBlockedOnCandidateMismatch`, which this raises instead.
+
+    Raises `StageBlockedOnUnknownState` for `paused_on_other`, `StageBlockedOnCandidateMismatch`
+    for a resuming call whose `request_key` does not match the pending decision, and
+    `CorruptEvidenceTrail` for an unreadable trail line; all three propagate rather than being
+    caught into a status, because all three are exactly the cases this runner must not guess
+    its way past (see the module docstring and `_read_trail_events`).
+
+    `commit`, if given, is stamped onto the `gate.evaluated` event this call records on a fresh
+    run (never on a resume, which records no new `gate.evaluated`). It is optional and generic
+    here on purpose: most stages have no commit to name (a gate evaluated before any code
+    exists has nothing to stamp), so this parameter stays unused for them rather than forcing a
+    value. A caller that *can* name the commit its gate result is about — today, `release` — can
+    now record that directly on the trail instead of only in a document, which is what lets a
+    later reader (`delivery/runners/release.py`'s own `prior-gates-passed-on-commit`, or a future
+    one) check a gate's commit against the trail rather than trust a caller's prose.
     """
     state = classify_stage(trail_path, stage_id, work_item=work_item)
 
@@ -316,6 +369,16 @@ def run_stage(
             if h.stage == stage_id and h.work_item == work_item
         ]
         handle = handles[0]
+        if decision is not None and decision.request_key != handle.request_key:
+            raise StageBlockedOnCandidateMismatch(
+                f"stage {stage_id!r} (work item {work_item!r}) has a pending human decision "
+                f"opened for request_key {handle.request_key!r}, but this call supplied "
+                f"request_key {decision.request_key!r} — the candidate changed while that "
+                "decision was still open. Resolve the pending decision (have it answered, or "
+                "have an operator inspect the trail and supersede it) before resuming with a "
+                "different candidate; this runner will not let a changed candidate consume an "
+                "earlier candidate's answer (ADR-0005, see StageBlockedOnCandidateMismatch)."
+            )
         answer = port.resume_human_decision(handle)
         if answer is None:
             return StageOutcome(status="paused", stage=stage_id, reason="awaiting_human_decision", decision_handle=handle)
@@ -393,9 +456,12 @@ def run_stage(
         "gate": gate["id"],
         "outcome": outcome,
     }
+    if commit is not None:
+        gate_event["commit"] = commit
     if gate_results_dir is not None:
         result_path, result_digest = _write_gate_result(
-            gate_results_dir=gate_results_dir, stage_id=stage_id, gate=gate, verdicts=verdicts, outcome=outcome
+            gate_results_dir=gate_results_dir, stage_id=stage_id, gate=gate, verdicts=verdicts, outcome=outcome,
+            commit=commit,
         )
         # Reuses the schema's existing generic `artifact` field (kind/path/digest) rather than
         # adding a new one: `gate.evaluated` is a fixed M0 event type (ADR-0003) and `artifact`

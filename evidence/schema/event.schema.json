@@ -109,6 +109,10 @@
       "type": "string",
       "description": "Gate id from lifecycle/stages.yaml."
     },
+    "commit": {
+      "type": "string",
+      "description": "The commit a gate.evaluated event's result is about, if the stage that produced it has one to name. Optional and additive: most stages evaluate before any commit exists, so most gate.evaluated events carry no commit at all, which is a legitimate 'not established' rather than a defect. Lets a reader of the trail (e.g. release's prior-gates-passed-on-commit) check a prior gate's commit against the one being released instead of trusting a document's word for it."
+    },
     "reason": {
       "type": "string",
       "description": "Required for human.intervened and rework.started. Free text; this is the field that tells us what to automate next."

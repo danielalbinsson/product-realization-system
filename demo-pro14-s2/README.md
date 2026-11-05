@@ -25,6 +25,25 @@ targets instead, all produced by one script (below), sharing the same `.delivery
 example-pro38-s2-demo`, the same disclaimer `demo-pro27/` and `demo-pro14-s1b/` carry (ADR-0004);
 this is not a real pilot.
 
+## Known staleness: predates the board's 2026-11-05 `prior-gates-passed-on-commit` fix
+
+This evidence was captured before the board's review of PR #20 required
+`prior-gates-passed-on-commit` to block when a prior gate's `commit` is missing or does not match
+the commit being released (see `delivery/runners/release.py`'s module docstring and
+`tools/test_release_runner.py`'s `case_a_prior_blocking_gate_passed_with_no_commit_...` cases).
+Checked directly against this trail: none of the six `gate.evaluated` events carry a `commit`
+field (`discovery`'s, `requirements`'s, `architecture`'s and `implementation`'s and
+`verification`'s because those five runners do not populate it yet; `release`'s own event
+likewise predates this PR's `stage_runner.run_stage(..., commit=doc.commit)` call). Re-running
+`release.evaluate_gate` against this exact trail today reports `fail` for
+`prior-gates-passed-on-commit`, not the `pass` shown below — correctly, per the fixed behaviour,
+not as a bug in this README or the trail. `delivery validate` still reports this trail clean
+(schema and cross-event validation do not re-derive a gate's verdict), so the discrepancy is
+intentional fail-closed behaviour becoming visible only when the gate is actually re-evaluated.
+Regenerating this demo so it reflects the fix end to end — which needs `commit` threaded through
+the five already-merged runners this PR does not touch — is tracked as follow-up work, not done
+here, to keep this review focused on the two fixes the board asked for.
+
 ## The trail, start to finish (`project/.delivery/evidence/trail.jsonl`)
 
 ```
