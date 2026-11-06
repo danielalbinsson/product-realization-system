@@ -7,7 +7,7 @@ gate: verification
 
 # Security review: invoice lookup
 
-- **Commit:** a1b2c3d4e5f60718293a4b5c6d7e8f9012345678
+- **Commit:** f7a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1
 - **Reviewer:** Quality, Security & Release Reviewer
 
 ## Checklist

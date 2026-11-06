@@ -28,12 +28,16 @@ criteria:
       - artifact: pull-request
     fails_when: >-
       The forge, asked directly by PR number for the required workflow's latest attempt on
-      the PR's own live head, reports that attempt completed with an adverse conclusion. No
+      the PR's own live head, reports that attempt completed with an adverse conclusion — or
+      the PR's live head is not the candidate commit this verification is for, in which case
+      nothing the forge reports about that head says anything about the candidate and this
+      fails closed rather than passing on CI that ran on a different commit (a stale candidate
+      after a rebase or force-push is the common version of this, and the easiest to miss). No
       run, a run still in progress, or a run with no pass/fail verdict of its own is blocked,
-      not a fail — only a real, adverse verdict from the live head counts. Read through
-      workflow runs filtered by head SHA — the Checks API is not available to this system's
-      credential, and that constraint is recorded in policies/guardrails.yaml rather than
-      rediscovered here.
+      not a fail — only a real, adverse verdict, including a candidate/head mismatch, counts.
+      Read through workflow runs filtered by head SHA — the Checks API is not available to
+      this system's credential, and that constraint is recorded in policies/guardrails.yaml
+      rather than rediscovered here.
 
   - id: acceptance-conditions-covered
     statement: Every acceptance condition is exercised by a test.

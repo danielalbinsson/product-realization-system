@@ -5,11 +5,11 @@ role: implementer
 gate: change-scope
 ---
 
-# Add the queue consumer and search index
+# Add the invoice-lookup queue consumer
 
 ## What this change does
 
-Adds a consumer that processes queued invoice lookups asynchronously and writes results to a small search index support can query directly.
+Adds a consumer that processes queued invoice lookups asynchronously and writes the search index.
 
 ## Plan reference
 
@@ -23,16 +23,15 @@ Adds a consumer that processes queued invoice lookups asynchronously and writes 
 |---|---|---|
 | src/queue/consumer.py | Yes | — |
 | src/queue/__init__.py | Yes | — |
-| src/search/index.py | Yes | — |
 
 ## How this was verified
 
-Ran `npm test` and `npm run lint`; both green against the plan's declared paths.
+Ran `npm test` and `npm run lint`; both green.
 
 ## What a reviewer should look at first
 
-The backpressure handling in consumer.py under a simulated burst.
+The backpressure handling in consumer.py and index-write ordering.
 
 ## Not in this change
 
-The support-facing UI for the new search index; tracked as a separate plan entry.
+Producer-side changes; tracked as a separate plan entry.

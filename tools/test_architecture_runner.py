@@ -216,6 +216,7 @@ def case_end_to_end_run_produces_the_declared_trail() -> None:
             stage=_STAGE,
             gate=_GATE,
             doc=_good_input(),
+            commit="abc1234567890abc1234567890abc1234567890",
             gate_results_dir=gates_dir,
         )
 
@@ -234,6 +235,11 @@ def case_end_to_end_run_produces_the_declared_trail() -> None:
 
         gate_event = next(e for e in events if e["type"] == "gate.evaluated")
         record("digest" in gate_event["artifact"], "gate.evaluated carries an artifact digest")
+        record(
+            gate_event.get("commit") == "abc1234567890abc1234567890abc1234567890",
+            "gate.evaluated carries the candidate commit (PRO-38 S2 continued)",
+            gate_event.get("commit"),
+        )
 
         validator = load_schema("evidence/schema/event.schema.json")
         lines = trail_path.read_text(encoding="utf-8").splitlines()

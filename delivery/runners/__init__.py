@@ -21,4 +21,11 @@ can never be the last word on an `agent_judgement` criterion, only a floor under
 One criterion is a genuine exception rather than a proxy: `outcomes`'s `ledger-attached` is
 checked against a process ledger `delivery/runners/outcomes.py` actually generates from the
 evidence trail via `delivery/ledger.py`, not a stand-in for a judgement nobody here can make.
+
+As of S2 continued (PRO-38), `discovery`, `requirements`, `architecture`, `implementation` and
+`verification` all take a required `commit` and forward it to `stage_runner.run_stage`, so their
+`gate.evaluated` events carry the candidate commit the same way `release`'s always has. See
+`docs/adr/0008-candidate-commit-identity.md` for what "the candidate commit" means across stages
+that run before any code exists, and `demo-pro14-s2/` for a real seven-stage run on one candidate
+commit, produced by these runners rather than hand-seeded.
 """

@@ -12,16 +12,15 @@ decision: approve-measures
 
 | id | Measure | Source | Baseline | Direction | Target | By when |
 |---|---|---|---|---|---|---|
-| M1 | Median invoice lookup resolution time | support shift log | 2 days | decrease | under 1 hour | 2026-12-15 |
-| M2 | Invoice lookup requests handled without escalation | helpdesk export | unknown — not tracked today; will be established from the first two weeks post-release | increase | 90% | 2026-12-15 |
+| M1 | p95 invoice lookup latency | dashboard | 2 days (manual) | decrease | 1 hour | 2026-12-01 |
 
 ## How each measure could mislead
 
-M1 could drop because fewer people ask at all, not because lookups got faster. M2 could rise because support stops escalating difficult cases rather than resolving them faster.
+A cached result could look fast without the index existing yet.
 
 ## What we are not measuring
 
-Qualitative satisfaction with the search experience.
+Support headcount.
 
 ## Process measurement
 

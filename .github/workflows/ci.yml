@@ -117,6 +117,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tools/test_release_runner.py
 
+      - name: A real seven-stage run on one candidate commit passes prior-gates-passed-on-commit, and a stage on a different commit fails it (PRO-38, S2 continued, ADR-0008)
+        if: ${{ !cancelled() }}
+        run: python tools/test_seven_stage_candidate_commit.py
+
       - name: The markdown table reader fails closed on a malformed row instead of dropping it (PRO-28)
         if: ${{ !cancelled() }}
         run: python tools/test_markdown.py
@@ -162,7 +166,8 @@ jobs:
             docs/adr/0004-no-hardcoded-identity.md \
             docs/adr/0005-release-decision-is-non-configurable.md \
             docs/adr/0006-human-decision-points.md \
-            docs/adr/0007-forge-port.md
+            docs/adr/0007-forge-port.md \
+            docs/adr/0008-candidate-commit-identity.md
           do
             if [ ! -f "$adr" ]; then
               echo "missing ADR: $adr"

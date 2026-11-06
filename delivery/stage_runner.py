@@ -344,13 +344,16 @@ def run_stage(
     its way past (see the module docstring and `_read_trail_events`).
 
     `commit`, if given, is stamped onto the `gate.evaluated` event this call records on a fresh
-    run (never on a resume, which records no new `gate.evaluated`). It is optional and generic
-    here on purpose: most stages have no commit to name (a gate evaluated before any code
-    exists has nothing to stamp), so this parameter stays unused for them rather than forcing a
-    value. A caller that *can* name the commit its gate result is about — today, `release` — can
-    now record that directly on the trail instead of only in a document, which is what lets a
-    later reader (`delivery/runners/release.py`'s own `prior-gates-passed-on-commit`, or a future
-    one) check a gate's commit against the trail rather than trust a caller's prose.
+    run (never on a resume, which records no new `gate.evaluated`). It stays optional here,
+    generically, because this is library code any project's lifecycle could drive and nothing
+    here should force a stage to have an opinion about commits — but as of S2 continued
+    (PRO-38), every one of the core's seven runners does pass it: `discovery`, `requirements`,
+    `architecture`, `implementation` and `verification` thread through the caller-asserted
+    candidate commit for their work item, and `release` always has
+    (`docs/adr/0008-candidate-commit-identity.md`). Recording it directly on the trail, rather
+    than only in a document, is what lets a later reader (`delivery/runners/release.py`'s own
+    `prior-gates-passed-on-commit`, or a future one) check a gate's commit against the trail
+    rather than trust a caller's prose.
     """
     state = classify_stage(trail_path, stage_id, work_item=work_item)
 
