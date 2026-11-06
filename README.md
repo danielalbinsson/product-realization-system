@@ -116,7 +116,7 @@ delivery run: work_item=demo-1 commit=b92ba5f2f61dfa7f436e231c007a03bced8e6793
   release        exited        outcome=pass
   outcomes       exited        outcome=pass
 
-run: complete — 7/7 stages passed
+run: complete — 7/7 stages accounted for (7 ran and passed, 0 already done, 0 disabled)
 ```
 
 `requirements` and `release` each carry a required human decision (ADR-0005), so a run with no
@@ -136,8 +136,31 @@ and that stage's `--answer` now supplied resumes from exactly that point — sta
 closed in the trail are never redone, and a decision already answered is never asked again
 (PR #16, PR #21's pause/resume paths; `delivery/run.py`'s module docstring has the detail). A
 stage whose gate does not pass (`fail` or `blocked`), or a rejected decision, stops the run the
-same way a missing answer does, but with exit code `1` — no stage is ever silently counted as
-passed.
+same way a missing answer does, but with exit code `1`. The completion line breaks the count
+down by what actually happened to each stage — ran and passed this invocation, already done
+from an earlier one, or disabled in this project's `.delivery/config.yaml` — rather than
+reporting one number that reads as "N stages ran" when some of them did not run at all.
+
+Exit codes: `0` complete, `1` a gate did not pass or the command line was rejected (a bad
+`--answer` or `--commit`), `2` paused awaiting a human decision, `3` an unexpected error (a
+corrupt evidence trail, or any other case this loop or a runner refuses to guess past rather
+than resolve). `3` is deliberately distinct from `1`: a corrupt trail and a gate that failed as
+designed are not the same outcome, and reading only `$?` must be able to tell them apart.
+
+**A rejected decision is terminal for that work item.** `requirements` and `release`'s
+`stage.exited` with `outcome=fail` — what a `reject` answer records — is, like any other closed
+stage, never redone: the next invocation sees `requirements` already closed and reports
+`already done outcome=fail`, then stops the run the same way a failing gate does. Answering the
+same `--work-item` with `--answer requirements=approve` after that does **not** reopen it — the
+new answer is never looked at, because the loop only calls a stage's runner when the trail has
+no `stage.exited` for it yet, and `fail` is as closed as `pass`. This may well be correct for an
+append-only evidence trail — a decision, once recorded, is not something a later `--answer`
+should be able to overwrite — but it is currently silent: nothing in the CLI's output says a
+work item has reached a dead end versus merely needing an answer. There is no recovery command
+in this slice (out of scope for PRO-47 by design — the fix for a silent dead end is making it
+visible, not building an undo for a trail that is append-only on purpose); the manual recovery
+is to re-run with a **different `--work-item`**, which starts a fresh trail scope with no
+decision recorded against it.
 
 This slice runs against the fake orchestration adapter and a fake forge (no network, no real PR
 or CI) — wiring a real adapter is a later slice's job, not this command's.

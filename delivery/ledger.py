@@ -294,7 +294,20 @@ def read_trail(trail_path: Path) -> LoadResult:
 
     # Sort by `at` rather than trusting file order: a trail written out of timestamp order
     # (clock skew between agents, concurrent runs) must still pair and measure correctly.
-    accepted.sort(key=lambda e: (parse_at(e["at"]), e.get("event_id", "")))
+    #
+    # Deliberately *not* broken by a secondary key (an earlier version used `event_id`, a
+    # random UUID with no causal meaning): Python's sort is stable, so two events sharing an
+    # identical `at` — routine for a fast run against an in-memory adapter, where `_now()`'s
+    # one-second resolution lets an entire seven-stage trail land in one wall-clock second —
+    # keep the relative order they were read from the trail in. That order *is* causal order:
+    # every event for one (run, stage) pair is appended by one sequential call chain
+    # (`stage_runner.run_stage` writes `stage.entered` before anything that could produce its
+    # `stage.exited`), so "first in the file" already means "happened first" whenever the
+    # clock cannot tell the two apart. Breaking same-`at` ties by a random id instead sorted
+    # exits ahead of their own entries about as often as not, which `compute`'s FIFO pairing
+    # then read as an orphan exit plus a stage that never closed — on a real seven-stage
+    # `delivery run`, every time.
+    accepted.sort(key=lambda e: parse_at(e["at"]))
 
     return LoadResult(
         events=accepted,

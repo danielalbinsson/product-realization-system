@@ -64,6 +64,11 @@ ALLOWED_FILES = {
     "tools/test_outcomes_runner.py",
     "tools/test_release_runner.py",
     "tools/test_seven_stage_candidate_commit.py",
+    # PRO-47 finding 3: proving `delivery.run.run_lifecycle` is adapter-agnostic requires
+    # driving it directly (not through `delivery/cli.py`) with a `FakeAdapter`-backed
+    # orchestration port and a minimal, contract-only `ForgePort` stub that is *not*
+    # `FakeForge` — the same reason every runner's own contract-test file above is exempted.
+    "tools/test_delivery_run.py",
     "tools/test_forge_port.py",
     "tools/test_github_forge.py",
     "tools/check_containment.py",

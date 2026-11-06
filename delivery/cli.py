@@ -68,6 +68,50 @@ def _parse_answers(raw: list[str]) -> dict[str, str]:
     return answers
 
 
+def _stage_decision_options() -> dict[str, frozenset[str]]:
+    """`{stage_id: {option ids}}` for every entry in `policies/human-decisions.yaml`'s
+    `stage_decisions` — today, `requirements` and `release`. Read from the policy file rather
+    than hardcoded, the same reason `delivery/ledger.py`'s own classification reads it rather
+    than keeping a second copy of the same list that could silently drift from it."""
+    policy = ledger_mod.load_human_decisions_policy()
+    return {
+        entry["stage"]: frozenset(entry.get("options") or ())
+        for entry in policy.get("stage_decisions") or []
+        if isinstance(entry, dict) and entry.get("stage")
+    }
+
+
+def _validate_answers(answers: dict[str, str], known_options: dict[str, frozenset[str]]) -> None:
+    """Raise `ValueError` for any `--answer` naming an option its stage's decision does not
+    offer, before the caller does anything that could write to the trail (PRO-47 finding 5).
+
+    Before this existed, the only place a bad option was ever caught was inside
+    `FakeAdapter._do_open_human_decision`'s `decide` callback (still checked there too, as a
+    second, independent guard against the specific decision actually opened) — by which point
+    `run_stage` had already recorded `stage.entered`, every `artifact.produced`, and
+    `gate.evaluated` for a fresh stage. The `ValueError` propagated out of `open_human_decision`
+    *before* `human.decision_requested` was ever appended, leaving the trail with an open
+    `stage.entered` and no pending decision — exactly the `paused_on_other` state
+    `delivery.stage_runner.run_stage` refuses to resume automatically. A typo in `--answer`
+    then permanently required hand-editing the evidence trail to recover. Checking the full
+    answer set up front, against the stage decisions' own declared option lists, means a typo
+    is refused before a single event is written, and the command can simply be retried.
+
+    A stage named in `answers` that declares no `stage_decisions` entry (not in
+    `known_options`) is not an error here — the same as today, that answer is simply never
+    consulted, because no decision is ever opened for a stage that does not require one.
+    """
+    for stage_id, option_id in answers.items():
+        options = known_options.get(stage_id)
+        if options is None:
+            continue
+        if option_id not in options:
+            raise ValueError(
+                f"--answer {stage_id}={option_id!r} is not one of this decision's options: "
+                f"{sorted(options)}"
+            )
+
+
 def _make_port_factory(trail_path: Path, work_item: str, answers: dict[str, str]):
     """One `FakeAdapter` per stage call (PRO-43). Two separate mechanisms, for two separate
     moments a decision can need an answer:
@@ -125,12 +169,25 @@ def cmd_run(args: argparse.Namespace) -> int:
     target = Path(args.target).resolve()
     try:
         answers = _parse_answers(args.answer)
+        _validate_answers(answers, _stage_decision_options())
+        resolved_commit = run_mod.resolve_commit(args.work_item, args.commit)
     except ValueError as exc:
         print(f"run: {exc}")
         return 1
 
     trail_path = target / run_mod.TRAIL_REL
     forge = FakeForge(repository=args.repository)
+    # This is the fake-only composition root (`tools/check_containment.py`'s `ALLOWED_FILES`
+    # names this file for exactly this reason): `delivery.run.run_lifecycle` is
+    # adapter-agnostic by construction and never scripts a concrete forge itself (PRO-47
+    # finding 3 — it used to, which made `ci-green-on-head` tautological through this command
+    # and crashed against any `ForgePort` that was not `FakeForge`). `resolved_commit` is the
+    # same value `run_lifecycle` independently resolves and threads through to `verification`,
+    # computed once here via `resolve_commit` so the two cannot drift apart.
+    forge.script(
+        args.pr_number, head_sha=resolved_commit, workflow="ci", status="completed",
+        conclusion="success", run_id="1", run_attempt=1, run_url="https://example.invalid/actions/runs/1",
+    )
 
     try:
         report = run_mod.run_lifecycle(
@@ -138,14 +195,22 @@ def cmd_run(args: argparse.Namespace) -> int:
             work_item=args.work_item,
             port_factory=_make_port_factory(trail_path, args.work_item, answers),
             forge=forge,
-            commit=args.commit,
+            commit=resolved_commit,
             pr_number=args.pr_number,
             short_name=args.short_name,
             generated_at=args.generated_at,
         )
-    except Exception as exc:  # noqa: BLE001 — every exit here is a clean, explained one
-        print(f"run: {exc}")
-        return 1
+    except Exception as exc:  # noqa: BLE001 — caught to report cleanly, re-raised as exit 3
+        # PRO-47 finding 6: this used to return 1, the same code an orderly gate stop returns
+        # below — a raw `json.JSONDecodeError` from a corrupt trail and "a gate failed, as
+        # designed" were indistinguishable to anything reading only `$?`. Everything that can
+        # reach here (`CorruptEvidenceTrail`, `StageBlockedOnUnknownState`,
+        # `StageBlockedOnCandidateMismatch`, a missing input artifact, ...) is this loop or a
+        # runner refusing to guess past something it cannot honestly resolve — never a
+        # `RunReport.stop_reason`, which is how every *orderly* stop (gate, pause) is reported
+        # instead. See `build_parser`'s `p_run` help for the full exit-code table.
+        print(f"run: unexpected error — {exc}")
+        return 3
 
     print(f"delivery run: work_item={report.work_item} commit={report.commit}\n")
     for s in report.stages:
@@ -161,7 +226,13 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     print()
     if report.stop_reason is None:
-        print(f"run: complete — {len(report.stages)}/{len(run_mod.STAGE_ORDER)} stages passed")
+        ran_and_passed = sum(1 for s in report.stages if s.status == "exited")
+        already_done = sum(1 for s in report.stages if s.status == "already_done")
+        disabled = sum(1 for s in report.stages if s.status == "disabled")
+        print(
+            f"run: complete — {len(report.stages)}/{len(run_mod.STAGE_ORDER)} stages accounted for "
+            f"({ran_and_passed} ran and passed, {already_done} already done, {disabled} disabled)"
+        )
         return 0
     if report.stop_reason == "paused":
         paused = report.stages[-1]
@@ -215,7 +286,10 @@ def build_parser() -> argparse.ArgumentParser:
             "--answer supplies this call's decision for it; re-running the same command with that "
             "decision now answered resumes from where it paused, rather than starting over. A "
             "gate that does not pass (fail or blocked) stops the run (exit 1). Runs against the "
-            "fake orchestration adapter and a fake forge — no network, no real PR or CI."
+            "fake orchestration adapter and a fake forge — no network, no real PR or CI. "
+            "Exit codes: 0 complete, 1 a gate did not pass or bad command-line input (--answer, "
+            "--commit), 2 paused awaiting a human decision, 3 an unexpected error (e.g. a "
+            "corrupt evidence trail) distinct from an orderly stop."
         ),
     )
     p_run.add_argument("--target", required=True, help="path to the target repository")

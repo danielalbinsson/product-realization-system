@@ -58,7 +58,7 @@ from validate import gate_specs_by_id  # noqa: E402
 
 from delivery import stages as stage_resolve  # noqa: E402
 from delivery.forge.port import ForgePort  # noqa: E402
-from delivery.orchestration.port import OrchestrationPort  # noqa: E402
+from delivery.orchestration.port import CorruptEvidenceTrail, OrchestrationPort  # noqa: E402
 from delivery.runners import architecture as architecture_runner  # noqa: E402
 from delivery.runners import discovery as discovery_runner  # noqa: E402
 from delivery.runners import implementation as implementation_runner  # noqa: E402
@@ -76,6 +76,7 @@ __all__ = [
     "RunReport",
     "StageReport",
     "default_commit",
+    "resolve_commit",
     "run_lifecycle",
 ]
 
@@ -132,13 +133,46 @@ def default_commit(work_item: str) -> str:
     return hashlib.sha1(work_item.encode("utf-8")).hexdigest()
 
 
+def resolve_commit(work_item: str, commit: str | None) -> str:
+    """`commit`, or `default_commit(work_item)` if `commit` is `None` — validated either way
+    against `gates/gate-result.schema.json`'s own shape (lowercase hex, 7-40 characters).
+
+    A public function, not inlined into `run_lifecycle`, so a caller that must know the
+    candidate commit *before* `run_lifecycle` runs — `delivery/cli.py` pre-seeding the fake
+    forge with the same commit `verification` will ask it about, so that pre-seeding stays
+    outside this adapter-agnostic module (see `run_lifecycle`'s docstring) — resolves and
+    validates it exactly the way `run_lifecycle` itself does, rather than re-deriving or
+    re-checking it a second way that could drift from this one. Raises `ValueError` naming the
+    bad value, same as `run_lifecycle` did when this check lived inline.
+    """
+    resolved_commit = commit or default_commit(work_item)
+    if not _COMMIT_RE.match(resolved_commit):
+        raise ValueError(
+            f"run: commit {resolved_commit!r} is not a lowercase hex commit sha of 7-40 characters"
+        )
+    return resolved_commit
+
+
 def _read_events(trail_path: Path) -> list[dict[str, Any]]:
+    """Every event in `trail_path`, in order. Raises `CorruptEvidenceTrail` on a bad line —
+    the same exception, with the same line-naming message shape, that
+    `stage_runner._read_trail_events` raises for the same reason (PRO-47 finding 6, secondary):
+    a corrupt trail is not readable well enough to say what `_closed_outcome` needs it to say
+    (which stages this work item has already closed), so this reuses the one meaningful
+    exception for that rather than letting a raw `json.JSONDecodeError` surface on its own."""
     if not trail_path.exists():
         return []
     events = []
-    for line in trail_path.read_text(encoding="utf-8").splitlines():
-        if line.strip():
+    for lineno, line in enumerate(trail_path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
             events.append(json.loads(line))
+        except json.JSONDecodeError as exc:
+            raise CorruptEvidenceTrail(
+                f"{trail_path}: line {lineno} is not valid JSON ({exc}) — cannot tell which "
+                "stages this work item has already closed"
+            ) from exc
     return events
 
 
@@ -345,15 +379,21 @@ def run_lifecycle(
     `commit` defaults to `default_commit(work_item)` — see its docstring for why that default
     is safe to leave implicit across resuming calls. Raises `ValueError` for a `commit` that is
     not `gates/gate-result.schema.json`'s own shape (lowercase hex, 7-40 characters) — checked
-    once, here, rather than letting a bad value surface only when `release` is reached five
-    stages in.
+    once, here (via `resolve_commit`), rather than letting a bad value surface only when
+    `release` is reached five stages in.
+
+    `forge` is used exactly as `ForgePort` declares it (`get_pr_head_ci_status`, reached only
+    through `verification_runner.run`) and nothing else — this loop does not configure, script,
+    or otherwise reach into a concrete adapter. A caller whose `forge` needs scripting before a
+    real call can succeed (the test-only `FakeForge`, the one adapter with such a method) does
+    that itself, before calling this function, which is why `delivery/cli.py` calls
+    `resolve_commit` too: to pre-seed its fake forge with the same commit this loop will
+    independently resolve (PRO-47 finding 3 — a `FakeForge.script(...)` call used to live here,
+    which made `ci-green-on-head` tautological through this command and crashed the moment this
+    function was driven with any `ForgePort` that was not `FakeForge`).
     """
     target = target.resolve()
-    resolved_commit = commit or default_commit(work_item)
-    if not _COMMIT_RE.match(resolved_commit):
-        raise ValueError(
-            f"run: commit {resolved_commit!r} is not a lowercase hex commit sha of 7-40 characters"
-        )
+    resolved_commit = resolve_commit(work_item, commit)
 
     resolved_stages = _resolved_stages(target)
     trail_path = target / TRAIL_REL
@@ -376,10 +416,6 @@ def run_lifecycle(
         if stage_id == "implementation":
             return implementation_runner.run(doc=_implementation_doc(short_name), commit=resolved_commit, **common)
         if stage_id == "verification":
-            forge.script(
-                pr_number, head_sha=resolved_commit, workflow="ci", status="completed",
-                conclusion="success", run_id="1", run_attempt=1, run_url="https://example.invalid/actions/runs/1",
-            )
             return verification_runner.run(
                 doc=_verification_doc(short_name, resolved_commit, pr_number), forge=forge, pr_number=pr_number,
                 **common,

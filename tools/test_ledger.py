@@ -172,6 +172,45 @@ def test_accept_events_out_of_timestamp_order(tmp: Path) -> None:
     )
 
 
+def test_accept_same_second_stage_pairs_pair_by_file_order_not_random_id(tmp: Path) -> None:
+    """PRO-47 finding 1: a `delivery run` against the fake adapter is fast enough that all
+    seven stages' events can land on the identical `at` second. The old sort key —
+    `(parse_at(at), event_id)` — broke that tie with a random UUID, which pairs `stage.exited`
+    ahead of its own `stage.entered` about as often as not. This builds exactly that collision
+    (one timestamp, event ids chosen so the removed UUID tiebreak would have sorted every exit
+    before its entry) and asserts all seven stages still come out completed, with zero
+    incomplete and zero orphan exits — the read must rely on file (causal) order for the tie,
+    not on `event_id`."""
+    stage_order = ledger.stage_order()
+    same_at = "2026-11-06T09:36:49Z"
+    lines: list[dict[str, Any]] = []
+    for i, stage in enumerate(stage_order):
+        # "a" + index sorts before "z" + index, so an id-based tiebreak would have placed the
+        # *exit* (prefixed "a") ahead of its own *entry* (prefixed "z") at the same timestamp.
+        # (minLength 8 on event_id, hence the padding.)
+        lines.append(
+            base_event(
+                event_id=f"zzzzzzz{i:02d}", type="stage.entered", stage=stage, run="run-collide", at=same_at
+            )
+        )
+        lines.append(
+            base_event(
+                event_id=f"aaaaaaa{i:02d}", type="stage.exited", stage=stage, run="run-collide", at=same_at,
+                outcome="pass",
+            )
+        )
+    trail = tmp / "same-second" / "trail.jsonl"
+    write_trail(trail, lines)
+
+    report = ledger.build_report(trail, generated_at=GENERATED_AT)
+    fc = report["forward_compatibility"]
+    record(fc["orphan_stage_exits"] == 0, "same-second: no orphan exits", str(fc))
+    for stage in stage_order:
+        data = report["lead_time_per_stage"][stage]
+        record(len(data["completed"]) == 1, f"same-second: {stage} completed once", str(data))
+        record(data["incomplete"] == [], f"same-second: {stage} not incomplete", str(data))
+
+
 def test_reject_naive_timestamp_without_losing_valid_events(tmp: Path) -> None:
     """A mixed trail must report the bad line, not crash while sorting timestamps."""
     trail = tmp / "mixed-timestamps" / "trail.jsonl"
@@ -670,6 +709,7 @@ def main() -> int:
         test_accept_no_cost_samples(tmp)
         test_accept_dangling_stage_is_incomplete_not_zero(tmp)
         test_accept_events_out_of_timestamp_order(tmp)
+        test_accept_same_second_stage_pairs_pair_by_file_order_not_random_id(tmp)
         test_reject_naive_timestamp_without_losing_valid_events(tmp)
         test_accept_duplicate_event_id(tmp)
         test_accept_line_fails_schema_is_reported_not_skipped(tmp)

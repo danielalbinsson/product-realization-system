@@ -8,11 +8,16 @@ the seventh stage, in the same run as the other six (`demo-pro14-s2/README.md`: 
 not exercised here").
 
 Exercises `delivery.cli.main(["run", ...])` directly — the actual entry point `bin/delivery`
-calls, not `delivery.run.run_lifecycle` directly — against a bare temporary target (no
-`delivery apply` run first: `delivery run` works against plain core defaults when
-`.delivery/config.yaml` does not exist yet; see `delivery.run._resolved_stages`). The fake
-orchestration adapter and fake forge are this slice's only adapter; wiring a real one is a
-later slice's acceptance criterion, not this file's.
+calls — against a bare temporary target (no `delivery apply` run first: `delivery run` works
+against plain core defaults when `.delivery/config.yaml` does not exist yet; see
+`delivery.run._resolved_stages`). The fake orchestration adapter and fake forge are this
+slice's only *default* adapter; wiring a real one is a later slice's acceptance criterion, not
+this file's.
+
+One case below (PRO-47 finding 3) is the exception: it calls `delivery.run.run_lifecycle`
+directly with a minimal `ForgePort` stub that is not `FakeForge`, because that is the only way
+to prove `run_lifecycle` itself never reaches for a `FakeForge`-only method — `cmd_run` always
+supplies a real `FakeForge`, so driving everything through the CLI could never catch that.
 
 Run: python tools/test_delivery_run.py
 """
@@ -29,7 +34,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from adapters.fake.adapter import FakeAdapter  # noqa: E402
+
 from delivery import cli as cli_mod  # noqa: E402
+from delivery.forge.port import ForgePort, PRHeadCIStatus  # noqa: E402
 from delivery import run as run_mod  # noqa: E402
 
 failures: list[str] = []
@@ -147,15 +155,198 @@ def case_a_rejected_decision_stops_the_run_before_later_stages_ever_run() -> Non
 
 
 def case_an_invalid_answer_option_is_refused_rather_than_silently_ignored() -> None:
+    """PRO-47 finding 5: a mistyped `--answer` used to be caught *inside* the adapter's
+    `decide` callback, after `stage.entered`, every `artifact.produced`, and `gate.evaluated`
+    were already written — leaving an open `stage.entered` with no pending decision
+    (`paused_on_other`), which `classify_stage` refuses to resume automatically. Re-running
+    with a corrected `--answer` raised `StageBlockedOnUnknownState` instead of recovering, so
+    an ordinary typo permanently required hand-editing the evidence trail. The fix validates
+    every `--answer` against its stage's declared option set before anything is called, so the
+    trail must come out of a rejected answer completely untouched — not merely missing
+    `requirements`'s exit, but with zero events at all."""
     with tempfile.TemporaryDirectory() as tmp:
         target = Path(tmp)
         work_item = "wi-bad-answer"
+        trail_path = target / run_mod.TRAIL_REL
+
         code, out = _run_cli(
             ["run", "--target", str(target), "--work-item", work_item, "--answer", "requirements=yolo"]
         )
         record(code != 0, "an answer naming an option the decision never offered exits non-zero", f"code={code} output={out!r}")
-        events = _events(target / run_mod.TRAIL_REL)
+        record(not trail_path.exists(), "the trail is not even created by a rejected --answer", out)
+        events = _events(trail_path)
+        record(events == [], "the trail has zero events after a rejected --answer", events)
         record(_exited(events, "requirements", work_item) is None, "requirements never exits on a bad answer", events)
+
+        # The same typo, corrected, must behave as an ordinary fresh run — not raise
+        # `StageBlockedOnUnknownState` over a stage.entered the rejected answer never wrote.
+        code2, out2 = _run_cli(
+            [
+                "run", "--target", str(target), "--work-item", work_item,
+                "--answer", "requirements=approve", "--answer", "release=approve",
+            ]
+        )
+        record(code2 == 0, "retrying with a corrected --answer completes normally", f"code={code2} output={out2!r}")
+
+
+def case_a_reinvocation_against_an_already_complete_work_item_reports_zero_ran_stages() -> None:
+    """PRO-47 finding 2: `cli.py:164` used to print `len(report.stages)/len(STAGE_ORDER)` —
+    `report.stages` includes `already_done` entries, so a re-invocation that runs nothing at
+    all still printed "7/7 stages passed". Drive a work item to completion, then invoke again
+    with the same answers and assert the completion line says zero stages ran this time."""
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp)
+        argv = [
+            "run", "--target", str(target), "--work-item", "wi-already-done",
+            "--answer", "requirements=approve", "--answer", "release=approve",
+        ]
+        code1, out1 = _run_cli(argv)
+        record(code1 == 0, "first invocation completes the run", f"code={code1} output={out1!r}")
+
+        code2, out2 = _run_cli(argv)
+        record(code2 == 0, "second invocation against the same work item also exits 0", f"code={code2} output={out2!r}")
+        record(
+            "0 ran and passed" in out2 and "7 already done" in out2,
+            "the second invocation's completion line reports zero stages ran, seven already done",
+            out2,
+        )
+        record("7/7 stages passed" not in out2, "the overcounting message is gone", out2)
+
+
+def case_a_disabled_stage_is_reported_separately_from_stages_that_ran() -> None:
+    """PRO-47 finding 2: a project that disables `outcomes` still reported "7/7 stages
+    passed" after this loop only ran six of them. The completion line must count ran, already
+    done, and disabled separately."""
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp)
+        config_dir = target / ".delivery"
+        config_dir.mkdir(parents=True)
+        (config_dir / "config.yaml").write_text("stages:\n  outcomes:\n    enabled: false\n", encoding="utf-8")
+
+        code, out = _run_cli(
+            [
+                "run", "--target", str(target), "--work-item", "wi-disabled",
+                "--answer", "requirements=approve", "--answer", "release=approve",
+            ]
+        )
+        record(code == 0, "a run with outcomes disabled still exits 0", f"code={code} output={out!r}")
+        record(
+            "6 ran and passed" in out and "1 disabled" in out,
+            "the completion line reports six ran and one disabled, not seven passed",
+            out,
+        )
+        record("7/7 stages passed" not in out, "the overcounting message is gone", out)
+
+
+def case_an_invalid_commit_format_is_rejected() -> None:
+    """PRO-47 finding 4: `_COMMIT_RE` had no test covering it at all — deleting the check
+    entirely left the rest of this suite green. A commit that is not lowercase hex of 7-40
+    characters must be refused before any stage runs."""
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp)
+        code, out = _run_cli(
+            ["run", "--target", str(target), "--work-item", "wi-bad-commit", "--commit", "NOT-HEX!"]
+        )
+        record(code != 0, "a malformed --commit is refused rather than accepted", f"code={code} output={out!r}")
+        record("commit" in out.lower(), "the refusal names the commit as the problem", out)
+        events = _events(target / run_mod.TRAIL_REL)
+        record(events == [], "a malformed --commit leaves no trail events at all", events)
+
+
+def case_a_corrupt_trail_exits_differently_from_an_orderly_gate_stop() -> None:
+    """PRO-47 finding 6: before this fix, a corrupt trail (a raw `json.JSONDecodeError`
+    bubbling out of `delivery.run._read_events`) and an orderly gate stop both exited `1` — a
+    caller reading only `$?` could not tell "a real bug" from "the system worked as designed
+    and stopped". They must now be distinguishable: exit `3` for the unexpected case, exit `1`
+    reserved for an orderly stop."""
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp)
+        work_item = "wi-corrupt"
+
+        # First, an ordinary rejected decision — the orderly stop this must stay distinct from.
+        code_gate, out_gate = _run_cli(
+            ["run", "--target", str(target / "gate"), "--work-item", work_item, "--answer", "requirements=reject"]
+        )
+        record(code_gate == 1, "an orderly gate stop (rejected decision) exits 1", f"code={code_gate} output={out_gate!r}")
+
+        # Then, a trail corrupted after a clean first run.
+        corrupt_target = target / "corrupt"
+        code1, out1 = _run_cli(["run", "--target", str(corrupt_target), "--work-item", work_item])
+        record(code1 == 2, "the first call pauses normally", f"code={code1} output={out1!r}")
+
+        trail_path = corrupt_target / run_mod.TRAIL_REL
+        with trail_path.open("a", encoding="utf-8") as f:
+            f.write("{not valid json\n")
+
+        code2, out2 = _run_cli(
+            ["run", "--target", str(corrupt_target), "--work-item", work_item, "--answer", "requirements=approve"]
+        )
+        record(code2 == 3, "a corrupt trail exits 3, not 1", f"code={code2} output={out2!r}")
+        record(code2 != code_gate, "a corrupt trail and an orderly gate stop exit differently", (code2, code_gate))
+
+
+class StubRealForge(ForgePort):
+    """The minimal real-contract `ForgePort`: implements only what the abstract base
+    declares, nothing `FakeForge` adds on top (`script`, `script_unavailable`). PRO-47 finding
+    3 — `delivery/run.py`'s `run_lifecycle` used to call `forge.script(...)` itself, a method
+    that exists only on `FakeForge`; a `ForgePort` this minimal reproduced the reviewer's
+    `AttributeError: 'StubRealForge' object has no attribute 'script'` directly."""
+
+    name = "stub-real"
+
+    def __init__(self, *, repository: str, head_sha: str) -> None:
+        self.repository = repository
+        self._head_sha = head_sha
+
+    def get_pr_head_ci_status(self, *, pr_number: int) -> PRHeadCIStatus:
+        return PRHeadCIStatus(
+            head_sha=self._head_sha, workflow="ci", status="completed", conclusion="success",
+            run_id="1", run_attempt=1, run_url="https://example.invalid/actions/runs/1",
+        )
+
+
+def case_run_lifecycle_is_adapter_agnostic_and_fails_closed_on_a_candidate_head_mismatch() -> None:
+    """PRO-47 finding 3: drives `run_lifecycle` directly (not through `cli.cmd_run`, which
+    always supplies `FakeForge`) with `StubRealForge`, scripted to report a live head that is
+    NOT the candidate commit this run asserts. Two things must both hold: `run_lifecycle` must
+    not crash reaching for a `FakeForge`-only method, and the mismatch must stop the run before
+    `release` — not be silently scripted away as a pass, which is what `forge.script(...)`
+    living inside `run_lifecycle` used to do (it stamped `head_sha` from the same
+    `resolved_commit` it was about to ask about, so the candidate/head mismatch path required
+    by the board after PRO-38/PRO-41 could never fire through this command)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp)
+        work_item = "wi-mismatch"
+        candidate_commit = run_mod.default_commit(work_item)
+        live_head = "f" * 40
+        assert live_head != candidate_commit
+        trail_path = target / run_mod.TRAIL_REL
+        forge = StubRealForge(repository="acme/widgets", head_sha=live_head)
+
+        try:
+            report = run_mod.run_lifecycle(
+                target=target,
+                work_item=work_item,
+                port_factory=lambda _stage_id: FakeAdapter(trail_path=trail_path),
+                forge=forge,
+                commit=candidate_commit,
+                pr_number=7,
+            )
+        except AttributeError as exc:
+            record(False, "run_lifecycle does not reach for a FakeForge-only method", repr(exc))
+            return
+
+        record(report.stop_reason == "gate", "a candidate/head mismatch stops the run", report)
+        verification = next((s for s in report.stages if s.stage == "verification"), None)
+        record(verification is not None, "verification was reached", report.stages)
+        record(
+            verification is not None and verification.outcome != "pass",
+            "verification does not pass when the forge-resolved head does not match the candidate",
+            verification,
+        )
+
+        events = _events(trail_path)
+        record(_entered_count(events, "release", work_item) == 0, "release never ran after the mismatch", events)
 
 
 CASES = [
@@ -163,6 +354,11 @@ CASES = [
     case_resume_after_pause_does_not_redo_completed_stages_or_reask_answered_decisions,
     case_a_rejected_decision_stops_the_run_before_later_stages_ever_run,
     case_an_invalid_answer_option_is_refused_rather_than_silently_ignored,
+    case_a_reinvocation_against_an_already_complete_work_item_reports_zero_ran_stages,
+    case_a_disabled_stage_is_reported_separately_from_stages_that_ran,
+    case_an_invalid_commit_format_is_rejected,
+    case_run_lifecycle_is_adapter_agnostic_and_fails_closed_on_a_candidate_head_mismatch,
+    case_a_corrupt_trail_exits_differently_from_an_orderly_gate_stop,
 ]
 
 
