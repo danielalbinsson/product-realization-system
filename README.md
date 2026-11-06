@@ -89,6 +89,59 @@ not the core gate file's — is what the result is rolled up under. One function
 shows you, what `.delivery/generated/stages.resolved.yaml` dumps, and what validation judges
 a recorded result against cannot drift apart.
 
+## Running the lifecycle: `delivery run`
+
+Every lifecycle demonstration before PRO-43 was a hand-written, uncommitted Python script, and
+none of them drove all seven stages in one run. `delivery run` is the one command:
+
+```
+bin/delivery run --target <path> --work-item <id> \
+  --answer requirements=approve --answer release=approve
+```
+
+Against a bare target (no `delivery apply` needed first — `run` falls back to the core's plain
+stage definitions when `.delivery/config.yaml` does not exist yet), this drives discovery
+through outcomes, in declared order, against the real stage runners in
+[`delivery/runners/`](delivery/runners/) — the same `delivery.stage_runner.run_stage` machinery
+every other entry point uses — and prints one line per stage:
+
+```
+delivery run: work_item=demo-1 commit=b92ba5f2f61dfa7f436e231c007a03bced8e6793
+
+  discovery      exited        outcome=pass
+  requirements   exited        outcome=pass
+  architecture   exited        outcome=pass
+  implementation exited        outcome=pass
+  verification   exited        outcome=pass
+  release        exited        outcome=pass
+  outcomes       exited        outcome=pass
+
+run: complete — 7/7 stages passed
+```
+
+`requirements` and `release` each carry a required human decision (ADR-0005), so a run with no
+`--answer` for one of them stops there instead of guessing:
+
+```
+  discovery      exited        outcome=pass
+  requirements   PAUSED        Approve the requirements and success measures for 'sample
+                                change'? (approve | approve-with-changes | reject)
+
+run: paused at 'requirements' awaiting a human decision — re-run this same command with
+--work-item demo-1 --commit b92ba... and --answer requirements=<option> to continue
+```
+
+(exit code `2`). Re-running the **same command** with `--work-item` and `--commit` unchanged
+and that stage's `--answer` now supplied resumes from exactly that point — stages already
+closed in the trail are never redone, and a decision already answered is never asked again
+(PR #16, PR #21's pause/resume paths; `delivery/run.py`'s module docstring has the detail). A
+stage whose gate does not pass (`fail` or `blocked`), or a rejected decision, stops the run the
+same way a missing answer does, but with exit code `1` — no stage is ever silently counted as
+passed.
+
+This slice runs against the fake orchestration adapter and a fake forge (no network, no real PR
+or CI) — wiring a real adapter is a later slice's job, not this command's.
+
 ## What is deliberately not here yet
 
 M0 fixed the architecture, the evidence schema and the checks; building the implementations
