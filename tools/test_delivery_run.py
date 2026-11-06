@@ -80,6 +80,10 @@ def _exited(events: list[dict], stage: str, work_item: str) -> dict | None:
     return matches[-1] if matches else None
 
 
+def _trail_bytes(trail_path: Path) -> bytes | None:
+    return trail_path.read_bytes() if trail_path.exists() else None
+
+
 def case_one_invocation_completes_all_seven_stages_with_answers_supplied_up_front() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         target = Path(tmp)
@@ -349,6 +353,151 @@ def case_run_lifecycle_is_adapter_agnostic_and_fails_closed_on_a_candidate_head_
         record(_entered_count(events, "release", work_item) == 0, "release never ran after the mismatch", events)
 
 
+def case_a_completed_work_item_refuses_a_different_candidate_commit_rather_than_reusing_it() -> None:
+    """PRO-49 (board rejection of PR #22's first round), reproduction 1. The board's own
+    repro: complete `wi-bind` at commit A with both approvals, then re-run the **same**
+    `--work-item` at a **different** `--commit`, with no `--answer` at all. Before this fix,
+    `delivery/run.py`'s `_closed_outcome` matched `(stage, work_item)` alone — no commit — so
+    this second call exited 0 reporting "0 ran and passed, 7 already done": every stage's
+    commit-A evidence was silently credited to commit B. This must now refuse outright, before
+    writing anything: trail bytes identical before and after the second call, and no trace of
+    commit B anywhere in it."""
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp)
+        work_item = "wi-bind"
+        trail_path = target / run_mod.TRAIL_REL
+        commit_a = "aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111"
+        commit_b = "bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222"
+
+        code1, out1 = _run_cli(
+            [
+                "run", "--target", str(target), "--work-item", work_item, "--commit", commit_a,
+                "--answer", "requirements=approve", "--answer", "release=approve",
+            ]
+        )
+        record(code1 == 0, "completing wi-bind at commit A exits 0", f"code={code1} output={out1!r}")
+        trail_after_first = _trail_bytes(trail_path)
+        record(trail_after_first is not None, "a trail exists after the first call", trail_after_first)
+
+        code2, out2 = _run_cli(["run", "--target", str(target), "--work-item", work_item, "--commit", commit_b])
+        record(
+            code2 != 0 and "already done" not in out2.lower(),
+            "re-running wi-bind at commit B with no answers does not exit 0 reporting stages already done",
+            f"code={code2} output={out2!r}",
+        )
+
+        trail_after_second = _trail_bytes(trail_path)
+        record(
+            trail_after_second == trail_after_first,
+            "the trail is byte-identical before and after the refused commit-B run",
+            (trail_after_first, trail_after_second),
+        )
+        record(
+            commit_b not in (trail_after_second or b"").decode("utf-8"),
+            "commit B appears nowhere in the trail",
+            trail_after_second,
+        )
+        events = _events(trail_path)
+        for stage in run_mod.STAGE_ORDER:
+            exited = _exited(events, stage, work_item)
+            record(
+                exited is not None and exited.get("commit") == commit_a,
+                f"{stage}'s recorded commit is still exactly commit A",
+                exited,
+            )
+
+
+def case_a_completed_work_item_at_the_same_commit_is_still_reported_already_done() -> None:
+    """The acceptance guard for the fix above: binding reuse to the commit must not break the
+    ordinary idempotent re-run this system has always supported. Same work item, same commit,
+    re-run with no new answers: still "already done", still exit 0, trail unchanged (nothing
+    to write — every stage is already closed for the exact candidate being asked about)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp)
+        work_item = "wi-same-commit"
+        commit_a = "cccc3333cccc3333cccc3333cccc3333cccc3333"
+        trail_path = target / run_mod.TRAIL_REL
+        argv = [
+            "run", "--target", str(target), "--work-item", work_item, "--commit", commit_a,
+            "--answer", "requirements=approve", "--answer", "release=approve",
+        ]
+        code1, out1 = _run_cli(argv)
+        record(code1 == 0, "the first call completes at commit A", f"code={code1} output={out1!r}")
+        trail_after_first = _trail_bytes(trail_path)
+
+        code2, out2 = _run_cli(
+            ["run", "--target", str(target), "--work-item", work_item, "--commit", commit_a]
+        )
+        record(code2 == 0, "re-running at the SAME commit still exits 0", f"code={code2} output={out2!r}")
+        record(
+            "7 already done" in out2,
+            "re-running at the same commit reports all seven stages already done",
+            out2,
+        )
+        trail_after_second = _trail_bytes(trail_path)
+        record(
+            trail_after_second == trail_after_first,
+            "re-running at the same commit writes nothing new to the trail",
+            (trail_after_first, trail_after_second),
+        )
+
+
+def case_a_changed_candidate_mid_trail_is_rejected_before_any_new_commit_evidence_is_written() -> None:
+    """PRO-49, reproduction 2 — the partial-trail case. Pause at `requirements` on commit A
+    (exit 2: `discovery` has already closed for commit A), then resume the SAME work item at
+    commit B with answers for both decisions. Before this fix, this was only caught at
+    `release`, after `requirements`, `architecture`, `implementation` and `verification` had
+    each already appended commit-B evidence on top of `discovery`'s commit-A evidence — a
+    permanently mixed trail. It must now be rejected before the second call writes anything at
+    all: `discovery` is already closed (for commit A) when the second call starts, so the
+    commit mismatch is caught there, before `requirements` (the actual pause point) is ever
+    looked at again."""
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp)
+        work_item = "wi-mix"
+        commit_a = "aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111"
+        commit_b = "bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222"
+        trail_path = target / run_mod.TRAIL_REL
+
+        code1, out1 = _run_cli(
+            ["run", "--target", str(target), "--work-item", work_item, "--commit", commit_a]
+        )
+        record(code1 == 2, "the first call pauses at requirements on commit A", f"code={code1} output={out1!r}")
+        events1 = _events(trail_path)
+        record(_exited(events1, "discovery", work_item) is not None, "discovery already closed for commit A", events1)
+        record(_exited(events1, "requirements", work_item) is None, "requirements is the pause point, not yet exited", events1)
+        trail_after_first = _trail_bytes(trail_path)
+
+        code2, out2 = _run_cli(
+            [
+                "run", "--target", str(target), "--work-item", work_item, "--commit", commit_b,
+                "--answer", "requirements=approve", "--answer", "release=approve",
+            ]
+        )
+        record(code2 != 0, "resuming the same work item at a different commit is refused", f"code={code2} output={out2!r}")
+        record(code2 != 2, "the refusal is not reported as an ordinary pause", f"code={code2} output={out2!r}")
+
+        trail_after_second = _trail_bytes(trail_path)
+        record(
+            trail_after_second == trail_after_first,
+            "the trail is byte-identical before and after the refused commit-B resume — "
+            "no partial, mixed-commit evidence is written",
+            (trail_after_first, trail_after_second),
+        )
+        record(
+            commit_b not in (trail_after_second or b"").decode("utf-8"),
+            "commit B appears nowhere in the trail — not even partially, as reproduction 2 used to leave it",
+            trail_after_second,
+        )
+        events2 = _events(trail_path)
+        for stage in ("architecture", "implementation", "verification", "release", "outcomes"):
+            record(
+                _entered_count(events2, stage, work_item) == 0,
+                f"{stage} was never entered by the rejected commit-B resume",
+                events2,
+            )
+
+
 CASES = [
     case_one_invocation_completes_all_seven_stages_with_answers_supplied_up_front,
     case_resume_after_pause_does_not_redo_completed_stages_or_reask_answered_decisions,
@@ -359,6 +508,9 @@ CASES = [
     case_an_invalid_commit_format_is_rejected,
     case_run_lifecycle_is_adapter_agnostic_and_fails_closed_on_a_candidate_head_mismatch,
     case_a_corrupt_trail_exits_differently_from_an_orderly_gate_stop,
+    case_a_completed_work_item_refuses_a_different_candidate_commit_rather_than_reusing_it,
+    case_a_completed_work_item_at_the_same_commit_is_still_reported_already_done,
+    case_a_changed_candidate_mid_trail_is_rejected_before_any_new_commit_evidence_is_written,
 ]
 
 

@@ -272,6 +272,14 @@ def run(
     gate_results_dir: Path | None = None,
     actor: dict[str, Any] | None = None,
 ) -> StageOutcome:
+    """`doc.commit` (PRO-49, board rejection of PR #22's first round) is forwarded to
+    `stage_runner.run_stage` the same way every other runner forwards its candidate commit
+    (`docs/adr/0008-candidate-commit-identity.md`), even though no gate criterion here checks
+    it — `outcomes` runs after `release`, so it is not one of `PRIOR_BLOCKING_STAGE_GATES`
+    `prior-gates-passed-on-commit` scans. Without this, this stage's `gate.evaluated`/
+    `stage.exited` events would always carry no commit at all, which `delivery/run.py`'s
+    completed-stage reuse check (PRO-49) would then read as "not provably the same candidate"
+    on every single run, re-running `outcomes` even when nothing changed."""
     return stage_runner.run_stage(
         port=port,
         trail_path=trail_path,
@@ -283,4 +291,5 @@ def run(
         evaluate_gate=lambda _artifacts: evaluate_gate(gate, project_root),
         gate_results_dir=gate_results_dir,
         actor=actor,
+        commit=doc.commit,
     )

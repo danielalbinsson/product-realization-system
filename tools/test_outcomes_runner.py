@@ -127,7 +127,7 @@ def _good_input(measure_ids: tuple[str, ...] = ("M1", "M2")) -> runner.OutcomesI
     return runner.OutcomesInput(
         short_name="invoice lookup",
         released_date="2026-11-01",
-        commit="abc123",
+        commit="abc1234567890abc1234567890abc1234567890",
         reported_date="2026-11-02",
         measures=measures,
         measures_caveat="Volume rose independently of this change for M2.",

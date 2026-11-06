@@ -22,6 +22,19 @@ would rework it, which this loop never does on its own); open with a pending hum
 that is open with *no* pending decision (`paused_on_other`) is exactly what `run_stage` itself
 refuses to guess past, and this loop does not either — `StageBlockedOnUnknownState` propagates.
 
+**"Already closed" is bound to the candidate commit, not just the work item (PRO-49, board
+rejection of PR #22's first round).** A stage closed in the trail for `work_item` at commit A is
+*not* already done for the same `work_item` at a different commit B — `_closed_stage` reads the
+commit `stage_runner.run_stage` stamped on that `stage.exited` event and this loop refuses the
+whole run, before calling anything, the moment a closed stage's recorded commit disagrees with
+`resolved_commit` (`StageBlockedOnCandidateMismatch`). A `stage.exited` with no recorded
+commit — a trail written before this check existed — is treated the same as a disagreement, not
+as a free pass: a trail that cannot prove it matches the candidate does not get to stand in for
+it. The same binding is enforced a second, independent way inside `stage_runner.run_stage`
+itself, for the *open* (paused) stage this loop is about to resume rather than skip — see that
+module's `StageBlockedOnCandidateMismatch` docstring for why a changed commit is not always
+visible through a changed `request_key` alone.
+
 **One retry after a pause, nothing more.** `run_stage`'s fresh branch returns `"paused"`
 unconditionally once a decision is opened, even when `port_factory`'s adapter resolved an
 answer for it immediately (PR #16's two-phase split: open and resume are always two calls,
@@ -66,7 +79,7 @@ from delivery.runners import outcomes as outcomes_runner  # noqa: E402
 from delivery.runners import release as release_runner  # noqa: E402
 from delivery.runners import requirements as requirements_runner  # noqa: E402
 from delivery.runners import verification as verification_runner  # noqa: E402
-from delivery.stage_runner import StageOutcome  # noqa: E402
+from delivery.stage_runner import StageBlockedOnCandidateMismatch, StageOutcome  # noqa: E402
 
 __all__ = [
     "GATES_REL",
@@ -176,22 +189,33 @@ def _read_events(trail_path: Path) -> list[dict[str, Any]]:
     return events
 
 
-def _closed_outcome(events: list[dict[str, Any]], stage_id: str, work_item: str) -> str | None:
-    """The `outcome` of the most recent `stage.exited` recorded for `(stage_id, work_item)`, or
-    `None` if this stage has never exited for this work item. `stage_runner.classify_stage`
-    cannot answer this by itself — a closed entered/exited pair and "never started" both read
-    back as `"fresh"` to it (by design: that is what makes rework possible at all) — so this
-    loop, which must never call a runner twice for the same closed stage, reads the trail for
-    the one fact `classify_stage` deliberately does not distinguish."""
-    outcome: str | None = None
+def _closed_stage(
+    events: list[dict[str, Any]], stage_id: str, work_item: str
+) -> tuple[str | None, str | None] | None:
+    """The `(outcome, commit)` of the most recent `stage.exited` recorded for
+    `(stage_id, work_item)`, or `None` if this stage has never exited for this work item.
+    `stage_runner.classify_stage` cannot answer this by itself — a closed entered/exited pair
+    and "never started" both read back as `"fresh"` to it (by design: that is what makes rework
+    possible at all) — so this loop, which must never call a runner twice for the same closed
+    stage at the same commit, reads the trail for the one fact `classify_stage` deliberately
+    does not distinguish.
+
+    `commit` (PRO-49, board rejection of PR #22's first round) is whatever `stage_runner.
+    run_stage` stamped onto that `stage.exited` event — `None` for a trail written before this
+    fix existed, which never recorded one at all. The caller treats that `None` as "not provably
+    the same candidate" rather than "reusable", the same safe default `run_stage`'s own
+    commit check now applies on resume: a trail that cannot prove it matches the candidate does
+    not get to stand in for it (see `run_lifecycle`'s commit-binding check, directly below this
+    function's one call site)."""
+    result: tuple[str | None, str | None] | None = None
     for event in events:
         if (
             event.get("type") == "stage.exited"
             and event.get("stage") == stage_id
             and event.get("work_item") == work_item
         ):
-            outcome = event.get("outcome")
-    return outcome
+            result = (event.get("outcome"), event.get("commit"))
+    return result
 
 
 def _resolved_stages(target: Path) -> dict[str, dict[str, Any]]:
@@ -434,8 +458,20 @@ def run_lifecycle(
             stage_reports.append(StageReport(stage=stage_id, status="disabled"))
             continue
 
-        prior_outcome = _closed_outcome(_read_events(trail_path), stage_id, work_item)
-        if prior_outcome is not None:
+        closed = _closed_stage(_read_events(trail_path), stage_id, work_item)
+        if closed is not None:
+            prior_outcome, prior_commit = closed
+            if prior_commit != resolved_commit:
+                raise StageBlockedOnCandidateMismatch(
+                    f"stage {stage_id!r} (work item {work_item!r}) was previously closed in the "
+                    f"trail for commit {prior_commit!r}, but this run is for commit "
+                    f"{resolved_commit!r} — refusing to treat a different candidate's result as "
+                    "proof for this one. Nothing has been written for this run. Run this work "
+                    f"item at commit {prior_commit!r} to see its prior result, or re-run it "
+                    f"fresh at {resolved_commit!r} under a new --work-item (PRO-49, board "
+                    "rejection of PR #22's first round: a completed stage's result is bound to "
+                    "the commit it was completed for, never to the work item alone)."
+                )
             stage_reports.append(StageReport(stage=stage_id, status="already_done", outcome=prior_outcome))
             if prior_outcome not in TERMINAL_OK:
                 return RunReport(work_item, resolved_commit, tuple(stage_reports), stop_reason="gate")

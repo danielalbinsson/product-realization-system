@@ -133,24 +133,41 @@ run: paused at 'requirements' awaiting a human decision — re-run this same com
 
 (exit code `2`). Re-running the **same command** with `--work-item` and `--commit` unchanged
 and that stage's `--answer` now supplied resumes from exactly that point — stages already
-closed in the trail are never redone, and a decision already answered is never asked again
-(PR #16, PR #21's pause/resume paths; `delivery/run.py`'s module docstring has the detail). A
-stage whose gate does not pass (`fail` or `blocked`), or a rejected decision, stops the run the
-same way a missing answer does, but with exit code `1`. The completion line breaks the count
-down by what actually happened to each stage — ran and passed this invocation, already done
-from an earlier one, or disabled in this project's `.delivery/config.yaml` — rather than
-reporting one number that reads as "N stages ran" when some of them did not run at all.
+closed in the trail *for that same commit* are never redone, and a decision already answered is
+never asked again (PR #16, PR #21's pause/resume paths; `delivery/run.py`'s module docstring has
+the detail). A stage whose gate does not pass (`fail` or `blocked`), or a rejected decision,
+stops the run the same way a missing answer does, but with exit code `1`. The completion line
+breaks the count down by what actually happened to each stage — ran and passed this invocation,
+already done from an earlier one, or disabled in this project's `.delivery/config.yaml` —
+rather than reporting one number that reads as "N stages ran" when some of them did not run at
+all.
+
+**Completed-stage reuse is bound to the candidate commit, not just `--work-item` (PRO-49, board
+rejection of PR #22's first round).** A `--work-item` that completed, or paused mid-way, at
+commit A and is then re-run with a *different* `--commit` (explicit, or derived from a changed
+`--work-item` default) is refused outright — exit `3`, trail untouched, no stage called — naming
+both commits. This is deliberate and is not the "lower-risk option" being silently generous: a
+human decision captured for commit A (`requirements`'s or `release`'s approval) must never be
+read as satisfying the same decision for commit B, and the only way to guarantee that without
+inventing a second notion of "the same work item" is to refuse the mismatch rather than quietly
+re-run or quietly reuse. A `stage.exited` written before this check existed, with no commit
+recorded at all, is treated the same as a mismatch — not as a free pass — for the same reason.
+Run a changed candidate under a **new `--work-item`**; it gets its own trail scope and its own
+approvals, same as always.
 
 Exit codes: `0` complete, `1` a gate did not pass or the command line was rejected (a bad
 `--answer` or `--commit`), `2` paused awaiting a human decision, `3` an unexpected error (a
-corrupt evidence trail, or any other case this loop or a runner refuses to guess past rather
-than resolve). `3` is deliberately distinct from `1`: a corrupt trail and a gate that failed as
-designed are not the same outcome, and reading only `$?` must be able to tell them apart.
+corrupt evidence trail, a `--commit` that disagrees with this work item's trail, or any other
+case this loop or a runner refuses to guess past rather than resolve). `3` is deliberately
+distinct from `1`: a corrupt trail and a gate that failed as designed are not the same outcome,
+and reading only `$?` must be able to tell them apart.
 
-**A rejected decision is terminal for that work item.** `requirements` and `release`'s
-`stage.exited` with `outcome=fail` — what a `reject` answer records — is, like any other closed
-stage, never redone: the next invocation sees `requirements` already closed and reports
-`already done outcome=fail`, then stops the run the same way a failing gate does. Answering the
+**A rejected decision is terminal for that work item, at that commit.** `requirements` and
+`release`'s `stage.exited` with `outcome=fail` — what a `reject` answer records — is, like any
+other closed stage, never redone *for the commit it closed at*: the next invocation at the same
+commit sees `requirements` already closed and reports `already done outcome=fail`, then stops
+the run the same way a failing gate does. (The same invocation at a *different* commit is
+refused outright per the commit-binding rule above, not reported as `already done`.) Answering the
 same `--work-item` with `--answer requirements=approve` after that does **not** reopen it — the
 new answer is never looked at, because the loop only calls a stage's runner when the trail has
 no `stage.exited` for it yet, and `fail` is as closed as `pass`. This may well be correct for an

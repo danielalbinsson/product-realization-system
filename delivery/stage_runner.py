@@ -87,8 +87,9 @@ class StageBlockedOnUnknownState(RuntimeError):
 
 
 class StageBlockedOnCandidateMismatch(RuntimeError):
-    """A resuming call names a `request_key` that does not match the pending decision found on
-    the trail (PRO-38 follow-up, board review of PR #20).
+    """A resuming call names a `request_key`, or a `commit`, that does not match the pending
+    decision found on the trail (PRO-38 follow-up, board review of PR #20; PRO-49, board
+    rejection of PR #22's first round).
 
     `classify_stage` finds `paused_on_human` by stage id and work item alone — it has no notion
     of *which attempt* is pending, only that one is. That is fine as long as the candidate being
@@ -115,6 +116,20 @@ class StageBlockedOnCandidateMismatch(RuntimeError):
     intended retry — is unaffected: its `request_key` matches the handle it is about to resume,
     by construction, and `decision` remains optional on resume precisely for callers with no
     candidate identity to assert (see `run_stage`'s docstring).
+
+    `request_key` is not always a reliable proxy for "which candidate", though — PRO-49 is the
+    case that proves it. `requirements`'s `approve-measures` key is a digest of its rendered
+    artifacts, not of the commit; a resuming call for a *different* commit but *identical*
+    content (the common case in this codebase's own demos, where nothing about the rendered
+    requirements varies with the commit) supplies the same `request_key` both times and the
+    check above never fires. So `run_stage` also compares `commit`, independently, against the
+    commit recorded on this attempt's own `gate.evaluated` event — the same field
+    `prior-gates-passed-on-commit` already trusts at `release` — and raises this same exception
+    when they disagree, before `port.resume_human_decision` is ever called (so a rejected resume
+    writes nothing, the same guarantee the request_key check already gave). The two checks are
+    deliberately independent: a stage whose `request_key` happens to be commit-free is still
+    caught by the commit check, and a stage whose `request_key` does encode the commit is caught
+    twice, which costs nothing and is the point (ADR-0005's own "redundancy is the point").
     """
 
 
@@ -258,6 +273,26 @@ def _last_gate_outcome(trail_path: Path, stage_id: str, gate_id: str) -> str | N
     return outcome
 
 
+def _last_recorded_commit(trail_path: Path, stage_id: str, work_item: str) -> str | None:
+    """The `commit` stamped on the most recent `gate.evaluated` recorded for this stage and
+    work item, or `None` if none was ever recorded — a caller that never passed `commit` when
+    this attempt opened, or a trail predating commit stamping entirely.
+
+    Scoped by `work_item`, unlike `_last_gate_outcome` (an existing gap this fix does not touch):
+    two work items pausing the same stage id at different commits must never be read as one
+    answering the other's question (PRO-49).
+    """
+    commit: str | None = None
+    for event in _read_trail_events(trail_path):
+        if (
+            event.get("type") == "gate.evaluated"
+            and event.get("stage") == stage_id
+            and event.get("work_item") == work_item
+        ):
+            commit = event.get("commit")
+    return commit
+
+
 def _write_gate_result(
     *,
     gate_results_dir: Path,
@@ -343,17 +378,24 @@ def run_stage(
     caught into a status, because all three are exactly the cases this runner must not guess
     its way past (see the module docstring and `_read_trail_events`).
 
-    `commit`, if given, is stamped onto the `gate.evaluated` event this call records on a fresh
-    run (never on a resume, which records no new `gate.evaluated`). It stays optional here,
-    generically, because this is library code any project's lifecycle could drive and nothing
-    here should force a stage to have an opinion about commits — but as of S2 continued
+    `commit`, if given, is stamped onto the `gate.evaluated` **and** `stage.exited` events this
+    call records on a fresh run (never on a resume, which records no new `gate.evaluated`, but
+    does record `stage.exited` — stamped with this call's `commit`, so a later `stage.exited`
+    reader has the same provenance a `gate.evaluated` reader already did). It stays optional
+    here, generically, because this is library code any project's lifecycle could drive and
+    nothing here should force a stage to have an opinion about commits — but as of S2 continued
     (PRO-38), every one of the core's seven runners does pass it: `discovery`, `requirements`,
     `architecture`, `implementation` and `verification` thread through the caller-asserted
     candidate commit for their work item, and `release` always has
     (`docs/adr/0008-candidate-commit-identity.md`). Recording it directly on the trail, rather
     than only in a document, is what lets a later reader (`delivery/runners/release.py`'s own
-    `prior-gates-passed-on-commit`, or a future one) check a gate's commit against the trail
-    rather than trust a caller's prose.
+    `prior-gates-passed-on-commit`, `delivery/run.py`'s completed-stage reuse check, or a future
+    one) check a gate's commit against the trail rather than trust a caller's prose.
+
+    On a resuming call, a `commit` that disagrees with the one recorded on this attempt's own
+    `gate.evaluated` is refused the same way a mismatched `request_key` is (PRO-49, board
+    rejection of PR #22's first round) — see `StageBlockedOnCandidateMismatch`, whose docstring
+    explains why `request_key` alone is not always enough to catch this.
     """
     state = classify_stage(trail_path, stage_id, work_item=work_item)
 
@@ -382,6 +424,20 @@ def run_stage(
                 "different candidate; this runner will not let a changed candidate consume an "
                 "earlier candidate's answer (ADR-0005, see StageBlockedOnCandidateMismatch)."
             )
+        if commit is not None:
+            recorded_commit = _last_recorded_commit(trail_path, stage_id, work_item)
+            if recorded_commit != commit:
+                raise StageBlockedOnCandidateMismatch(
+                    f"stage {stage_id!r} (work item {work_item!r}) has a pending human decision "
+                    f"opened against commit {recorded_commit!r}, but this call supplied commit "
+                    f"{commit!r} — the candidate changed while that decision was still open. "
+                    "Resolve the pending decision (have it answered, or have an operator inspect "
+                    "the trail and supersede it) before resuming with a different candidate; this "
+                    "runner will not let a changed candidate consume an earlier candidate's "
+                    "answer (ADR-0005, PRO-49, see StageBlockedOnCandidateMismatch). This check "
+                    "is independent of the request_key check above because not every stage's "
+                    "request_key varies with the commit."
+                )
         answer = port.resume_human_decision(handle)
         if answer is None:
             return StageOutcome(status="paused", stage=stage_id, reason="awaiting_human_decision", decision_handle=handle)
@@ -401,9 +457,12 @@ def run_stage(
         else:
             exit_outcome = gate_outcome or "blocked"
 
-        port.record_evidence(
-            {"type": "stage.exited", "stage": stage_id, "work_item": work_item, "outcome": exit_outcome}
-        )
+        exit_event: dict[str, Any] = {
+            "type": "stage.exited", "stage": stage_id, "work_item": work_item, "outcome": exit_outcome,
+        }
+        if commit is not None:
+            exit_event["commit"] = commit
+        port.record_evidence(exit_event)
         return StageOutcome(status="exited", stage=stage_id, outcome=exit_outcome)
 
     # state == "fresh"
@@ -487,5 +546,8 @@ def run_stage(
             status="paused", stage=stage_id, reason="awaiting_human_decision", decision_handle=handle, artifacts=artifacts
         )
 
-    port.record_evidence({"type": "stage.exited", "stage": stage_id, "work_item": work_item, "outcome": outcome})
+    exit_event: dict[str, Any] = {"type": "stage.exited", "stage": stage_id, "work_item": work_item, "outcome": outcome}
+    if commit is not None:
+        exit_event["commit"] = commit
+    port.record_evidence(exit_event)
     return StageOutcome(status="exited", stage=stage_id, outcome=outcome, artifacts=artifacts)

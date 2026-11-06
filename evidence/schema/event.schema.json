@@ -111,7 +111,7 @@
     },
     "commit": {
       "type": "string",
-      "description": "The commit a gate.evaluated event's result is about, if the stage that produced it has one to name. Optional and additive: most stages evaluate before any commit exists, so most gate.evaluated events carry no commit at all, which is a legitimate 'not established' rather than a defect. Lets a reader of the trail (e.g. release's prior-gates-passed-on-commit) check a prior gate's commit against the one being released instead of trusting a document's word for it."
+      "description": "The commit a gate.evaluated or stage.exited event is about, if the stage that produced it has one to name. Optional and additive: most stages evaluate before any commit exists, so most such events carry no commit at all, which is a legitimate 'not established' rather than a defect. Lets a reader of the trail (e.g. release's prior-gates-passed-on-commit, or delivery/run.py's completed-stage reuse check, PRO-49) check a prior stage's commit against the one it is being compared to instead of trusting a document's word for it."
     },
     "reason": {
       "type": "string",
