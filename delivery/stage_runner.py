@@ -73,6 +73,8 @@ __all__ = [
     "StageBlockedOnUnknownState",
     "StageOutcome",
     "classify_stage",
+    "describe_recorded_commit",
+    "last_recorded_commit",
     "run_stage",
 ]
 
@@ -273,7 +275,7 @@ def _last_gate_outcome(trail_path: Path, stage_id: str, gate_id: str) -> str | N
     return outcome
 
 
-def _last_recorded_commit(trail_path: Path, stage_id: str, work_item: str) -> str | None:
+def last_recorded_commit(trail_path: Path, stage_id: str, work_item: str) -> str | None:
     """The `commit` stamped on the most recent `gate.evaluated` recorded for this stage and
     work item, or `None` if none was ever recorded — a caller that never passed `commit` when
     this attempt opened, or a trail predating commit stamping entirely.
@@ -281,6 +283,13 @@ def _last_recorded_commit(trail_path: Path, stage_id: str, work_item: str) -> st
     Scoped by `work_item`, unlike `_last_gate_outcome` (an existing gap this fix does not touch):
     two work items pausing the same stage id at different commits must never be read as one
     answering the other's question (PRO-49).
+
+    Public, not private (PRO-51, fix round 4 on PR #22): `delivery/cli.py`'s
+    `_make_port_factory` needs this exact fact — what commit a pending decision was opened
+    against — to commit-bind its own eager-answer write, the same way `run_stage`'s own
+    `paused_on_human` branch already does below. Promoted rather than reached into from outside
+    this module as a private name, so the one definition of "what commit is this pending
+    decision for" has one public home instead of two readings of the same trail.
     """
     commit: str | None = None
     for event in _read_trail_events(trail_path):
@@ -291,6 +300,22 @@ def _last_recorded_commit(trail_path: Path, stage_id: str, work_item: str) -> st
         ):
             commit = event.get("commit")
     return commit
+
+
+def describe_recorded_commit(commit: str | None) -> str:
+    """Readable prose for a `last_recorded_commit`-style result, for every message that names
+    one (PRO-51 R2): `f"commit {commit!r}"` for a real commit, and a sentence explaining the
+    absence — never a bare `{None!r}` leaking into a refusal a human or CI log has to read.
+    `None` here always means the same thing wherever it is checked: a `stage.exited` or
+    `gate.evaluated` written before commit stamping existed, or by a caller that never passed
+    one — not "unknown" in any other sense.
+    """
+    if commit is None:
+        return (
+            "no recorded commit (a trail predating commit stamping, or an attempt whose "
+            "gate.evaluated never recorded one)"
+        )
+    return f"commit {commit!r}"
 
 
 def _write_gate_result(
@@ -425,12 +450,12 @@ def run_stage(
                 "earlier candidate's answer (ADR-0005, see StageBlockedOnCandidateMismatch)."
             )
         if commit is not None:
-            recorded_commit = _last_recorded_commit(trail_path, stage_id, work_item)
+            recorded_commit = last_recorded_commit(trail_path, stage_id, work_item)
             if recorded_commit != commit:
                 raise StageBlockedOnCandidateMismatch(
                     f"stage {stage_id!r} (work item {work_item!r}) has a pending human decision "
-                    f"opened against commit {recorded_commit!r}, but this call supplied commit "
-                    f"{commit!r} — the candidate changed while that decision was still open. "
+                    f"opened against {describe_recorded_commit(recorded_commit)}, but this call "
+                    f"supplied commit {commit!r} — the candidate changed while that decision was still open. "
                     "Resolve the pending decision (have it answered, or have an operator inspect "
                     "the trail and supersede it) before resuming with a different candidate; this "
                     "runner will not let a changed candidate consume an earlier candidate's "

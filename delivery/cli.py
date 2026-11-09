@@ -27,6 +27,11 @@ from delivery import ledger as ledger_mod
 from delivery import run as run_mod
 from delivery import status as status_mod
 from delivery.orchestration.port import HumanDecision, pending_decisions
+from delivery.stage_runner import (
+    StageBlockedOnCandidateMismatch,
+    describe_recorded_commit,
+    last_recorded_commit,
+)
 
 
 def cmd_validate(args: argparse.Namespace) -> int:
@@ -112,7 +117,7 @@ def _validate_answers(answers: dict[str, str], known_options: dict[str, frozense
             )
 
 
-def _make_port_factory(trail_path: Path, work_item: str, answers: dict[str, str]):
+def _make_port_factory(trail_path: Path, work_item: str, answers: dict[str, str], resolved_commit: str):
     """One `FakeAdapter` per stage call (PRO-43). Two separate mechanisms, for two separate
     moments a decision can need an answer:
 
@@ -131,6 +136,22 @@ def _make_port_factory(trail_path: Path, work_item: str, answers: dict[str, str]
     The sidecar answer file next to `trail_path` (not this adapter instance) is `FakeAdapter`'s
     actual source of truth across calls, so a fresh instance per stage costs nothing and keeps
     one stage's answer from ever being offered to another's decision.
+
+    `resolved_commit` (PRO-51, fix round 4 on PR #22) is the exact value `cmd_run` resolved via
+    `run_mod.resolve_commit` and threads through to `run_lifecycle` — passed in rather than
+    re-derived here, so the two cannot drift. The second bullet above used to answer *any*
+    pending decision matching `(stage, work_item)` with no regard for which candidate commit it
+    was opened against, and it wrote straight to the sidecar — `FakeAdapter`'s durable,
+    cross-call source of truth — before `stage_runner.run_stage`'s own commit check (the second
+    of the two independent enforcement points from PRO-49) ever ran. A caller resuming at a
+    different commit was correctly refused by that later check, but only after this block had
+    already persisted its `--answer` against the old candidate's decision; a later call at the
+    *original* commit, answered or not, then read that persisted answer back and walked straight
+    through — the exact harm ADR-0005 exists to prevent, reached a third way. This block now
+    checks the same fact `run_stage` checks, the same way, before calling `port.answer` at all:
+    a pending decision with no provable match to `resolved_commit` gets no write, here or in
+    `stage_runner.run_stage` — neither the trail nor the sidecar. Back-compat default matches
+    round 2: a pending decision with no recorded commit is refused, not waved through.
     """
 
     def factory(stage_id: str) -> FakeAdapter:
@@ -157,6 +178,21 @@ def _make_port_factory(trail_path: Path, work_item: str, answers: dict[str, str]
                     raise ValueError(
                         f"--answer {stage_id}={option_id!r} is not one of this decision's "
                         f"options: {sorted(handle.option_ids)}"
+                    )
+                recorded_commit = last_recorded_commit(trail_path, stage_id, work_item)
+                if recorded_commit != resolved_commit:
+                    raise StageBlockedOnCandidateMismatch(
+                        f"stage {stage_id!r} (work item {work_item!r}) has a pending human "
+                        f"decision opened against {describe_recorded_commit(recorded_commit)}, "
+                        f"but this run is for commit {resolved_commit!r} — refusing to let "
+                        f"--answer {stage_id}={option_id!r} be recorded against a decision "
+                        "opened for a different candidate. Nothing has been written for this "
+                        "run — not the evidence trail, and not FakeAdapter's sidecar answer "
+                        "file, which an earlier round of this fix left reachable before this "
+                        "check existed (PRO-51, fix round 4 on PR #22; same guarantee PRO-49's "
+                        "two enforcement points already give the trail itself). Re-run at the "
+                        "commit this decision was opened for to answer it, or use a new "
+                        "--work-item to run a different candidate."
                     )
                 port.answer(handle.id, option_id, responder="delivery-run-cli")
 
@@ -193,7 +229,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         report = run_mod.run_lifecycle(
             target=target,
             work_item=args.work_item,
-            port_factory=_make_port_factory(trail_path, args.work_item, answers),
+            port_factory=_make_port_factory(trail_path, args.work_item, answers, resolved_commit),
             forge=forge,
             commit=resolved_commit,
             pr_number=args.pr_number,
@@ -209,6 +245,18 @@ def cmd_run(args: argparse.Namespace) -> int:
         # runner refusing to guess past something it cannot honestly resolve — never a
         # `RunReport.stop_reason`, which is how every *orderly* stop (gate, pause) is reported
         # instead. See `build_parser`'s `p_run` help for the full exit-code table.
+        #
+        # R4 (PRO-51, fix round 4 on PR #22, documented only — no code change this round): exit
+        # 3 is one code for two different shapes of "could not honestly resolve" — a trail this
+        # loop cannot even parse (`CorruptEvidenceTrail`) and a trail it can parse perfectly well
+        # but that proves the candidate changed (`StageBlockedOnCandidateMismatch`). A caller
+        # reading only `$?` cannot tell "fix your trail" from "fix your --commit" apart from exit
+        # 1 (an orderly gate stop) and exit 2 (paused), but also cannot tell them apart from each
+        # other. Left as one code this round rather than split, because every caller today
+        # (`tools/test_delivery_run.py`, this PR's own CI gates) only ever branches on
+        # "3 vs. not 3"; splitting it is this ticket's call to make, not this round's, and would
+        # cost every one of those call sites a second comparison for a distinction nothing yet
+        # reads.
         print(f"run: unexpected error — {exc}")
         return 3
 

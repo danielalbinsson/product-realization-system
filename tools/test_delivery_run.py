@@ -84,6 +84,15 @@ def _trail_bytes(trail_path: Path) -> bytes | None:
     return trail_path.read_bytes() if trail_path.exists() else None
 
 
+def _sidecar_path(trail_path: Path) -> Path:
+    return trail_path.with_name(trail_path.name + ".fake-answers.json")
+
+
+def _sidecar_bytes(trail_path: Path) -> bytes | None:
+    path = _sidecar_path(trail_path)
+    return path.read_bytes() if path.exists() else None
+
+
 def case_one_invocation_completes_all_seven_stages_with_answers_supplied_up_front() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         target = Path(tmp)
@@ -498,6 +507,129 @@ def case_a_changed_candidate_mid_trail_is_rejected_before_any_new_commit_evidenc
             )
 
 
+def case_an_eager_answer_for_a_pending_decision_is_commit_bound_before_it_writes_the_sidecar() -> None:
+    """PRO-51, fix round 4 on PR #22 — T1, the exploit, closed. `_make_port_factory`'s eager
+    per-stage answer used to filter a pending decision by `(stage, work_item)` alone, no commit
+    comparison, and write straight to `FakeAdapter`'s sidecar answer file — the adapter's actual
+    source of truth across calls — before `stage_runner.run_stage`'s own commit check (round 2's
+    second enforcement point) ever ran. A resuming call at the wrong commit was still correctly
+    refused, but only *after* its `--answer` had already been persisted against the *old*
+    candidate's decision: a later call back at the original commit, with no `--answer` at all,
+    read that persisted answer off the sidecar and walked straight through — an approval given
+    for one candidate, spent on another, routed through the sidecar instead of the trail (the
+    same class of defect PRO-49 closed twice over for the trail itself, reached a third way).
+
+    `discovery` is disabled here so `requirements` is the first stage this loop ever calls a
+    runner for. That is deliberate, not incidental: `requirements` only ever *pauses* here, it
+    never *closes*, so `run_lifecycle`'s own already-closed-stage check (`delivery/run.py`'s
+    `_closed_stage`, exercised directly by `tools/test_delivery_run.py`'s other PRO-49 cases)
+    never has anything to compare commits against and does not fire first — if `discovery` ran
+    and closed ahead of `requirements`, *that* check would catch the commit-B re-run before this
+    case ever reached the eager-answer block this fix actually changes, and T1 would be
+    exercising the wrong defect."""
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp)
+        work_item = "wi-eager-bind"
+        commit_a = "aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111"
+        commit_b = "bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222"
+        trail_path = target / run_mod.TRAIL_REL
+
+        # Materialize discovery's artifact (a fixed path, not partitioned by --work-item) under
+        # a throwaway work item, then disable discovery for the scenario's own work item — so
+        # `requirements` below is the first stage THIS work item's run ever calls a runner for,
+        # without `run_lifecycle`'s already-closed-stage check (`delivery/run.py`'s
+        # `_closed_stage`) having a closed `discovery` to compare commits against and fire on
+        # first, ahead of the eager-answer block this case actually exercises.
+        prep_code, prep_out = _run_cli(
+            [
+                "run", "--target", str(target), "--work-item", "wi-eager-bind-prep", "--commit", commit_a,
+                "--short-name", "sample change (prep, discovery artifact only)",
+            ]
+        )
+        record(prep_code == 2, "the prep run produces discovery's artifact and pauses at requirements", f"code={prep_code} output={prep_out!r}")
+        config_dir = target / ".delivery"
+        (config_dir / "config.yaml").write_text("stages:\n  discovery:\n    enabled: false\n", encoding="utf-8")
+
+        code1, out1 = _run_cli(["run", "--target", str(target), "--work-item", work_item, "--commit", commit_a])
+        record(code1 == 2, "the first call pauses at requirements on commit A", f"code={code1} output={out1!r}")
+        events1 = _events(trail_path)
+        record(_exited(events1, "requirements", work_item) is None, "requirements has not exited — it is the pause point", events1)
+        trail_after_first = _trail_bytes(trail_path)
+        sidecar_after_first = _sidecar_bytes(trail_path)
+
+        code2, out2 = _run_cli(
+            [
+                "run", "--target", str(target), "--work-item", work_item, "--commit", commit_b,
+                "--answer", "requirements=approve",
+            ]
+        )
+        record(code2 != 0, "step 2 — resuming at a different commit with --answer is refused", f"code={code2} output={out2!r}")
+        record(code2 != 2, "step 2's refusal is not reported as an ordinary pause", f"code={code2} output={out2!r}")
+
+        trail_after_second = _trail_bytes(trail_path)
+        record(
+            trail_after_second == trail_after_first,
+            "step 2 — the trail is byte-identical across the refused commit-B resume",
+            (trail_after_first, trail_after_second),
+        )
+        sidecar_after_second = _sidecar_bytes(trail_path)
+        record(
+            sidecar_after_second == sidecar_after_first,
+            "step 2 — the sidecar answers file is byte-identical across the refused commit-B "
+            "resume: the eager answer must not have reached FakeAdapter.answer at all",
+            (sidecar_after_first, sidecar_after_second),
+        )
+
+        # The assertion that actually matters (per the brief: the first three can pass while
+        # the harm remains). Re-run at the ORIGINAL commit, no --answer at all. If the eager
+        # block's write ever reached the sidecar despite step 2's refusal, this walks straight
+        # through on an approval no human ever gave for commit A.
+        code3, out3 = _run_cli(["run", "--target", str(target), "--work-item", work_item, "--commit", commit_a])
+        record(
+            code3 == 2,
+            "step 3 — re-running at the ORIGINAL commit with no --answer still STOPS FOR A "
+            "HUMAN at requirements, rather than walking through on the commit-B attempt's "
+            "sidecar-persisted answer",
+            f"code={code3} output={out3!r}",
+        )
+        events3 = _events(trail_path)
+        record(_exited(events3, "requirements", work_item) is None, "step 3 — requirements still has not exited at commit A", events3)
+
+
+def case_an_eager_answer_at_the_same_commit_still_fires_and_completes_the_run() -> None:
+    """PRO-51, fix round 4 on PR #22 — T2, the acceptance case. Commit-binding the eager answer
+    in `_make_port_factory` must not turn an ordinary same-candidate resume into a refusal: pause
+    at `requirements` on commit A, then resume at the SAME commit A supplying
+    `--answer requirements=approve` (and `release=approve`, reached once requirements clears).
+    The eager answer must still fire and the run must still complete, exactly as it did before
+    this fix — this is the case most likely to break by over-correcting T1."""
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp)
+        work_item = "wi-eager-same-commit"
+        commit_a = "cccc4444cccc4444cccc4444cccc4444cccc4444"
+        trail_path = target / run_mod.TRAIL_REL
+
+        code1, out1 = _run_cli(["run", "--target", str(target), "--work-item", work_item, "--commit", commit_a])
+        record(code1 == 2, "the first call pauses at requirements", f"code={code1} output={out1!r}")
+
+        code2, out2 = _run_cli(
+            [
+                "run", "--target", str(target), "--work-item", work_item, "--commit", commit_a,
+                "--answer", "requirements=approve", "--answer", "release=approve",
+            ]
+        )
+        record(
+            code2 == 0,
+            "resuming at the SAME commit with --answer completes the run — commit-binding does "
+            "not break the ordinary resume path",
+            f"code={code2} output={out2!r}",
+        )
+        events2 = _events(trail_path)
+        for stage in run_mod.STAGE_ORDER:
+            exited = _exited(events2, stage, work_item)
+            record(exited is not None and exited.get("outcome") == "pass", f"{stage} exited pass", exited)
+
+
 CASES = [
     case_one_invocation_completes_all_seven_stages_with_answers_supplied_up_front,
     case_resume_after_pause_does_not_redo_completed_stages_or_reask_answered_decisions,
@@ -511,6 +643,8 @@ CASES = [
     case_a_completed_work_item_refuses_a_different_candidate_commit_rather_than_reusing_it,
     case_a_completed_work_item_at_the_same_commit_is_still_reported_already_done,
     case_a_changed_candidate_mid_trail_is_rejected_before_any_new_commit_evidence_is_written,
+    case_an_eager_answer_for_a_pending_decision_is_commit_bound_before_it_writes_the_sidecar,
+    case_an_eager_answer_at_the_same_commit_still_fires_and_completes_the_run,
 ]
 
 
