@@ -7,7 +7,7 @@ demonstration to be finished and its evidence kept before Paperclip integration 
 
 This directory is the evidence, not a rerunnable demo: the two pauses were answered by a person
 in a Paperclip inbox, and those interactions are now closed. What is reproducible is the local
-path, which needs none of this — see `demo-pro58-local/` for that.
+path, which needs none of this — see `demo-pro58-check/` for that.
 
 - **Code:** branch `pro-44/wire-paperclip-adapter`, head `77f7390` (PR #23, CI green on that head).
 - **Work item:** `pro44-live-demo-v2`, candidate commit `123f5d1b06f947aa423ffb2d8e19c69d0af12698`.

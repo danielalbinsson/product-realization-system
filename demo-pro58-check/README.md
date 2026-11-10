@@ -8,6 +8,13 @@ This directory is the check of how much of that already exists. The answer is: a
 properties, on merged `main`, today. `verify-local.sh` runs them and `transcript.txt` is its
 output, unedited.
 
+> **Directory name.** This was captured from a working directory named `demo-pro58-local/`, and
+> the paths printed inside `transcript.txt` still say so — it is an unedited capture and has not
+> been rewritten. It is stored here as `demo-pro58-check/` so that it does not collide with
+> PRO-59's *post*-fix acceptance transcript (PR #25), which keeps the `demo-pro58-local/` name.
+> This directory is the **before**: the measurement that found the gaps below. That one is the
+> **after**.
+
 - **Core under test:** `8146159` — the merge of PR #22 (`delivery run`), which is what `main`
   holds. Not a branch, not a patched copy.
 - **Dependencies:** `python3`, `PyYAML`, `jsonschema`. No network, no daemon, no account.
