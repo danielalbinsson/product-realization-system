@@ -42,6 +42,14 @@ ALLOWED_PREFIXES = ("adapters/", "docs/", "README.md", ".git/")
 # the contract holds for each of them, and this file has to say the platform's own literals
 # out loud to describe what it forbids.
 ALLOWED_FILES = {
+    # PRO-43: `delivery run` is the first CLI command that touches an `OrchestrationPort` /
+    # `ForgePort` at all, and something has to pick a concrete one — `delivery/run.py` itself
+    # stays adapter-agnostic (`port_factory` and `forge` are parameters, same shape
+    # `stage_runner.run_stage` and every runner already take), but `delivery/cli.py`'s
+    # `cmd_run` is the one composition root that wires `FakeAdapter`/`FakeForge` as this
+    # slice's default (ADR-0002's "M2 ships a minimal local/CLI adapter"). Exempted the same
+    # way a contract test is: named here, reviewable, not a wildcard.
+    "delivery/cli.py",
     "tools/test_orchestration_port.py",
     "tools/test_two_phase_adversarial.py",
     "tools/test_decision_request_key.py",
@@ -56,6 +64,11 @@ ALLOWED_FILES = {
     "tools/test_outcomes_runner.py",
     "tools/test_release_runner.py",
     "tools/test_seven_stage_candidate_commit.py",
+    # PRO-47 finding 3: proving `delivery.run.run_lifecycle` is adapter-agnostic requires
+    # driving it directly (not through `delivery/cli.py`) with a `FakeAdapter`-backed
+    # orchestration port and a minimal, contract-only `ForgePort` stub that is *not*
+    # `FakeForge` — the same reason every runner's own contract-test file above is exempted.
+    "tools/test_delivery_run.py",
     "tools/test_forge_port.py",
     "tools/test_github_forge.py",
     "tools/check_containment.py",

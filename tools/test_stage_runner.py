@@ -560,6 +560,184 @@ def case_resuming_with_a_different_request_key_is_refused_not_silently_resolved(
         _assert_trail_valid(trail_path, "requirements/mismatch-then-matched")
 
 
+def case_resuming_with_a_different_commit_is_refused_even_when_request_key_matches() -> None:
+    """PRO-49 (board rejection of PR #22's first round, reproduction 2): `requirements`'s
+    `approve-measures` request_key is a digest of its *rendered artifacts*, not of the commit
+    (`delivery/runners/requirements.py`'s own docstring) — so a resuming call for a genuinely
+    different candidate commit, with identical content, supplies the exact same request_key the
+    case above relies on to detect a changed candidate, and that check never fires. Proven here
+    with the request_key held constant across both calls and only `commit` changed, so this is
+    known to be a property of the new, independent commit check — not an accident of the
+    request_key check happening to also cover it. Also proves the check fires *before*
+    `port.resume_human_decision` is called: if it did not, `produce_artifacts` below would be
+    unreachable (the resume path never calls it) but `human.decision_answered` would still land
+    on the trail, which the event-count assertion below would catch."""
+    with tempfile.TemporaryDirectory() as tmp_s:
+        tmp = Path(tmp_s)
+        trail_path = _new_trail(tmp)
+        port = FakeAdapter(trail_path=trail_path, decide=lambda _p, _o: None)
+        gate = _gate_for("requirements")
+        ids = _criterion_ids(gate)
+        commit_a = "aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111"
+        commit_b = "bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222"
+
+        outcome1 = runner.run_stage(
+            port=port,
+            trail_path=trail_path,
+            work_item="wi-commit-mismatch",
+            stage_id="requirements",
+            gate=gate,
+            human_decision=_CORE_STAGES["requirements"]["human_decision"],
+            produce_artifacts=_produce_requirements_artifacts,
+            evaluate_gate=lambda artifacts: _all_pass(ids),
+            decision=_requirements_decision("approve-measures:digest-same"),
+            gate_results_dir=tmp / "gates",
+            commit=commit_a,
+        )
+        record(outcome1.status == "paused", "fresh call at commit A pauses", outcome1.status)
+
+        raised = False
+        try:
+            runner.run_stage(
+                port=port,
+                trail_path=trail_path,
+                work_item="wi-commit-mismatch",
+                stage_id="requirements",
+                gate=gate,
+                human_decision=_CORE_STAGES["requirements"]["human_decision"],
+                produce_artifacts=lambda: (_ for _ in ()).throw(AssertionError("must not re-run while resolving a commit mismatch")),
+                evaluate_gate=lambda artifacts: _all_pass(ids),
+                # Same request_key as the fresh call — content has not changed — only the
+                # candidate commit has. The request_key check alone would wave this through.
+                decision=_requirements_decision("approve-measures:digest-same"),
+                gate_results_dir=tmp / "gates",
+                commit=commit_b,
+            )
+        except runner.StageBlockedOnCandidateMismatch as exc:
+            raised = True
+            record(
+                commit_a in str(exc) and commit_b in str(exc),
+                "the error names both the commit the decision was opened against and the one just supplied",
+                str(exc),
+            )
+        record(raised, "a resume naming a different commit is refused even though request_key matches")
+
+        events_after_mismatch = [e["type"] for e in _trail_events(trail_path)]
+        record(
+            events_after_mismatch == ["stage.entered", "artifact.produced", "artifact.produced", "gate.evaluated", "human.decision_requested"],
+            "the refused commit mismatch records nothing new — no human.decision_answered, nothing",
+            str(events_after_mismatch),
+        )
+
+        # The pending decision is still answerable normally at the commit it was actually
+        # opened for: the guard rejects the wrong candidate, not every resume.
+        port.answer(outcome1.decision_handle.id, "approve", reason="measures look right")
+        outcome2 = runner.run_stage(
+            port=port,
+            trail_path=trail_path,
+            work_item="wi-commit-mismatch",
+            stage_id="requirements",
+            gate=gate,
+            human_decision=_CORE_STAGES["requirements"]["human_decision"],
+            produce_artifacts=lambda: (_ for _ in ()).throw(AssertionError("must not re-run on an answered resume")),
+            evaluate_gate=lambda artifacts: _all_pass(ids),
+            decision=_requirements_decision("approve-measures:digest-same"),
+            gate_results_dir=tmp / "gates",
+            commit=commit_a,
+        )
+        record(
+            outcome2.status == "exited" and outcome2.outcome == "pass",
+            "resuming at the matching commit still exits normally",
+            str(outcome2.outcome),
+        )
+        exited = [e for e in _trail_events(trail_path) if e["type"] == "stage.exited"][-1]
+        record(exited.get("commit") == commit_a, "the recorded stage.exited carries the commit it actually ran at", exited)
+        _assert_trail_valid(trail_path, "requirements/commit-mismatch-then-matched")
+
+
+def case_resuming_with_a_short_commit_prefix_of_the_recorded_commit_is_accepted_not_refused() -> None:
+    """PRO-55, round 5 on PR #22, finding D. Before this fix, the commit check this module adds
+    (`run_stage`'s `if recorded_commit != commit`) compared candidate commits with plain `==`,
+    but `_COMMIT_RE` (`delivery/run.py`) accepts anything from 7 to 40 hex characters — so a
+    resume naming a short, honest prefix of the exact commit a decision was opened against
+    (`--commit 19ba720` against a recorded full 40-character SHA for the same candidate) was
+    wrongly refused as a mismatch. `commits_match` fixes that by comparing prefixes, not bytes.
+
+    Two things must both hold, so a `commits_match` that always returns `True` could not pass
+    this case by doing nothing: a genuine prefix of the recorded commit resumes normally, and a
+    same-length commit that is merely similar but is *not* a prefix is still refused."""
+    with tempfile.TemporaryDirectory() as tmp_s:
+        tmp = Path(tmp_s)
+        trail_path = _new_trail(tmp)
+        port = FakeAdapter(trail_path=trail_path, decide=lambda _p, _o: None)
+        gate = _gate_for("requirements")
+        ids = _criterion_ids(gate)
+        commit_full = "19ba720aaaa1111aaaa1111aaaa1111aaaa1111"
+        commit_prefix = commit_full[:7]
+        assert commit_prefix != commit_full
+
+        outcome1 = runner.run_stage(
+            port=port,
+            trail_path=trail_path,
+            work_item="wi-commit-prefix",
+            stage_id="requirements",
+            gate=gate,
+            human_decision=_CORE_STAGES["requirements"]["human_decision"],
+            produce_artifacts=_produce_requirements_artifacts,
+            evaluate_gate=lambda artifacts: _all_pass(ids),
+            decision=_requirements_decision("approve-measures:prefix-match"),
+            gate_results_dir=tmp / "gates",
+            commit=commit_full,
+        )
+        record(outcome1.status == "paused", "fresh call at the full commit pauses", outcome1.status)
+
+        # Reject: a same-length commit that merely shares no relation to the recorded one must
+        # still be refused — proves this is a prefix match, not "any length is fine".
+        unrelated_same_length = "bbbbbbb"
+        raised = False
+        try:
+            runner.run_stage(
+                port=port,
+                trail_path=trail_path,
+                work_item="wi-commit-prefix",
+                stage_id="requirements",
+                gate=gate,
+                human_decision=_CORE_STAGES["requirements"]["human_decision"],
+                produce_artifacts=lambda: (_ for _ in ()).throw(AssertionError("must not re-run while resolving a commit mismatch")),
+                evaluate_gate=lambda artifacts: _all_pass(ids),
+                decision=_requirements_decision("approve-measures:prefix-match"),
+                gate_results_dir=tmp / "gates",
+                commit=unrelated_same_length,
+            )
+        except runner.StageBlockedOnCandidateMismatch:
+            raised = True
+        record(raised, "an unrelated commit of the same length as a valid prefix is still refused")
+
+        # Accept: a genuine prefix of the recorded commit, lowercase, resumes normally.
+        port.answer(outcome1.decision_handle.id, "approve", reason="measures look right")
+        outcome2 = runner.run_stage(
+            port=port,
+            trail_path=trail_path,
+            work_item="wi-commit-prefix",
+            stage_id="requirements",
+            gate=gate,
+            human_decision=_CORE_STAGES["requirements"]["human_decision"],
+            produce_artifacts=lambda: (_ for _ in ()).throw(AssertionError("must not re-run on an answered resume")),
+            evaluate_gate=lambda artifacts: _all_pass(ids),
+            decision=_requirements_decision("approve-measures:prefix-match"),
+            gate_results_dir=tmp / "gates",
+            commit=commit_prefix,
+        )
+        record(
+            outcome2.status == "exited" and outcome2.outcome == "pass",
+            "resuming with a short prefix of the recorded commit is accepted, not refused",
+            str(outcome2.status),
+        )
+        exited = [e for e in _trail_events(trail_path) if e["type"] == "stage.exited"][-1]
+        record(exited.get("commit") == commit_prefix, "the recorded stage.exited carries the commit this resuming call actually supplied", exited)
+        _assert_trail_valid(trail_path, "requirements/commit-prefix-match")
+
+
 def case_requirements_stage_rejected_records_rework_and_fails() -> None:
     with tempfile.TemporaryDirectory() as tmp_s:
         tmp = Path(tmp_s)
@@ -824,6 +1002,8 @@ CASES = [
     case_fixed_filename_would_have_destroyed_the_first_evaluation,
     case_requirements_stage_pauses_then_resumes_to_approved,
     case_resuming_with_a_different_request_key_is_refused_not_silently_resolved,
+    case_resuming_with_a_different_commit_is_refused_even_when_request_key_matches,
+    case_resuming_with_a_short_commit_prefix_of_the_recorded_commit_is_accepted_not_refused,
     case_requirements_stage_rejected_records_rework_and_fails,
     case_paused_on_other_is_refused_not_resumed,
     case_corrupt_trail_propagates_uncaught_from_run_stage,

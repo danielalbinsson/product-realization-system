@@ -89,6 +89,126 @@ not the core gate file's — is what the result is rolled up under. One function
 shows you, what `.delivery/generated/stages.resolved.yaml` dumps, and what validation judges
 a recorded result against cannot drift apart.
 
+## Running the lifecycle: `delivery run`
+
+Every lifecycle demonstration before PRO-43 was a hand-written, uncommitted Python script, and
+none of them drove all seven stages in one run. `delivery run` is the one command:
+
+```
+bin/delivery run --target <path> --work-item <id> \
+  --answer requirements=approve --answer release=approve
+```
+
+Against a bare target (no `delivery apply` needed first — `run` falls back to the core's plain
+stage definitions when `.delivery/config.yaml` does not exist yet), this drives discovery
+through outcomes, in declared order, against the real stage runners in
+[`delivery/runners/`](delivery/runners/) — the same `delivery.stage_runner.run_stage` machinery
+every other entry point uses — and prints one line per stage:
+
+```
+delivery run: work_item=demo-1 commit=b92ba5f2f61dfa7f436e231c007a03bced8e6793
+
+  discovery      exited        outcome=pass
+  requirements   exited        outcome=pass
+  architecture   exited        outcome=pass
+  implementation exited        outcome=pass
+  verification   exited        outcome=pass
+  release        exited        outcome=pass
+  outcomes       exited        outcome=pass
+
+run: complete — 7/7 stages accounted for (7 ran and passed, 0 already done, 0 disabled)
+```
+
+`requirements` and `release` each carry a required human decision (ADR-0005), so a run with no
+`--answer` for one of them stops there instead of guessing:
+
+```
+  discovery      exited        outcome=pass
+  requirements   PAUSED        Approve the requirements and success measures for 'sample
+                                change'? (approve | approve-with-changes | reject)
+
+run: paused at 'requirements' awaiting a human decision — re-run this same command with
+--work-item demo-1 --commit b92ba... and --answer requirements=<option> to continue
+```
+
+(exit code `2`). Re-running the **same command** with `--work-item` and `--commit` unchanged
+and that stage's `--answer` now supplied resumes from exactly that point — stages already
+closed in the trail *for that same commit* are never redone, and a decision already answered is
+never asked again (PR #16, PR #21's pause/resume paths; `delivery/run.py`'s module docstring has
+the detail). A stage whose gate does not pass (`fail` or `blocked`), or a rejected decision,
+stops the run the same way a missing answer does, but with exit code `1`. The completion line
+breaks the count down by what actually happened to each stage — ran and passed this invocation,
+already done from an earlier one, or disabled in this project's `.delivery/config.yaml` —
+rather than reporting one number that reads as "N stages ran" when some of them did not run at
+all.
+
+**Completed-stage reuse is bound to the candidate commit, not just `--work-item` (PRO-49, board
+rejection of PR #22's first round).** A `--work-item` that **completed** at commit A and is then
+re-run with a *different* `--commit` (explicit, or derived from a changed `--work-item` default)
+is refused outright, naming both commits — exit `3`: the mismatch is caught by reading the trail,
+stage by stage in declared order, the moment an already-*closed* stage's recorded commit
+disagrees with the new one. If every stage reached up to that point is also already closed (the
+ordinary case), the trail is untouched and no stage runner is called at all. That is not
+guaranteed, though, for a stage that was **disabled** when the work item completed and has since
+been **re-enabled** (a `.delivery/config.yaml` change between the two invocations): that stage
+was never closed, so this check has nothing to compare it against and does not stop there — its
+runner *is* called, for real, and may write its own `stage.entered`/`artifact.produced`/
+`gate.evaluated`/`stage.exited` evidence to the trail before a later, already-closed stage is
+reached and the mismatch is finally found. The trail is append-only (ADR-0003): whatever that
+earlier stage wrote in this run stands regardless of how the run then ends (PRO-55, round 5 on
+PR #22, correcting an earlier, too-strong "trail untouched" claim at this same spot). None of
+that changes why the mismatch is refused at all: a human decision captured for commit A
+(`requirements`'s or `release`'s approval) must never be read as satisfying the same decision for
+commit B, and the only way to guarantee that without inventing a second notion of "the same work
+item" is to refuse the mismatch rather than quietly re-run or quietly reuse. A `stage.exited`
+written before this check existed, with no commit recorded at all, is treated the same as a
+mismatch — not as a free pass — for the same reason.
+
+A `--work-item` **paused mid-way** at commit A — a human decision still open on some stage — and
+then resumed at a *different* commit is refused the same way, exit `3` — and "trail untouched" is,
+as above, the ordinary case rather than a guarantee: a stage disabled-then-re-enabled ahead of the
+paused one can still have written real evidence before the refusal is reached. The guarantee
+underneath is narrower than "no stage called" in a second way, too: the paused stage's runner
+*is* entered (`stage_runner.run_stage` is reached and begins resuming it) before the refusal,
+because only the trail it is about to resume from tells it the candidate changed. What is
+actually guaranteed, there and in `delivery/cli.py`'s own commit-bind check on the `--answer` it
+is about to hand that runner (PRO-51, fix round 4 on PR #22 — the eager per-stage answer this CLI
+applies before calling the runner at all is commit-bound the same way, so it refuses before
+writing either), is that **this check writes nothing of its own** — not a new `stage.exited` for
+the stage it refuses to resume, not the `--answer` to the trail, not to `FakeAdapter`'s sidecar
+answer file. That is not "the stage is never called," and it is not "nothing in this run was
+written" either: an earlier stage, reached before the paused one, may already have written real
+trail evidence, and the trail is append-only, so that evidence stands regardless of this refusal.
+Run a changed candidate under a **new `--work-item`**; it gets its own trail scope and its own
+approvals, same as always.
+
+Exit codes: `0` complete, `1` a gate did not pass or the command line was rejected (a bad
+`--answer` or `--commit`), `2` paused awaiting a human decision, `3` an unexpected error (a
+corrupt evidence trail, a `--commit` that disagrees with this work item's trail, or any other
+case this loop or a runner refuses to guess past rather than resolve). `3` is deliberately
+distinct from `1`: a corrupt trail and a gate that failed as designed are not the same outcome,
+and reading only `$?` must be able to tell them apart.
+
+**A rejected decision is terminal for that work item, at that commit.** `requirements` and
+`release`'s `stage.exited` with `outcome=fail` — what a `reject` answer records — is, like any
+other closed stage, never redone *for the commit it closed at*: the next invocation at the same
+commit sees `requirements` already closed and reports `already done outcome=fail`, then stops
+the run the same way a failing gate does. (The same invocation at a *different* commit is
+refused outright per the commit-binding rule above, not reported as `already done`.) Answering the
+same `--work-item` with `--answer requirements=approve` after that does **not** reopen it — the
+new answer is never looked at, because the loop only calls a stage's runner when the trail has
+no `stage.exited` for it yet, and `fail` is as closed as `pass`. This may well be correct for an
+append-only evidence trail — a decision, once recorded, is not something a later `--answer`
+should be able to overwrite — but it is currently silent: nothing in the CLI's output says a
+work item has reached a dead end versus merely needing an answer. There is no recovery command
+in this slice (out of scope for PRO-47 by design — the fix for a silent dead end is making it
+visible, not building an undo for a trail that is append-only on purpose); the manual recovery
+is to re-run with a **different `--work-item`**, which starts a fresh trail scope with no
+decision recorded against it.
+
+This slice runs against the fake orchestration adapter and a fake forge (no network, no real PR
+or CI) — wiring a real adapter is a later slice's job, not this command's.
+
 ## What is deliberately not here yet
 
 M0 fixed the architecture, the evidence schema and the checks; building the implementations
