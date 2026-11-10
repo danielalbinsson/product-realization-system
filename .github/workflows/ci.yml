@@ -26,7 +26,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install validation dependencies
-        run: python -m pip install --quiet jsonschema==4.23.0 PyYAML==6.0.2
+        run: python -m pip install --quiet -r requirements.txt
 
       - name: Repository identity has not leaked into the core (ADR-0004)
         run: python tools/check_identity.py
@@ -52,6 +52,10 @@ jobs:
       - name: delivery apply installs cleanly and refuses what it must refuse (ADR-0001)
         if: ${{ !cancelled() }}
         run: python tools/test_apply.py
+
+      - name: delivery init scaffolds a config that validate and run both work against unedited (PRO-59, G1)
+        if: ${{ !cancelled() }}
+        run: python tools/test_init.py
 
       - name: delivery ledger derives correct measures and survives a bad trail (ADR-0003)
         if: ${{ !cancelled() }}
