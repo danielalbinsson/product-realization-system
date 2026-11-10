@@ -1,0 +1,138 @@
+### core under test
+  commit 8146159be1aac013ea9834e7e6b03ad3316e3f02
+### python
+Python 3.15.2
+
+========================================================================
+ A. One local command. Seven stages. Both approvals given locally.
+========================================================================
+### delivery apply (installs the core into the target; one-time)
+apply: installed core 0.1.0-m0 into /Users/tommyalbinsson/.paperclip/instances/default/workspaces/0426fb62-ac82-4744-af66-e4b2c59c3db9/demo-pro58-local/work/approve
+  workflow:        .github/workflows/delivery-gates.yml
+  resolved stages: .delivery/generated/stages.resolved.yaml
+  overrides used:  0
+
+### delivery run --answer requirements=approve --answer release=approve
+delivery run: work_item=local-mvp commit=fcdd9f9f034bdfa3d71870faee9193b56eb1f3cc
+
+  discovery      exited        outcome=pass
+  requirements   exited        outcome=pass
+  architecture   exited        outcome=pass
+  implementation exited        outcome=pass
+  verification   exited        outcome=pass
+  release        exited        outcome=pass
+  outcomes       exited        outcome=pass
+
+run: complete — 7/7 stages accounted for (7 ran and passed, 0 already done, 0 disabled)
+EXIT=0
+
+========================================================================
+ B. Pause, persist, resume in separate processes — and reject.
+========================================================================
+### B1. no --answer: must pause at requirements and write nothing further
+delivery run: work_item=local-pause commit=a3af845b0d8f58af22ce12c81c21e12916c9c755
+
+  discovery      exited        outcome=pass
+  requirements   PAUSED        Approve the requirements and success measures for 'pause check'? (approve | approve-with-changes | reject)
+
+run: paused at 'requirements' awaiting a human decision — re-run this same command with --work-item local-pause --commit a3af845b0d8f58af22ce12c81c21e12916c9c755 and --answer requirements=<option> to continue
+EXIT=2
+
+### B2. a NEW process approves requirements: resumes, redoes nothing (note 'already done')
+delivery run: work_item=local-pause commit=a3af845b0d8f58af22ce12c81c21e12916c9c755
+
+  discovery      already done  outcome=pass
+  requirements   exited        outcome=pass
+  architecture   exited        outcome=pass
+  implementation exited        outcome=pass
+  verification   exited        outcome=pass
+  release        PAUSED        Approve release 2026-11-06 (pause check) at commit a3af845b0d8f58af22ce12c81c21e12916c9c755? (approve | reject)
+
+run: paused at 'release' awaiting a human decision — re-run this same command with --work-item local-pause --commit a3af845b0d8f58af22ce12c81c21e12916c9c755 and --answer release=<option> to continue
+EXIT=2
+
+### B3. a NEW process REJECTS the release: rework.started, outcome=fail, non-zero exit
+delivery run: work_item=local-pause commit=a3af845b0d8f58af22ce12c81c21e12916c9c755
+
+  discovery      already done  outcome=pass
+  requirements   already done  outcome=pass
+  architecture   already done  outcome=pass
+  implementation already done  outcome=pass
+  verification   already done  outcome=pass
+  release        exited        outcome=fail
+
+run: stopped — 'release' did not pass its gate (outcome=fail)
+EXIT=1
+
+### the rejection, as recorded on the append-only trail
+  decision_answered  stage=requirements  selected=approve  responder=delivery-run-cli
+  decision_answered  stage=release  selected=reject  responder=delivery-run-cli
+  rework.started  stage=release  reason=decision:approve-release — rejected (no reason given)
+
+========================================================================
+ C. The same run with every PAPERCLIP_* variable stripped from the env.
+========================================================================
+### env -i: no platform url, no platform key, no account, no token — nothing inherited
+delivery run: work_item=scrubbed commit=9a623422a2f81a5ccd9d783cea045f25e32f0244
+
+  discovery      exited        outcome=pass
+  requirements   exited        outcome=pass
+  architecture   exited        outcome=pass
+  implementation exited        outcome=pass
+  verification   exited        outcome=pass
+  release        exited        outcome=pass
+  outcomes       exited        outcome=pass
+
+run: complete — 7/7 stages accounted for (7 ran and passed, 0 already done, 0 disabled)
+EXIT=0
+
+### and the source agrees. Every mention of 'paperclip' in the shipped runtime on main:
+  delivery/orchestration/port.py:14:thinks: a Paperclip agent runs in short heartbeats, and the answer arrives by waking a
+  delivery/orchestration/port.py:161:    Paperclip adapter used to do.
+  delivery/orchestration/port.py:295:    #: Paperclip, answer on a later run. A subclass sets this True only if waiting inside one
+  delivery/orchestration/port.py:321:    #: its platform actually guarantees it — the Paperclip transport's idempotency key is
+  delivery/orchestration/port.py:322:    #: derived from `request_key`, so `PaperclipAdapter` does; `FakeAdapter` deliberately does
+  (all five are prose in a docstring or a comment. No import, no call, no env var.)
+### imports of the paperclip adapter package anywhere in delivery/ on main:
+  none — zero matches
+
+========================================================================
+ D. The ledger a non-author is supposed to be able to read.
+========================================================================
+validate: clean — /Users/tommyalbinsson/.paperclip/instances/default/workspaces/0426fb62-ac82-4744-af66-e4b2c59c3db9/demo-pro58-local/work/approve
+ledger: 37 event(s) measured, 0 problem(s) — written to /Users/tommyalbinsson/.paperclip/instances/default/workspaces/0426fb62-ac82-4744-af66-e4b2c59c3db9/demo-pro58-local/work/approve/.delivery/generated/ledger.md and /Users/tommyalbinsson/.paperclip/instances/default/workspaces/0426fb62-ac82-4744-af66-e4b2c59c3db9/demo-pro58-local/work/approve/.delivery/generated/ledger.json
+
+# Process ledger
+
+> Measured process data from disposable validation projects is real but synthetic (ADR-0003): it shows the shape of the loop and where humans get pulled in, not what a client engagement costs.
+
+- Generated at: `2026-11-10T20:00:00Z`
+- Trail: `/Users/tommyalbinsson/.paperclip/instances/default/workspaces/0426fb62-ac82-4744-af66-e4b2c59c3db9/demo-pro58-local/work/approve/.delivery/evidence/trail.jsonl`
+- Project key(s): fake-project
+- Events measured: 37 (lines read: 37)
+
+## Elapsed time, end to end
+
+- First event: `2026-11-10T19:48:47Z`
+  ...
+### the human-intervention section — see PRO-58 gap G2: it cannot say WHAT was decided
+## Human interventions — count and location
+
+Total: 2
+
+- Planned (required decisions): 2
+- Expected (optional consultations): 0
+- Unplanned: 0
+
+### Planned — by decision
+
+- `approve-measures`: 1
+- `approve-release`: 1
+
+**requirements** (1):
+- `fake-run` at `2026-11-10T19:48:47Z`: None
+
+**release** (1):
+- `fake-run` at `2026-11-10T19:48:47Z`: None
+
+## Cost per shipped change

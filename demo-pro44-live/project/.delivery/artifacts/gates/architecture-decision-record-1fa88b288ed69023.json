@@ -1,0 +1,32 @@
+{
+  "at": "2026-11-10T13:08:55Z",
+  "blocking": true,
+  "commit": "123f5d1b06f947aa423ffb2d8e19c69d0af12698",
+  "criteria": [
+    {
+      "evidence": [
+        ".delivery/artifacts/adr.md#decision"
+      ],
+      "id": "adr-exists",
+      "verdict": "pass"
+    },
+    {
+      "evidence": [
+        ".delivery/artifacts/adr.md#alternatives-rejected"
+      ],
+      "id": "alternatives-rejected-with-reason",
+      "verdict": "pass"
+    },
+    {
+      "evidence": [
+        ".delivery/artifacts/plan.md#changes"
+      ],
+      "id": "plan-decomposes-to-reviewable-changes",
+      "verdict": "pass"
+    }
+  ],
+  "gate": "decision-record",
+  "outcome": "pass",
+  "schema_version": 1,
+  "stage": "architecture"
+}

@@ -1,0 +1,25 @@
+{
+  "at": "2026-11-10T13:08:55Z",
+  "blocking": true,
+  "commit": "123f5d1b06f947aa423ffb2d8e19c69d0af12698",
+  "criteria": [
+    {
+      "evidence": [
+        ".delivery/artifacts/pull-request.md#paths-touched-against-the-plan"
+      ],
+      "id": "paths-within-plan",
+      "verdict": "pass"
+    },
+    {
+      "evidence": [
+        ".delivery/artifacts/pull-request.md"
+      ],
+      "id": "conventions-satisfied",
+      "verdict": "pass"
+    }
+  ],
+  "gate": "change-scope",
+  "outcome": "pass",
+  "schema_version": 1,
+  "stage": "implementation"
+}

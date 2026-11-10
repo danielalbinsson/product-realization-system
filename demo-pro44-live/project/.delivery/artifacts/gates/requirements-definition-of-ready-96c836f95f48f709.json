@@ -1,0 +1,32 @@
+{
+  "at": "2026-11-10T11:42:31Z",
+  "blocking": true,
+  "commit": "123f5d1b06f947aa423ffb2d8e19c69d0af12698",
+  "criteria": [
+    {
+      "evidence": [
+        ".delivery/artifacts/requirements.md#requirements"
+      ],
+      "id": "acceptance-condition-per-requirement",
+      "verdict": "pass"
+    },
+    {
+      "evidence": [
+        ".delivery/artifacts/success-measures.md#measures"
+      ],
+      "id": "measure-has-source-baseline-direction",
+      "verdict": "pass"
+    },
+    {
+      "evidence": [
+        ".delivery/artifacts/requirements.md#out-of-scope"
+      ],
+      "id": "out-of-scope-stated",
+      "verdict": "pass"
+    }
+  ],
+  "gate": "definition-of-ready",
+  "outcome": "pass",
+  "schema_version": 1,
+  "stage": "requirements"
+}
