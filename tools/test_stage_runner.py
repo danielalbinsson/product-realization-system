@@ -655,6 +655,89 @@ def case_resuming_with_a_different_commit_is_refused_even_when_request_key_match
         _assert_trail_valid(trail_path, "requirements/commit-mismatch-then-matched")
 
 
+def case_resuming_with_a_short_commit_prefix_of_the_recorded_commit_is_accepted_not_refused() -> None:
+    """PRO-55, round 5 on PR #22, finding D. Before this fix, the commit check this module adds
+    (`run_stage`'s `if recorded_commit != commit`) compared candidate commits with plain `==`,
+    but `_COMMIT_RE` (`delivery/run.py`) accepts anything from 7 to 40 hex characters — so a
+    resume naming a short, honest prefix of the exact commit a decision was opened against
+    (`--commit 19ba720` against a recorded full 40-character SHA for the same candidate) was
+    wrongly refused as a mismatch. `commits_match` fixes that by comparing prefixes, not bytes.
+
+    Two things must both hold, so a `commits_match` that always returns `True` could not pass
+    this case by doing nothing: a genuine prefix of the recorded commit resumes normally, and a
+    same-length commit that is merely similar but is *not* a prefix is still refused."""
+    with tempfile.TemporaryDirectory() as tmp_s:
+        tmp = Path(tmp_s)
+        trail_path = _new_trail(tmp)
+        port = FakeAdapter(trail_path=trail_path, decide=lambda _p, _o: None)
+        gate = _gate_for("requirements")
+        ids = _criterion_ids(gate)
+        commit_full = "19ba720aaaa1111aaaa1111aaaa1111aaaa1111"
+        commit_prefix = commit_full[:7]
+        assert commit_prefix != commit_full
+
+        outcome1 = runner.run_stage(
+            port=port,
+            trail_path=trail_path,
+            work_item="wi-commit-prefix",
+            stage_id="requirements",
+            gate=gate,
+            human_decision=_CORE_STAGES["requirements"]["human_decision"],
+            produce_artifacts=_produce_requirements_artifacts,
+            evaluate_gate=lambda artifacts: _all_pass(ids),
+            decision=_requirements_decision("approve-measures:prefix-match"),
+            gate_results_dir=tmp / "gates",
+            commit=commit_full,
+        )
+        record(outcome1.status == "paused", "fresh call at the full commit pauses", outcome1.status)
+
+        # Reject: a same-length commit that merely shares no relation to the recorded one must
+        # still be refused — proves this is a prefix match, not "any length is fine".
+        unrelated_same_length = "bbbbbbb"
+        raised = False
+        try:
+            runner.run_stage(
+                port=port,
+                trail_path=trail_path,
+                work_item="wi-commit-prefix",
+                stage_id="requirements",
+                gate=gate,
+                human_decision=_CORE_STAGES["requirements"]["human_decision"],
+                produce_artifacts=lambda: (_ for _ in ()).throw(AssertionError("must not re-run while resolving a commit mismatch")),
+                evaluate_gate=lambda artifacts: _all_pass(ids),
+                decision=_requirements_decision("approve-measures:prefix-match"),
+                gate_results_dir=tmp / "gates",
+                commit=unrelated_same_length,
+            )
+        except runner.StageBlockedOnCandidateMismatch:
+            raised = True
+        record(raised, "an unrelated commit of the same length as a valid prefix is still refused")
+
+        # Accept: a genuine prefix of the recorded commit, lowercase, resumes normally.
+        port.answer(outcome1.decision_handle.id, "approve", reason="measures look right")
+        outcome2 = runner.run_stage(
+            port=port,
+            trail_path=trail_path,
+            work_item="wi-commit-prefix",
+            stage_id="requirements",
+            gate=gate,
+            human_decision=_CORE_STAGES["requirements"]["human_decision"],
+            produce_artifacts=lambda: (_ for _ in ()).throw(AssertionError("must not re-run on an answered resume")),
+            evaluate_gate=lambda artifacts: _all_pass(ids),
+            decision=_requirements_decision("approve-measures:prefix-match"),
+            gate_results_dir=tmp / "gates",
+            commit=commit_prefix,
+        )
+        record(
+            outcome2.status == "exited" and outcome2.outcome == "pass",
+            "resuming with a short prefix of the recorded commit is accepted, not refused",
+            str(outcome2.status),
+        )
+        exited = [e for e in _trail_events(trail_path) if e["type"] == "stage.exited"][-1]
+        record(exited.get("commit") == commit_prefix, "the recorded stage.exited carries the commit this resuming call actually supplied", exited)
+        _assert_trail_valid(trail_path, "requirements/commit-prefix-match")
+
+
 def case_requirements_stage_rejected_records_rework_and_fails() -> None:
     with tempfile.TemporaryDirectory() as tmp_s:
         tmp = Path(tmp_s)
@@ -920,6 +1003,7 @@ CASES = [
     case_requirements_stage_pauses_then_resumes_to_approved,
     case_resuming_with_a_different_request_key_is_refused_not_silently_resolved,
     case_resuming_with_a_different_commit_is_refused_even_when_request_key_matches,
+    case_resuming_with_a_short_commit_prefix_of_the_recorded_commit_is_accepted_not_refused,
     case_requirements_stage_rejected_records_rework_and_fails,
     case_paused_on_other_is_refused_not_resumed,
     case_corrupt_trail_propagates_uncaught_from_run_stage,

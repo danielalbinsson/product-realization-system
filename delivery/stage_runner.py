@@ -69,10 +69,12 @@ __all__ = [
     "ArtifactSpec",
     "CriterionVerdict",
     "DecisionRequest",
+    "MIN_COMMIT_PREFIX_LEN",
     "StageBlockedOnCandidateMismatch",
     "StageBlockedOnUnknownState",
     "StageOutcome",
     "classify_stage",
+    "commits_match",
     "describe_recorded_commit",
     "last_recorded_commit",
     "run_stage",
@@ -318,6 +320,44 @@ def describe_recorded_commit(commit: str | None) -> str:
     return f"commit {commit!r}"
 
 
+#: The floor `_COMMIT_RE` (`delivery/run.py`) already enforces on every commit this codebase
+#: accepts from a caller (7-40 lowercase hex characters) — shared here so `commits_match`'s own
+#: "too short to be unambiguous" floor can never drift from the format check that lets a short
+#: value through in the first place.
+MIN_COMMIT_PREFIX_LEN = 7
+
+
+def commits_match(a: str | None, b: str | None) -> bool:
+    """Whether `a` and `b` name the same candidate commit (PRO-55, round 5 on PR #22).
+
+    `None` matches nothing, not even another `None`: an absent commit means "not provably the
+    same candidate" everywhere it is checked (`describe_recorded_commit`'s own docstring), never
+    a wildcard. Otherwise this lowercases both and compares by prefix, not by `==`: `_COMMIT_RE`
+    accepts anything from `MIN_COMMIT_PREFIX_LEN` to 40 hex characters, so a caller-supplied
+    short commit (`--commit 19ba720`) and a full 40-character SHA recorded on the trail can both
+    be valid, honest names for the same candidate, and plain string equality refused that pair
+    even though git itself would call them a match — the bug this module's own commit check and
+    `delivery/run.py`'s `_closed_stage` check used to share, each with its own `==`.
+
+    Raises `ValueError`, rather than guessing, when either non-`None` value is shorter than
+    `MIN_COMMIT_PREFIX_LEN`: a prefix that short is not unique enough to stand for one specific
+    commit, so this never silently decides a match (or a mismatch) from one. In practice this
+    only fires against a trail whose recorded commit is itself malformed — `resolve_commit`
+    already enforces the floor on every value a caller supplies before it ever reaches here.
+    """
+    if a is None or b is None:
+        return False
+    a, b = a.lower(), b.lower()
+    if len(a) < MIN_COMMIT_PREFIX_LEN or len(b) < MIN_COMMIT_PREFIX_LEN:
+        raise ValueError(
+            f"commit comparison: {a!r} and {b!r} must each be at least "
+            f"{MIN_COMMIT_PREFIX_LEN} hex characters long — refusing to guess a match from an "
+            "ambiguous-length prefix"
+        )
+    shorter, longer = (a, b) if len(a) <= len(b) else (b, a)
+    return longer.startswith(shorter)
+
+
 def _write_gate_result(
     *,
     gate_results_dir: Path,
@@ -451,7 +491,7 @@ def run_stage(
             )
         if commit is not None:
             recorded_commit = last_recorded_commit(trail_path, stage_id, work_item)
-            if recorded_commit != commit:
+            if not commits_match(recorded_commit, commit):
                 raise StageBlockedOnCandidateMismatch(
                     f"stage {stage_id!r} (work item {work_item!r}) has a pending human decision "
                     f"opened against {describe_recorded_commit(recorded_commit)}, but this call "

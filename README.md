@@ -145,27 +145,42 @@ all.
 **Completed-stage reuse is bound to the candidate commit, not just `--work-item` (PRO-49, board
 rejection of PR #22's first round).** A `--work-item` that **completed** at commit A and is then
 re-run with a *different* `--commit` (explicit, or derived from a changed `--work-item` default)
-is refused outright, naming both commits — exit `3`, trail untouched, and no stage runner called
-at all: the mismatch is caught by reading the trail, before `delivery/stage_runner.py` is ever
-reached for any stage. This is deliberate and is not the "lower-risk option" being silently
-generous: a human decision captured for commit A (`requirements`'s or `release`'s approval) must
-never be read as satisfying the same decision for commit B, and the only way to guarantee that
-without inventing a second notion of "the same work item" is to refuse the mismatch rather than
-quietly re-run or quietly reuse. A `stage.exited` written before this check existed, with no
-commit recorded at all, is treated the same as a mismatch — not as a free pass — for the same
-reason.
+is refused outright, naming both commits — exit `3`: the mismatch is caught by reading the trail,
+stage by stage in declared order, the moment an already-*closed* stage's recorded commit
+disagrees with the new one. If every stage reached up to that point is also already closed (the
+ordinary case), the trail is untouched and no stage runner is called at all. That is not
+guaranteed, though, for a stage that was **disabled** when the work item completed and has since
+been **re-enabled** (a `.delivery/config.yaml` change between the two invocations): that stage
+was never closed, so this check has nothing to compare it against and does not stop there — its
+runner *is* called, for real, and may write its own `stage.entered`/`artifact.produced`/
+`gate.evaluated`/`stage.exited` evidence to the trail before a later, already-closed stage is
+reached and the mismatch is finally found. The trail is append-only (ADR-0003): whatever that
+earlier stage wrote in this run stands regardless of how the run then ends (PRO-55, round 5 on
+PR #22, correcting an earlier, too-strong "trail untouched" claim at this same spot). None of
+that changes why the mismatch is refused at all: a human decision captured for commit A
+(`requirements`'s or `release`'s approval) must never be read as satisfying the same decision for
+commit B, and the only way to guarantee that without inventing a second notion of "the same work
+item" is to refuse the mismatch rather than quietly re-run or quietly reuse. A `stage.exited`
+written before this check existed, with no commit recorded at all, is treated the same as a
+mismatch — not as a free pass — for the same reason.
 
 A `--work-item` **paused mid-way** at commit A — a human decision still open on some stage — and
-then resumed at a *different* commit is refused the same way, exit `3` and trail untouched, but
-the guarantee underneath is narrower than "no stage called": the paused stage's runner *is*
-entered (`stage_runner.run_stage` is reached and begins resuming it) before the refusal, because
-only the trail it is about to resume from tells it the candidate changed. What is actually
-guaranteed, there and in `delivery/cli.py`'s own commit-bind check on the `--answer` it is about
-to hand that runner (PRO-51, fix round 4 on PR #22 — the eager per-stage answer this CLI applies
-before calling the runner at all is commit-bound the same way, so it refuses before writing
-either), is **no write** — not to the trail, not to `FakeAdapter`'s sidecar answer file — not
-"the stage is never called." Run a changed candidate under a **new `--work-item`**; it gets its
-own trail scope and its own approvals, same as always.
+then resumed at a *different* commit is refused the same way, exit `3` — and "trail untouched" is,
+as above, the ordinary case rather than a guarantee: a stage disabled-then-re-enabled ahead of the
+paused one can still have written real evidence before the refusal is reached. The guarantee
+underneath is narrower than "no stage called" in a second way, too: the paused stage's runner
+*is* entered (`stage_runner.run_stage` is reached and begins resuming it) before the refusal,
+because only the trail it is about to resume from tells it the candidate changed. What is
+actually guaranteed, there and in `delivery/cli.py`'s own commit-bind check on the `--answer` it
+is about to hand that runner (PRO-51, fix round 4 on PR #22 — the eager per-stage answer this CLI
+applies before calling the runner at all is commit-bound the same way, so it refuses before
+writing either), is that **this check writes nothing of its own** — not a new `stage.exited` for
+the stage it refuses to resume, not the `--answer` to the trail, not to `FakeAdapter`'s sidecar
+answer file. That is not "the stage is never called," and it is not "nothing in this run was
+written" either: an earlier stage, reached before the paused one, may already have written real
+trail evidence, and the trail is append-only, so that evidence stands regardless of this refusal.
+Run a changed candidate under a **new `--work-item`**; it gets its own trail scope and its own
+approvals, same as always.
 
 Exit codes: `0` complete, `1` a gate did not pass or the command line was rejected (a bad
 `--answer` or `--commit`), `2` paused awaiting a human decision, `3` an unexpected error (a

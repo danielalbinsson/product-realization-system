@@ -79,7 +79,12 @@ from delivery.runners import outcomes as outcomes_runner  # noqa: E402
 from delivery.runners import release as release_runner  # noqa: E402
 from delivery.runners import requirements as requirements_runner  # noqa: E402
 from delivery.runners import verification as verification_runner  # noqa: E402
-from delivery.stage_runner import StageBlockedOnCandidateMismatch, StageOutcome  # noqa: E402
+from delivery.stage_runner import (  # noqa: E402
+    MIN_COMMIT_PREFIX_LEN,
+    StageBlockedOnCandidateMismatch,
+    StageOutcome,
+    commits_match,
+)
 
 __all__ = [
     "GATES_REL",
@@ -112,7 +117,7 @@ STAGE_ORDER: tuple[str, ...] = (
 #: caller is allowed to treat as "keep going".
 TERMINAL_OK = frozenset({"pass", "skipped"})
 
-_COMMIT_RE = re.compile(r"^[0-9a-f]{7,40}$")
+_COMMIT_RE = re.compile(rf"^[0-9a-f]{{{MIN_COMMIT_PREFIX_LEN},40}}$")
 
 
 @dataclass(frozen=True)
@@ -461,16 +466,21 @@ def run_lifecycle(
         closed = _closed_stage(_read_events(trail_path), stage_id, work_item)
         if closed is not None:
             prior_outcome, prior_commit = closed
-            if prior_commit != resolved_commit:
+            if not commits_match(prior_commit, resolved_commit):
                 raise StageBlockedOnCandidateMismatch(
                     f"stage {stage_id!r} (work item {work_item!r}) was previously closed in the "
                     f"trail for commit {prior_commit!r}, but this run is for commit "
                     f"{resolved_commit!r} — refusing to treat a different candidate's result as "
-                    "proof for this one. Nothing has been written for this run. Run this work "
-                    f"item at commit {prior_commit!r} to see its prior result, or re-run it "
-                    f"fresh at {resolved_commit!r} under a new --work-item (PRO-49, board "
-                    "rejection of PR #22's first round: a completed stage's result is bound to "
-                    "the commit it was completed for, never to the work item alone)."
+                    "proof for this one. This check itself writes nothing further — but a stage "
+                    "earlier in STAGE_ORDER that was not yet closed when this run started (for "
+                    "example, one disabled on a prior invocation and re-enabled since) may "
+                    "already have run for real and written its own trail evidence before this "
+                    "check was reached; the trail is append-only, so that evidence stands "
+                    f"regardless. Run this work item at commit {prior_commit!r} to see its prior "
+                    f"result, or re-run it fresh at {resolved_commit!r} under a new --work-item "
+                    "(PRO-49, board rejection of PR #22's first round: a completed stage's "
+                    "result is bound to the commit it was completed for, never to the work item "
+                    "alone)."
                 )
             stage_reports.append(StageReport(stage=stage_id, status="already_done", outcome=prior_outcome))
             if prior_outcome not in TERMINAL_OK:

@@ -451,6 +451,59 @@ def case_a_completed_work_item_at_the_same_commit_is_still_reported_already_done
         )
 
 
+def case_a_completed_work_item_reruns_with_a_short_commit_prefix_are_accepted_not_refused() -> None:
+    """PRO-55, round 5 on PR #22, finding D. `_closed_stage`'s commit comparison
+    (`delivery/run.py`) used to be plain `==`, but `_COMMIT_RE` accepts anything from 7 to 40
+    hex characters, so a `--commit 19ba720`-style short, honest prefix of the full commit this
+    work item actually completed at used to be wrongly refused as a different candidate.
+    `commits_match` fixes that by comparing prefixes, not bytes — re-running with a short prefix
+    of the exact same candidate must report "already done", not refuse.
+
+    Also proves this is a prefix match, not "any short commit is fine": a same-length commit
+    that is merely similar but genuinely a different candidate is still refused."""
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp)
+        work_item = "wi-prefix-reuse"
+        commit_full = "19ba720aaaa1111aaaa1111aaaa1111aaaa1111"
+        commit_prefix = commit_full[:7]
+        trail_path = target / run_mod.TRAIL_REL
+
+        code1, out1 = _run_cli(
+            [
+                "run", "--target", str(target), "--work-item", work_item, "--commit", commit_full,
+                "--answer", "requirements=approve", "--answer", "release=approve",
+            ]
+        )
+        record(code1 == 0, "completing wi-prefix-reuse at the full commit exits 0", f"code={code1} output={out1!r}")
+        trail_after_first = _trail_bytes(trail_path)
+
+        code2, out2 = _run_cli(
+            ["run", "--target", str(target), "--work-item", work_item, "--commit", commit_prefix]
+        )
+        record(code2 == 0, "re-running with a short prefix of the same candidate exits 0", f"code={code2} output={out2!r}")
+        record(
+            "7 already done" in out2,
+            "re-running with a short prefix of the same candidate reports all seven stages already done",
+            out2,
+        )
+        trail_after_second = _trail_bytes(trail_path)
+        record(
+            trail_after_second == trail_after_first,
+            "re-running with a matching short prefix writes nothing new to the trail",
+            (trail_after_first, trail_after_second),
+        )
+
+        unrelated_same_length = "bbbbbbb"
+        code3, out3 = _run_cli(
+            ["run", "--target", str(target), "--work-item", work_item, "--commit", unrelated_same_length]
+        )
+        record(
+            code3 != 0 and "already done" not in out3.lower(),
+            "a same-length commit that is not a prefix of the recorded one is still refused",
+            f"code={code3} output={out3!r}",
+        )
+
+
 def case_a_changed_candidate_mid_trail_is_rejected_before_any_new_commit_evidence_is_written() -> None:
     """PRO-49, reproduction 2 — the partial-trail case. Pause at `requirements` on commit A
     (exit 2: `discovery` has already closed for commit A), then resume the SAME work item at
@@ -642,6 +695,7 @@ CASES = [
     case_a_corrupt_trail_exits_differently_from_an_orderly_gate_stop,
     case_a_completed_work_item_refuses_a_different_candidate_commit_rather_than_reusing_it,
     case_a_completed_work_item_at_the_same_commit_is_still_reported_already_done,
+    case_a_completed_work_item_reruns_with_a_short_commit_prefix_are_accepted_not_refused,
     case_a_changed_candidate_mid_trail_is_rejected_before_any_new_commit_evidence_is_written,
     case_an_eager_answer_for_a_pending_decision_is_commit_bound_before_it_writes_the_sidecar,
     case_an_eager_answer_at_the_same_commit_still_fires_and_completes_the_run,
