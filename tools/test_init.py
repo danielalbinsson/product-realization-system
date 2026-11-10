@@ -153,10 +153,45 @@ def test_accept_default_project_key_is_always_schema_valid(tmp: Path) -> None:
         )
 
 
+def test_reject_linked_destination_before_writing(tmp: Path) -> None:
+    for mode in ("parent-symlink", "file-symlink", "file-hardlink"):
+        case = tmp / mode
+        target, outside = case / "target", case / "outside"
+        target.mkdir(parents=True)
+        outside.mkdir()
+        config_path = target / ".delivery/config.yaml"
+        external = outside / "config.yaml"
+        if mode == "parent-symlink":
+            (target / ".delivery").symlink_to(outside, target_is_directory=True)
+        else:
+            config_path.parent.mkdir()
+            external.write_text("external hand-written config\n", encoding="utf-8")
+            if mode == "file-symlink":
+                config_path.symlink_to(external)
+            else:
+                config_path.hardlink_to(external)
+        for force in (False, True):
+            before = {
+                str(p.relative_to(case)): p.read_bytes()
+                for p in case.rglob("*") if p.is_file()
+            }
+            args = ["init", "--target", str(target)] + (["--force"] if force else [])
+            rc, out = _run_cli(args)
+            after = {
+                str(p.relative_to(case)): p.read_bytes()
+                for p in case.rglob("*") if p.is_file()
+            }
+            record(rc != 0, f"{mode}: force={force} refuses linked destination")
+            record(before == after, f"{mode}: force={force} leaves both locations unchanged")
+            record("refused" in out and str(config_path) in out,
+                   f"{mode}: force={force} identifies the refused path")
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="delivery-init-test-") as tmp_str:
         tmp = Path(tmp_str)
         test_reject_refuses_when_config_already_exists_without_force(tmp)
+        test_reject_linked_destination_before_writing(tmp)
         test_accept_force_overwrites_an_existing_config(tmp)
         test_accept_scaffolded_config_validates_clean(tmp)
         test_accept_default_project_key_is_always_schema_valid(tmp)

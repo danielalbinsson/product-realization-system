@@ -18,6 +18,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from delivery.safety import PathEscapeError, ensure_contained
+
 CORE_ROOT = Path(__file__).resolve().parent.parent
 
 CONFIG_REL = Path(".delivery/config.yaml")
@@ -88,6 +90,11 @@ owners:
 
 def run_init(target: Path, *, force: bool) -> int:
     config_path = target / CONFIG_REL
+    try:
+        ensure_contained(target, config_path)
+    except PathEscapeError as exc:
+        print(f"init: refused — {exc}; nothing written.")
+        return 1
 
     if config_path.is_file() and not force:
         print(
