@@ -7,6 +7,10 @@ and is **installed into** a target repository rather than copied into it.
 Owned by Product Realization. Status: **M1 — the smallest working lifecycle**. Not yet
 usable end to end; see [docs/milestones.md](docs/milestones.md).
 
+## Requirements
+
+Python 3, standard library plus two dependencies (`PyYAML`, `jsonschema`): `pip install -r requirements.txt`.
+
 ## The claim this repository has to earn
 
 > It can be applied to another repository without copying a bespoke setup, and without

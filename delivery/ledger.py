@@ -464,7 +464,24 @@ def compute(events: list[dict[str, Any]], *, order: list[str], policy: dict[str,
             human_total += 1
             if decision_stage_known:
                 human_by_stage[decision_stage].append(
-                    {"run": e.get("run"), "at": e.get("at"), "reason": e.get("reason")}
+                    {
+                        "run": e.get("run"),
+                        "at": e.get("at"),
+                        "reason": e.get("reason"),
+                        # G2 (PRO-59): `human.decision_answered` carries what was decided and
+                        # who decided it under `decision`, not under the event's own `reason`
+                        # (that field is only ever populated when `HumanDecision.reason` was
+                        # set, which `delivery/cli.py`'s `--answer` path never does) — a
+                        # renderer that only read `reason` rendered every ordinary approval
+                        # or rejection as `None`. Carried here, not computed in
+                        # `render_markdown`, for the same reason every other measure in this
+                        # module is derived once in `compute` and only ever rendered
+                        # afterwards: one place reads the trail's shape.
+                        "decision": {
+                            "selected_option_id": decision.get("selected_option_id"),
+                            "responder": decision.get("responder"),
+                        },
+                    }
                 )
             else:
                 unrecognized_stages += 1
@@ -619,6 +636,21 @@ def _fmt_cost(value: float | None) -> str:
     return f"${value:,.2f}"
 
 
+#: Human-readable past tense for a decision's `selected_option_id`, for the two option ids
+#: `policies/human-decisions.yaml` declares everywhere a stage decision's gate can actually
+#: stop a run (`approve`/`reject`, both `approve-measures` and `approve-release`).
+#: `approve-measures` also offers `approve-with-changes` — not conjugated here, since
+#: inventing a past tense for a compound id risks reading worse than the id itself; it falls
+#: through to `_decision_verb`'s own fallback instead.
+_DECISION_VERBS = {"approve": "approved", "reject": "rejected"}
+
+
+def _decision_verb(option_id: Any) -> str:
+    if isinstance(option_id, str) and option_id in _DECISION_VERBS:
+        return _DECISION_VERBS[option_id]
+    return option_id if isinstance(option_id, str) else "(no option recorded)"
+
+
 def render_markdown(report: dict[str, Any]) -> str:
     lines: list[str] = []
     lines.append("# Process ledger")
@@ -746,7 +778,19 @@ def render_markdown(report: dict[str, Any]) -> str:
             continue
         lines.append(f"**{sid}** ({len(items)}):")
         for it in items:
-            lines.append(f"- `{it['run']}` at `{it['at']}`: {it['reason']}")
+            decision = it.get("decision")
+            if decision is not None:
+                # `human.decision_answered` (G2, PRO-59): show what was actually decided and
+                # by whom, not the event's own `reason` — see the `decision` field's
+                # assembly in `compute` for why that field is usually absent here.
+                verb = _decision_verb(decision.get("selected_option_id"))
+                responder = decision.get("responder") or "unknown responder"
+                detail = f"**{verb}** by `{responder}`"
+                if it.get("reason"):
+                    detail += f" — {it['reason']}"
+            else:
+                detail = it["reason"]
+            lines.append(f"- `{it['run']}` at `{it['at']}`: {detail}")
         lines.append("")
 
     cost = report["cost"]

@@ -1,0 +1,298 @@
+### core under test
+  commit 8146159be1aac013ea9834e7e6b03ad3316e3f02
+### python
+Python 3.15.2
+
+========================================================================
+ 1-3. delivery init, then one run with both decisions answered up front.
+========================================================================
+### 1. delivery init (no hand-authored config.yaml — this is the first file in the directory)
+init: wrote /Users/tommyalbinsson/.paperclip/instances/default/workspaces/e0763613-8a36-4560-9923-2d6b2404f24b/product-realization-system/demo-pro58-local/work/approve/.delivery/config.yaml
+  edit the EDIT ME values, then run `delivery validate` or `delivery run`
+
+### delivery validate (the scaffolded config, unedited)
+validate: clean — /Users/tommyalbinsson/.paperclip/instances/default/workspaces/e0763613-8a36-4560-9923-2d6b2404f24b/product-realization-system/demo-pro58-local/work/approve
+
+### 2-3. delivery run --answer requirements=approve --answer release=approve
+###      (the ledger prints automatically at the end of this same command — G4;
+###      no separate 'delivery ledger' call below — this IS that one command)
+delivery run: work_item=local-mvp commit=fcdd9f9f034bdfa3d71870faee9193b56eb1f3cc
+
+  discovery      exited        outcome=pass
+  requirements   exited        outcome=pass
+  architecture   exited        outcome=pass
+  implementation exited        outcome=pass
+  verification   exited        outcome=pass
+  release        exited        outcome=pass
+  outcomes       exited        outcome=pass
+
+run: complete — 7/7 stages accounted for (7 ran and passed, 0 already done, 0 disabled)
+
+# Process ledger
+
+> Measured process data from disposable validation projects is real but synthetic (ADR-0003): it shows the shape of the loop and where humans get pulled in, not what a client engagement costs.
+
+- Generated at: `2026-11-10T20:00:00Z`
+- Trail: `/Users/tommyalbinsson/.paperclip/instances/default/workspaces/e0763613-8a36-4560-9923-2d6b2404f24b/product-realization-system/demo-pro58-local/work/approve/.delivery/evidence/trail.jsonl`
+- Project key(s): approve
+- Events measured: 37 (lines read: 37)
+
+## Elapsed time, end to end
+
+- First event: `2026-11-10T21:38:02Z`
+- Last event: `2026-11-10T21:38:02Z`
+- Duration: 0.0s
+
+## Lead time per stage
+
+| Stage | Completed | Mean duration | Incomplete (never exited) |
+|---|---|---|---|
+| discovery | 1 | 0.0s | — |
+| requirements | 1 | 0.0s | — |
+| architecture | 1 | 0.0s | — |
+| implementation | 1 | 0.0s | — |
+| verification | 1 | 0.0s | — |
+| release | 1 | 0.0s | — |
+| outcomes | 1 | 0.0s | — |
+
+## Rework rate
+
+- `rework.started`: 0 against 7 stage entries — rate 0.0%
+
+## Defect escape (gate failures, weighted by how late the stage was)
+
+- Failing gates: 0, weighted total: 0
+
+| Stage | Failures | Weight | Weighted |
+|---|---|---|---|
+| discovery | 0 | 0 | 0 |
+| requirements | 0 | 0 | 0 |
+| architecture | 0 | 0 | 0 |
+| implementation | 0 | 0 | 0 |
+| verification | 0 | 0 | 0 |
+| release | 0 | 0 | 0 |
+| outcomes | 0 | 0 | 0 |
+
+## Human interventions — count and location
+
+Total: 2
+
+- Planned (required decisions): 2
+- Expected (optional consultations): 0
+- Unplanned: 0
+
+### Planned — by decision
+
+- `approve-measures`: 1
+- `approve-release`: 1
+
+**requirements** (1):
+- `fake-run` at `2026-11-10T21:38:02Z`: **approved** by `delivery-run-cli`
+
+**release** (1):
+- `fake-run` at `2026-11-10T21:38:02Z`: **approved** by `delivery-run-cli`
+
+## Cost per shipped change
+
+No cost samples on this trail — this column is empty, not zero (ADR-0003).
+
+## Override count
+
+- Distinct overrides in use: 0
+EXIT=0
+
+========================================================================
+ 4. The ledger header names this project's real key, not 'fake-project'.
+========================================================================
+- Project key(s): approve
+project:
+  key: approve
+  name: approve  # EDIT ME -- a human-readable project name
+
+========================================================================
+ 5. Rejection still works: outcome=fail, exit 1, rework.started.
+========================================================================
+delivery run: work_item=local-reject commit=1a6a48fb4c8b4bb320e927aecafe1ddd7b7842f9
+
+  discovery      exited        outcome=pass
+  requirements   exited        outcome=pass
+  architecture   exited        outcome=pass
+  implementation exited        outcome=pass
+  verification   exited        outcome=pass
+  release        exited        outcome=fail
+
+run: stopped — 'release' did not pass its gate (outcome=fail)
+
+# Process ledger
+
+> Measured process data from disposable validation projects is real but synthetic (ADR-0003): it shows the shape of the loop and where humans get pulled in, not what a client engagement costs.
+
+- Generated at: `2026-11-10T21:38:02Z`
+- Trail: `/Users/tommyalbinsson/.paperclip/instances/default/workspaces/e0763613-8a36-4560-9923-2d6b2404f24b/product-realization-system/demo-pro58-local/work/reject/.delivery/evidence/trail.jsonl`
+- Project key(s): reject
+- Events measured: 33 (lines read: 33)
+
+## Elapsed time, end to end
+
+- First event: `2026-11-10T21:38:02Z`
+- Last event: `2026-11-10T21:38:02Z`
+- Duration: 0.0s
+
+## Lead time per stage
+
+| Stage | Completed | Mean duration | Incomplete (never exited) |
+|---|---|---|---|
+| discovery | 1 | 0.0s | — |
+| requirements | 1 | 0.0s | — |
+| architecture | 1 | 0.0s | — |
+| implementation | 1 | 0.0s | — |
+| verification | 1 | 0.0s | — |
+| release | 1 | 0.0s | — |
+| outcomes | 0 | — | — |
+
+## Rework rate
+
+- `rework.started`: 1 against 6 stage entries — rate 16.7%
+
+## Defect escape (gate failures, weighted by how late the stage was)
+
+- Failing gates: 0, weighted total: 0
+
+| Stage | Failures | Weight | Weighted |
+|---|---|---|---|
+| discovery | 0 | 0 | 0 |
+| requirements | 0 | 0 | 0 |
+| architecture | 0 | 0 | 0 |
+| implementation | 0 | 0 | 0 |
+| verification | 0 | 0 | 0 |
+| release | 0 | 0 | 0 |
+| outcomes | 0 | 0 | 0 |
+
+## Human interventions — count and location
+
+Total: 2
+
+- Planned (required decisions): 2
+- Expected (optional consultations): 0
+- Unplanned: 0
+
+### Planned — by decision
+
+- `approve-measures`: 1
+- `approve-release`: 1
+
+**requirements** (1):
+- `fake-run` at `2026-11-10T21:38:02Z`: **approved** by `delivery-run-cli`
+
+**release** (1):
+- `fake-run` at `2026-11-10T21:38:02Z`: **rejected** by `delivery-run-cli`
+
+## Cost per shipped change
+
+No cost samples on this trail — this column is empty, not zero (ADR-0003).
+
+## Override count
+
+- Distinct overrides in use: 0
+EXIT=1
+
+### the rejection, as recorded on the append-only trail
+  rework.started  stage=release  reason=decision:approve-release — rejected (no reason given)
+  stage.exited    stage=release  outcome=fail
+
+========================================================================
+ 6. Steps 1-3 again, scrubbed: no PAPERCLIP_* variable, minimal PATH.
+========================================================================
+### env -i PATH=<python3 interpreter dir>:/usr/bin:/bin — no platform url, no key, no account, no token
+### (bin/delivery puts the core on sys.path itself — no PYTHONPATH needed; PATH only has to
+###  resolve a python3 with PyYAML/jsonschema installed, which /usr/bin's system python3 lacks)
+init: wrote /Users/tommyalbinsson/.paperclip/instances/default/workspaces/e0763613-8a36-4560-9923-2d6b2404f24b/product-realization-system/demo-pro58-local/work/scrubbed/.delivery/config.yaml
+  edit the EDIT ME values, then run `delivery validate` or `delivery run`
+
+delivery run: work_item=scrubbed commit=9a623422a2f81a5ccd9d783cea045f25e32f0244
+
+  discovery      exited        outcome=pass
+  requirements   exited        outcome=pass
+  architecture   exited        outcome=pass
+  implementation exited        outcome=pass
+  verification   exited        outcome=pass
+  release        exited        outcome=pass
+  outcomes       exited        outcome=pass
+
+run: complete — 7/7 stages accounted for (7 ran and passed, 0 already done, 0 disabled)
+
+# Process ledger
+
+> Measured process data from disposable validation projects is real but synthetic (ADR-0003): it shows the shape of the loop and where humans get pulled in, not what a client engagement costs.
+
+- Generated at: `2026-11-10T20:00:00Z`
+- Trail: `/Users/tommyalbinsson/.paperclip/instances/default/workspaces/e0763613-8a36-4560-9923-2d6b2404f24b/product-realization-system/demo-pro58-local/work/scrubbed/.delivery/evidence/trail.jsonl`
+- Project key(s): scrubbed
+- Events measured: 37 (lines read: 37)
+
+## Elapsed time, end to end
+
+- First event: `2026-11-10T21:38:03Z`
+- Last event: `2026-11-10T21:38:03Z`
+- Duration: 0.0s
+
+## Lead time per stage
+
+| Stage | Completed | Mean duration | Incomplete (never exited) |
+|---|---|---|---|
+| discovery | 1 | 0.0s | — |
+| requirements | 1 | 0.0s | — |
+| architecture | 1 | 0.0s | — |
+| implementation | 1 | 0.0s | — |
+| verification | 1 | 0.0s | — |
+| release | 1 | 0.0s | — |
+| outcomes | 1 | 0.0s | — |
+
+## Rework rate
+
+- `rework.started`: 0 against 7 stage entries — rate 0.0%
+
+## Defect escape (gate failures, weighted by how late the stage was)
+
+- Failing gates: 0, weighted total: 0
+
+| Stage | Failures | Weight | Weighted |
+|---|---|---|---|
+| discovery | 0 | 0 | 0 |
+| requirements | 0 | 0 | 0 |
+| architecture | 0 | 0 | 0 |
+| implementation | 0 | 0 | 0 |
+| verification | 0 | 0 | 0 |
+| release | 0 | 0 | 0 |
+| outcomes | 0 | 0 | 0 |
+
+## Human interventions — count and location
+
+Total: 2
+
+- Planned (required decisions): 2
+- Expected (optional consultations): 0
+- Unplanned: 0
+
+### Planned — by decision
+
+- `approve-measures`: 1
+- `approve-release`: 1
+
+**requirements** (1):
+- `fake-run` at `2026-11-10T21:38:03Z`: **approved** by `delivery-run-cli`
+
+**release** (1):
+- `fake-run` at `2026-11-10T21:38:03Z`: **approved** by `delivery-run-cli`
+
+## Cost per shipped change
+
+No cost samples on this trail — this column is empty, not zero (ADR-0003).
+
+## Override count
+
+- Distinct overrides in use: 0
+EXIT=0
+
+### confirms no PAPERCLIP_* variable reached the environment this ran in
+0

@@ -596,6 +596,76 @@ def test_decision_pair_counts_once_as_planned_not_unplanned() -> None:
     )
 
 
+def test_decision_answered_renders_the_actual_decision_not_none() -> None:
+    """G2 (PRO-59): the one real defect this slice exists to close. Before this fix, the
+    markdown renderer read a `reason` field off `human.decision_answered` events — a field
+    those events only carry when `HumanDecision.reason` was explicitly set, which
+    `delivery/cli.py`'s `--answer` path never does — so every ordinary approval or rejection
+    rendered as "**stage** (1):" followed by "- `run` at `timestamp`: None". The data was always on the
+    trail under `decision.selected_option_id` / `decision.responder`; this proves the renderer
+    now reads it, for both an approval and a rejection, and that a `reason` present alongside
+    the decision is still kept rather than discarded."""
+    order = ledger.stage_order()
+    policy = ledger.load_human_decisions_policy()
+    events = [
+        {
+            "type": "human.decision_answered",
+            "run": "fake-run",
+            "stage": "requirements",
+            "at": "2026-11-10T19:45:00Z",
+            "decision": {
+                "id": "plt-approve",
+                "prompt": "Approve the measures?",
+                "options": ["approve", "approve-with-changes", "reject"],
+                "selected_option_id": "approve",
+                "responder": "delivery-run-cli",
+            },
+        },
+        {
+            "type": "human.decision_answered",
+            "run": "fake-run-2",
+            "stage": "release",
+            "at": "2026-11-10T20:00:00Z",
+            "decision": {
+                "id": "plt-reject",
+                "prompt": "Ship it?",
+                "options": ["approve", "reject"],
+                "selected_option_id": "reject",
+                "responder": "someone@example.invalid",
+            },
+            "reason": "decision:approve-release — not ready, rollback untested.",
+        },
+    ]
+
+    result = ledger.compute(events, order=order, policy=policy)
+    report = {
+        "schema_version": ledger.LEDGER_SCHEMA_VERSION,
+        "generated_at": GENERATED_AT,
+        "trail": "n/a",
+        "caveat": ledger.CAVEAT,
+        "project_keys": [],
+        "event_count": len(events),
+        "lines_read": len(events),
+        "duplicate_event_ids": 0,
+        "problems": [],
+        **result,
+    }
+    md = ledger.render_markdown(report)
+
+    record("None" not in md, "decision-render: the word 'None' never appears in the markdown", md)
+    record(
+        "`fake-run` at `2026-11-10T19:45:00Z`: **approved** by `delivery-run-cli`" in md,
+        "decision-render: the approval names the decision and the responder",
+        md,
+    )
+    record(
+        "`fake-run-2` at `2026-11-10T20:00:00Z`: **rejected** by `someone@example.invalid`"
+        " — decision:approve-release — not ready, rollback untested." in md,
+        "decision-render: the rejection names the decision, the responder, and keeps the reason",
+        md,
+    )
+
+
 def test_pending_decision_requested_without_answer_is_not_an_intervention() -> None:
     order = ledger.stage_order()
     policy = ledger.load_human_decisions_policy()
@@ -723,6 +793,7 @@ def main() -> int:
     test_accept_fixture_measures_are_correct()
     test_accept_caveat_is_always_present()
     test_decision_pair_counts_once_as_planned_not_unplanned()
+    test_decision_answered_renders_the_actual_decision_not_none()
     test_pending_decision_requested_without_answer_is_not_an_intervention()
     test_decision_answered_naming_an_undeclared_stage_is_invalid_code()
     test_decision_answered_with_no_stage_at_all_is_invalid_code_not_crash()

@@ -13,7 +13,10 @@ from __future__ import annotations
 
 import argparse
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
+
+import yaml
 
 CORE_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(CORE_ROOT / "tools"))
@@ -23,6 +26,7 @@ from adapters.fake.adapter import FakeAdapter  # noqa: E402
 from adapters.fake.forge import FakeForge  # noqa: E402
 
 from delivery import apply as apply_mod
+from delivery import init as init_mod
 from delivery import ledger as ledger_mod
 from delivery import run as run_mod
 from delivery import status as status_mod
@@ -44,6 +48,10 @@ def cmd_validate(args: argparse.Namespace) -> int:
         return 1
     print(f"validate: clean — {target}")
     return 0
+
+
+def cmd_init(args: argparse.Namespace) -> int:
+    return init_mod.run_init(Path(args.target).resolve(), force=args.force)
 
 
 def cmd_apply(args: argparse.Namespace) -> int:
@@ -86,6 +94,24 @@ def _stage_decision_options() -> dict[str, frozenset[str]]:
     }
 
 
+def _project_key(target: Path) -> str:
+    """This target's `project.key` from `.delivery/config.yaml`, or `FakeAdapter`'s own
+    `"fake-project"` default when no config exists yet (`delivery run` works against plain
+    core defaults with no `apply` or `init` run first, same as `delivery.run._resolved_stages`)
+    or the config does not declare one (PRO-59, G3) — a malformed or unreadable config is
+    treated the same as a missing one rather than crashing a run over a cosmetic ledger
+    header."""
+    config_path = target / ".delivery" / "config.yaml"
+    if not config_path.is_file():
+        return "fake-project"
+    try:
+        doc = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    except yaml.YAMLError:
+        return "fake-project"
+    key = ((doc or {}).get("project") or {}).get("key") if isinstance(doc, dict) else None
+    return key if isinstance(key, str) and key else "fake-project"
+
+
 def _validate_answers(answers: dict[str, str], known_options: dict[str, frozenset[str]]) -> None:
     """Raise `ValueError` for any `--answer` naming an option its stage's decision does not
     offer, before the caller does anything that could write to the trail (PRO-47 finding 5).
@@ -117,7 +143,9 @@ def _validate_answers(answers: dict[str, str], known_options: dict[str, frozense
             )
 
 
-def _make_port_factory(trail_path: Path, work_item: str, answers: dict[str, str], resolved_commit: str):
+def _make_port_factory(
+    trail_path: Path, work_item: str, answers: dict[str, str], resolved_commit: str, project: str,
+):
     """One `FakeAdapter` per stage call (PRO-43). Two separate mechanisms, for two separate
     moments a decision can need an answer:
 
@@ -152,6 +180,12 @@ def _make_port_factory(trail_path: Path, work_item: str, answers: dict[str, str]
     a pending decision with no provable match to `resolved_commit` gets no write, here or in
     `stage_runner.run_stage` — neither the trail nor the sidecar. Back-compat default matches
     round 2: a pending decision with no recorded commit is refused, not waved through.
+
+    `project` (PRO-59, G3) is this target's real `project.key` from `.delivery/config.yaml`
+    when one exists, resolved once by `cmd_run` and threaded through here rather than left at
+    `FakeAdapter`'s own `"fake-project"` default — every event this run's `FakeAdapter`
+    instances write is stamped with it, which is what makes the ledger's "Project key(s)"
+    header show this project's own key instead of looking like fixture output.
     """
 
     def factory(stage_id: str) -> FakeAdapter:
@@ -167,7 +201,7 @@ def _make_port_factory(trail_path: Path, work_item: str, answers: dict[str, str]
                 )
             return HumanDecision(option_id=option_id, responder="delivery-run-cli")
 
-        port = FakeAdapter(trail_path=trail_path, decide=decide)
+        port = FakeAdapter(trail_path=trail_path, decide=decide, project=project)
 
         option_id = answers.get(stage_id)
         if option_id is not None:
@@ -215,6 +249,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         return 1
 
     trail_path = target / run_mod.TRAIL_REL
+    project = _project_key(target)
+    gen_at = args.generated_at or datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
     forge = FakeForge(repository=args.repository)
     # This is the fake-only composition root (`tools/check_containment.py`'s `ALLOWED_FILES`
     # names this file for exactly this reason): `delivery.run.run_lifecycle` is
@@ -232,12 +268,12 @@ def cmd_run(args: argparse.Namespace) -> int:
         report = run_mod.run_lifecycle(
             target=target,
             work_item=args.work_item,
-            port_factory=_make_port_factory(trail_path, args.work_item, answers, resolved_commit),
+            port_factory=_make_port_factory(trail_path, args.work_item, answers, resolved_commit, project),
             forge=forge,
             commit=resolved_commit,
             pr_number=args.pr_number,
             short_name=args.short_name,
-            generated_at=args.generated_at,
+            generated_at=gen_at,
         )
     except Exception as exc:  # noqa: BLE001 — caught to report cleanly, re-raised as exit 3
         # PRO-47 finding 6: this used to return 1, the same code an orderly gate stop returns
@@ -284,23 +320,47 @@ def cmd_run(args: argparse.Namespace) -> int:
             f"run: complete — {len(report.stages)}/{len(run_mod.STAGE_ORDER)} stages accounted for "
             f"({ran_and_passed} ran and passed, {already_done} already done, {disabled} disabled)"
         )
-        return 0
-    if report.stop_reason == "paused":
+        exit_code = 0
+    elif report.stop_reason == "paused":
         paused = report.stages[-1]
         print(
             f"run: paused at {paused.stage!r} awaiting a human decision — re-run this same "
             f"command with --work-item {report.work_item} --commit {report.commit} and "
             f"--answer {paused.stage}=<option> to continue"
         )
-        return 2
-    stopped = report.stages[-1]
-    print(f"run: stopped — {stopped.stage!r} did not pass its gate (outcome={stopped.outcome})")
-    return 1
+        exit_code = 2
+    else:
+        stopped = report.stages[-1]
+        print(f"run: stopped — {stopped.stage!r} did not pass its gate (outcome={stopped.outcome})")
+        exit_code = 1
+
+    if not args.no_ledger:
+        # G4 (PRO-59): render the ledger at the end of the same command, so a run is
+        # self-explaining without a second `delivery ledger` invocation. Every exit reached
+        # here came from a `RunReport` `run_lifecycle` actually returned (complete, a gate
+        # stop, or a pause) — never from the early `ValueError` return above (nothing ran) or
+        # the `except Exception` return below it (the trail may not even parse), so the trail
+        # this reads is always one `build_report` can meaningfully render.
+        print()
+        ledger_report = ledger_mod.build_report(trail_path, generated_at=gen_at)
+        print(ledger_mod.render_markdown(ledger_report), end="")
+
+    return exit_code
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="delivery", description="The core/config install seam (ADR-0001).")
     sub = parser.add_subparsers(dest="command", required=True)
+
+    p_init = sub.add_parser(
+        "init", help="scaffold a default .delivery/config.yaml in a target repository"
+    )
+    p_init.add_argument("--target", default=".", help="path to the target repository (default: .)")
+    p_init.add_argument(
+        "--force", action="store_true",
+        help="overwrite an existing .delivery/config.yaml (refused by default)",
+    )
+    p_init.set_defaults(func=cmd_init)
 
     p_validate = sub.add_parser("validate", help="validate a target repository's .delivery/config.yaml")
     p_validate.add_argument("--target", default=".", help="path to the target repository (default: .)")
@@ -379,6 +439,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument(
         "--generated-at", default=None,
         help="RFC 3339 timestamp stamped on the outcomes stage's embedded ledger (default: now)",
+    )
+    p_run.add_argument(
+        "--no-ledger", action="store_true",
+        help="skip rendering the process ledger at the end of this command (default: render it)",
     )
     p_run.set_defaults(func=cmd_run)
 
