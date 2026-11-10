@@ -1,0 +1,30 @@
+{
+  "at": "2026-11-10T13:08:55Z",
+  "blocking": true,
+  "commit": "123f5d1b06f947aa423ffb2d8e19c69d0af12698",
+  "criteria": [
+    {
+      "id": "ci-green-on-head",
+      "note": "repository=fake-owner/fake-repo pr_number=1 head_sha=123f5d1b06f947aa423ffb2d8e19c69d0af12698 candidate_commit='123f5d1b06f947aa423ffb2d8e19c69d0af12698' workflow=ci run_id=1 run_attempt=1 run_url=https://example.invalid/actions/runs/1",
+      "verdict": "pass"
+    },
+    {
+      "evidence": [
+        ".delivery/artifacts/test-report.md#acceptance-condition-coverage"
+      ],
+      "id": "acceptance-conditions-covered",
+      "verdict": "pass"
+    },
+    {
+      "evidence": [
+        ".delivery/artifacts/security-review.md#checklist"
+      ],
+      "id": "security-checklist-complete",
+      "verdict": "pass"
+    }
+  ],
+  "gate": "verification",
+  "outcome": "pass",
+  "schema_version": 1,
+  "stage": "verification"
+}

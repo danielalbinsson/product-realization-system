@@ -1,0 +1,6 @@
+delivery run: work_item=pro44-live-demo-v2 commit=123f5d1b06f947aa423ffb2d8e19c69d0af12698
+
+  discovery      exited        outcome=pass
+  requirements   PAUSED        Approve the requirements and success measures for 'paperclip adapter wiring demo v2'? (approve | approve-with-changes | reject)
+
+run: paused at 'requirements' — a real interaction is now open on --paperclip-issue-id '12308d61-dda4-41f8-a599-898863139f29'; once a human answers it there, re-run this same command with --work-item pro44-live-demo-v2 --commit 123f5d1b06f947aa423ffb2d8e19c69d0af12698 --adapter paperclip --paperclip-issue-id '12308d61-dda4-41f8-a599-898863139f29' (unchanged, no --answer) to continue

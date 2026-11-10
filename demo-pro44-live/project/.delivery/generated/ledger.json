@@ -1,0 +1,266 @@
+{
+  "caveat": "Measured process data from disposable validation projects is real but synthetic (ADR-0003): it shows the shape of the loop and where humans get pulled in, not what a client engagement costs.",
+  "cost": {
+    "cost_per_shipped_change": null,
+    "currency": null,
+    "sample_count": 0,
+    "shipped_changes": 0,
+    "total_sampled": null
+  },
+  "defect_escape": {
+    "by_stage": {
+      "architecture": {
+        "count": 0,
+        "weight": 0,
+        "weighted": 0
+      },
+      "discovery": {
+        "count": 0,
+        "weight": 0,
+        "weighted": 0
+      },
+      "implementation": {
+        "count": 0,
+        "weight": 0,
+        "weighted": 0
+      },
+      "outcomes": {
+        "count": 0,
+        "weight": 0,
+        "weighted": 0
+      },
+      "release": {
+        "count": 0,
+        "weight": 0,
+        "weighted": 0
+      },
+      "requirements": {
+        "count": 0,
+        "weight": 0,
+        "weighted": 0
+      },
+      "verification": {
+        "count": 0,
+        "weight": 0,
+        "weighted": 0
+      }
+    },
+    "failing_gate_count": 0,
+    "weighted_total": 0
+  },
+  "duplicate_event_ids": 0,
+  "elapsed": {
+    "duration_seconds": 28603.0,
+    "first_event_at": "2026-11-10T11:42:31Z",
+    "last_event_at": "2026-11-10T19:39:14Z"
+  },
+  "event_count": 37,
+  "forward_compatibility": {
+    "orphan_stage_exits": 0,
+    "unrecognized_event_types": 0,
+    "unrecognized_or_missing_stage": 0
+  },
+  "generated_at": "2026-11-10T19:40:00Z",
+  "human_interventions": {
+    "by_class": {
+      "expected": {
+        "by_consultation": {
+          "architecture-approach": 0,
+          "discovery-evidence": 0,
+          "outcome-interpretation": 0
+        },
+        "count": 0
+      },
+      "invalid_code": {
+        "count": 0,
+        "items": []
+      },
+      "planned": {
+        "by_decision": {
+          "access-client-data": 0,
+          "approve-measures": 1,
+          "approve-release": 1,
+          "external-commitment": 0,
+          "merge-and-ship": 0,
+          "spend-beyond-cap": 0,
+          "structural-repository-change": 0
+        },
+        "count": 2
+      },
+      "unplanned": {
+        "by_category": {
+          "ambiguous-input": {
+            "count": 0,
+            "means": "A stage could not proceed because a prior stage's artifact was insufficient.",
+            "severity": "high"
+          },
+          "gate-false-negative": {
+            "count": 0,
+            "means": "A gate failed something that was in fact fine, and a human had to override it.",
+            "severity": "high"
+          },
+          "gate-false-positive": {
+            "count": 0,
+            "means": "A gate passed something a human then caught.",
+            "severity": "highest"
+          },
+          "missing-capability": {
+            "count": 0,
+            "means": "The system could not do something, and a human did it by hand.",
+            "severity": "medium"
+          },
+          "policy-escalation": {
+            "count": 0,
+            "means": "A guardrail fired on an action not listed in `policy_decisions` above.",
+            "severity": "medium"
+          },
+          "quality-rejection": {
+            "count": 0,
+            "means": "A human rejected agent output on quality grounds outside a declared gate.",
+            "severity": "high"
+          },
+          "scope-change": {
+            "count": 0,
+            "means": "A human changed the goal mid-flight.",
+            "severity": "none"
+          },
+          "tooling-failure": {
+            "count": 0,
+            "means": "CI, the forge, a credential or the platform failed and needed a human.",
+            "severity": "medium"
+          },
+          "uncategorised": {
+            "count": 0,
+            "means": "The reason carries no recognised prefix.",
+            "severity": "review"
+          }
+        },
+        "count": 0
+      }
+    },
+    "by_stage": {
+      "architecture": [],
+      "discovery": [],
+      "implementation": [],
+      "outcomes": [],
+      "release": [
+        {
+          "at": "2026-11-10T19:39:14Z",
+          "reason": null,
+          "run": "pro44-live-demo-v2"
+        }
+      ],
+      "requirements": [
+        {
+          "at": "2026-11-10T13:08:55Z",
+          "reason": null,
+          "run": "pro44-live-demo-v2"
+        }
+      ],
+      "verification": []
+    },
+    "total_count": 2
+  },
+  "lead_time_per_stage": {
+    "architecture": {
+      "completed": [
+        {
+          "duration_seconds": 0.0,
+          "entered_at": "2026-11-10T13:08:55Z",
+          "exited_at": "2026-11-10T13:08:55Z",
+          "run": "pro44-live-demo-v2"
+        }
+      ],
+      "incomplete": [],
+      "mean_duration_seconds": 0.0
+    },
+    "discovery": {
+      "completed": [
+        {
+          "duration_seconds": 0.0,
+          "entered_at": "2026-11-10T11:42:31Z",
+          "exited_at": "2026-11-10T11:42:31Z",
+          "run": "pro44-live-demo-v2"
+        }
+      ],
+      "incomplete": [],
+      "mean_duration_seconds": 0.0
+    },
+    "implementation": {
+      "completed": [
+        {
+          "duration_seconds": 0.0,
+          "entered_at": "2026-11-10T13:08:55Z",
+          "exited_at": "2026-11-10T13:08:55Z",
+          "run": "pro44-live-demo-v2"
+        }
+      ],
+      "incomplete": [],
+      "mean_duration_seconds": 0.0
+    },
+    "outcomes": {
+      "completed": [
+        {
+          "duration_seconds": 0.0,
+          "entered_at": "2026-11-10T19:39:14Z",
+          "exited_at": "2026-11-10T19:39:14Z",
+          "run": "pro44-live-demo-v2"
+        }
+      ],
+      "incomplete": [],
+      "mean_duration_seconds": 0.0
+    },
+    "release": {
+      "completed": [
+        {
+          "duration_seconds": 23419.0,
+          "entered_at": "2026-11-10T13:08:55Z",
+          "exited_at": "2026-11-10T19:39:14Z",
+          "run": "pro44-live-demo-v2"
+        }
+      ],
+      "incomplete": [],
+      "mean_duration_seconds": 23419.0
+    },
+    "requirements": {
+      "completed": [
+        {
+          "duration_seconds": 5184.0,
+          "entered_at": "2026-11-10T11:42:31Z",
+          "exited_at": "2026-11-10T13:08:55Z",
+          "run": "pro44-live-demo-v2"
+        }
+      ],
+      "incomplete": [],
+      "mean_duration_seconds": 5184.0
+    },
+    "verification": {
+      "completed": [
+        {
+          "duration_seconds": 0.0,
+          "entered_at": "2026-11-10T13:08:55Z",
+          "exited_at": "2026-11-10T13:08:55Z",
+          "run": "pro44-live-demo-v2"
+        }
+      ],
+      "incomplete": [],
+      "mean_duration_seconds": 0.0
+    }
+  },
+  "lines_read": 37,
+  "overrides": {
+    "distinct_count": 0,
+    "paths": []
+  },
+  "problems": [],
+  "project_keys": [
+    "delivery-run"
+  ],
+  "rework": {
+    "rate": 0.0,
+    "stage_entries_count": 7,
+    "started_count": 0
+  },
+  "schema_version": 1,
+  "trail": "/Users/tommyalbinsson/.paperclip/instances/default/projects/48a6d3ea-db4a-422b-a420-9dcbdda5266e/fea9cefb-17a8-476c-b8ed-7c3f4136ec65/_default/demo-pro44-live/project/.delivery/evidence/trail.jsonl"
+}

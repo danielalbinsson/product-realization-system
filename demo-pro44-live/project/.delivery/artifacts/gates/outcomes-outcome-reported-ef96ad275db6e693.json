@@ -1,0 +1,32 @@
+{
+  "at": "2026-11-10T19:39:14Z",
+  "blocking": false,
+  "commit": "123f5d1b06f947aa423ffb2d8e19c69d0af12698",
+  "criteria": [
+    {
+      "evidence": [
+        ".delivery/artifacts/outcome-report.md#measures"
+      ],
+      "id": "every-measure-reported",
+      "verdict": "pass"
+    },
+    {
+      "evidence": [
+        ".delivery/artifacts/outcome-report.md#process-ledger"
+      ],
+      "id": "ledger-attached",
+      "verdict": "pass"
+    },
+    {
+      "evidence": [
+        ".delivery/artifacts/intake-brief.md#conclusion-requested"
+      ],
+      "id": "next-intake-produced",
+      "verdict": "pass"
+    }
+  ],
+  "gate": "outcome-reported",
+  "outcome": "pass",
+  "schema_version": 1,
+  "stage": "outcomes"
+}
