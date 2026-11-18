@@ -163,6 +163,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: python tools/test_ci_coverage_bypass_m1_14.py
 
+      - name: Real work coordinator preserves approvals, checks, recovery and bounded fixes
+        run: python tools/test_work_coordinator.py
+
+      - name: Local agent executor validates structured output and enforces process limits
+        run: python tools/test_codex_executor.py
+
       - name: Architecture decisions are recorded
         if: ${{ !cancelled() }}
         run: |
@@ -175,7 +181,8 @@ jobs:
             docs/adr/0005-release-decision-is-non-configurable.md \
             docs/adr/0006-human-decision-points.md \
             docs/adr/0007-forge-port.md \
-            docs/adr/0008-candidate-commit-identity.md
+            docs/adr/0008-candidate-commit-identity.md \
+            docs/adr/0009-local-agent-execution-boundary.md
           do
             if [ ! -f "$adr" ]; then
               echo "missing ADR: $adr"

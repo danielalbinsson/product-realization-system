@@ -1,0 +1,50 @@
+# ADR-0009 — Local agent execution is a separate boundary
+
+- **Status:** accepted for the user-authorized local coordinator slice; pilot acceptance pending
+- **Date:** 2026-11-18
+- **Related:** ADR-0001, ADR-0002, ADR-0003, ADR-0005, ADR-0007, ADR-0008
+
+## Context
+
+The existing `delivery run` demonstrates lifecycle mechanics using sample artifacts and fake external dependencies. It does not execute a product lead, implement the requested product change and independently test it. The user authorized a local three-role coordinator with durable human scope/acceptance stops and a real Vklass calendar feature as its first pilot.
+
+Model-process execution differs from work-item/human-decision storage through `OrchestrationPort` and CI lookup through `ForgePort`. The coordinator also needs observed project checks whose commands cannot be chosen by the model. Putting writable authority beside project source would let engineering or a changed test rewrite its own scope approval.
+
+## Decision
+
+Implement the local `delivery work` entry point separately from the canned lifecycle demonstration. Reuse role prompts/templates and the existing locally authenticated Codex CLI; no new API keys, Paperclip, scheduler or hosted agent platform are introduced.
+
+Use a separate `ExecutionPort` with two related runtime operations:
+
+- `execute(request)`: one bounded role context returning process observations and a schema-validated JSON report.
+- `check_command(argv, target, started_marker)`: construct a no-model sandbox wrapper around a frozen operator-approved project-check command.
+
+Provider CLI syntax and adapter imports stay at the composition boundary. This is not a fifth `OrchestrationPort` operation and does not change `ForgePort`.
+
+The coordinator runs lead → human scope approval → engineer → host-observed project checks → independent QA → bounded fixes → human acceptance. Lead `ready` means proposal-ready, with future access requirements recorded separately as `execution_prerequisites`. It does not assert that implementation can already access the source. Scope approval and future private-source access are not planning blockers when the lead can write a concrete proposal.
+
+Engineer and QA are separate executions; QA has read-only target access and reports each exact approved acceptance condition. The process/context separation is useful independence, not a separate authenticated identity.
+
+## Control and check integrity
+
+Resolve the target's Git metadata directory through Git and store authoritative state at `<git-dir>/delivery-work/<id>` (normally `.git/delivery-work/<id>`). The host coordinator owns those writes; the Codex project sandbox keeps Git metadata read-only to roles/checks. An engineer-writable `.delivery/automation/` location is not suitable for approval/control authority. Reject symlinked control paths and validate saved run/target/definition identity. A target lock prevents concurrent mutating coordinator calls.
+
+Freeze operator-provided check argv, request and limits at start. Never take authoritative check commands from an agent report. Execute checks through the no-model local sandbox without network and with an allowlisted environment, not inherited API/GitHub credentials. A guest-created started marker distinguishes sandbox bootstrap failure from a test that genuinely began. Observe exits and output paths on the host; block missing executables, bootstrap errors, timeouts or check-induced source drift rather than manufacturing a normal test verdict.
+
+Bind scope approval to the proposal and frozen definition, and QA/acceptance to the candidate fingerprint including relevant uncommitted content. Clean saved waits resume without repeating completed phases. Interrupted uncertain execution is not replayed automatically: explicit `recover` requires a reason and confirmation that old processes were inspected/stopped, refuses a known live recorded process, preserves limits and clears scope approval for a new review.
+
+## Stops and evidence
+
+The implemented human stops are `awaiting_scope` and `awaiting_acceptance`. `approve` records exact-scope authorization; `accept` records sponsor disposition and yields `accepted`. Neither command performs a push, merge, deployment, publication or source credential grant. Defaults are two fix rounds, seven role invocations and finite 900-second process timeouts; exhausted bounds produce a durable blocked reason, not another automatic round.
+
+A process exit is observed execution evidence; its JSON is an agent report. Frozen host checks and independent QA add evidence but cannot establish untested live CI, device behavior or source correctness. Missing prerequisites remain blocked. Actor attribution records the local mechanism/user-supplied name, not authenticated human identity. Raw process logs remain private in metadata, outside source, and are not published automatically.
+
+Offline fixtures do not establish Vklass guardian entitlement, actual feed content, full homework or school-message coverage. The first lead attempt exposed a protocol error by blocking on future execution prerequisites; that attempt remains recorded, and a corrected proposal-phase attempt is running. No completed live pilot or full family MVP acceptance is claimed.
+
+See [automation-coordinator.md](../automation-coordinator.md) for the CLI commands, JSON contracts, operational stops and acceptance plan.
+
+## Alternatives and consequences
+
+Manual coordination remains a fallback but does not satisfy the reusable durable workflow the user requested. Extending the orchestration port would mix capabilities. Updating all seven stage runners before one real pilot would broaden the change unnecessarily. A hosted scheduler would recreate identity, billing and operational surfaces the user is leaving. These alternatives are deferred or rejected for this slice.
+
+The runtime depends on a working local Codex CLI and existing authentication. Role/check limits bound automated activity, not dollars; calls may consume the user's existing service allowance. Sandboxing protects metadata from the guest but not an unsandboxed same-account process or the operator. JSON validation cannot turn a model's claim into truth, and raw logs still require careful local handling. Live network/private-source checks are intentionally not smuggled through the sanitized project-check environment. Where required evidence is unavailable, the honest result is a blocked handoff and an explicit next action.

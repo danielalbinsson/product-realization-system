@@ -50,6 +50,7 @@ ALLOWED_FILES = {
     # slice's default (ADR-0002's "M2 ships a minimal local/CLI adapter"). Exempted the same
     # way a contract test is: named here, reviewable, not a wildcard.
     "delivery/cli.py",
+    "tools/test_codex_executor.py",
     "tools/test_orchestration_port.py",
     "tools/test_two_phase_adversarial.py",
     "tools/test_decision_request_key.py",

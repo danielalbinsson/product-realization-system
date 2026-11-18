@@ -1,13 +1,9 @@
-"""The `delivery` CLI: validate, apply, status, ledger, run. Python 3, standard library plus
-the same PyYAML/jsonschema pair `tools/validate.py` already depends on (see this PR's
-description for why that pair, and not `delivery`'s own code, is the dependency).
+"""The delivery CLI composition root.
 
-`cmd_run` is this module's one exception to never naming a concrete adapter: `delivery/run.py`
-(the orchestration loop `cmd_run` calls into) is adapter-agnostic by construction (ADR-0002),
-taking a `port_factory` and a `forge` as parameters — this function is where PRO-43 picks
-`FakeAdapter` / `FakeForge` as this slice's default, the one concrete choice the loop itself
-never makes. `tools/check_containment.py`'s `ALLOWED_FILES` names this file for exactly that
-reason, the same way it already names each runner's own test module."""
+Reusable configuration/lifecycle commands, an explicitly sample-driven `run`
+demonstration, and real `work` coordination. Concrete runtime construction belongs
+here; reusable coordinator and stage logic depend only on their ports.
+"""
 
 from __future__ import annotations
 
@@ -348,6 +344,12 @@ def cmd_run(args: argparse.Namespace) -> int:
     return exit_code
 
 
+def cmd_work(args: argparse.Namespace) -> int:
+    from adapters.codex.executor import CodexExecutor
+    from delivery.work_cli import handle_work
+    return handle_work(args, CodexExecutor())
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="delivery", description="The core/config install seam (ADR-0001).")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -446,6 +448,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_run.set_defaults(func=cmd_run)
 
+    from delivery.work_cli import register_work_parser
+    register_work_parser(sub, cmd_work)
     return parser
 
 

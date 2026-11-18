@@ -4,8 +4,11 @@ A reusable, automated software delivery system. It carries a full product lifecy
 discovery through outcomes — as **executable assets** rather than as a written methodology,
 and is **installed into** a target repository rather than copied into it.
 
-Owned by Product Realization. Status: **M1 — the smallest working lifecycle**. Not yet
-usable end to end; see [docs/milestones.md](docs/milestones.md).
+Status: **local delivery framework with real three-role coordination**. `delivery work`
+executes bounded agent work and observed checks in a separate product repository,
+with scope and acceptance stops. `delivery run` remains a sample-driven lifecycle
+demonstration. Live product integrations and end-to-end release readiness must be
+verified per project. Historical milestone notes are in [docs/milestones.md](docs/milestones.md).
 
 ## Requirements
 
@@ -92,6 +95,46 @@ not the core gate file's — is what the result is rolled up under. One function
 ([`delivery/stages.py`](delivery/stages.py) `effective_gate`), so what `delivery status`
 shows you, what `.delivery/generated/stages.resolved.yaml` dumps, and what validation judges
 a recorded result against cannot drift apart.
+
+## Real product work: `delivery work`
+
+`delivery work` coordinates real local agent executions against a **separate product
+Git repository**. It reuses the role prompts and templates, saves a concrete scope
+proposal, pauses for its exact approval, then runs engineering, observed project
+checks and independent QA. It permits two fix rounds and seven agent calls by
+default and stops at a candidate-bound human handoff. It does not merge or deploy.
+The `delivery run` demonstration below still generates sample inputs; do not use
+that command over actual product documents.
+
+Requires the installed local Codex CLI and its existing login (`codex login status`).
+No new API key or Paperclip server is required. Normal authenticated service usage
+still applies; process/call limits are not a dollar-denominated budget control.
+
+```sh
+bin/delivery work start --target /path/to/product --id feature-1 \
+  --request-file /path/to/request.md \
+  --check '["python3", "-m", "unittest"]'
+
+bin/delivery work status --target /path/to/product --id feature-1
+
+# Read the saved brief/scope/plan, then approve only its displayed hash:
+bin/delivery work approve --target /path/to/product --id feature-1 \
+  --scope-hash <displayed-hash> --actor <human-operator>
+```
+
+Checks are operator-defined argument arrays, run in the local command sandbox;
+agent-proposed commands are never executed. Reports are claims, not test evidence.
+Logs, approvals and resumable state live under the product's **Git metadata** at
+`delivery-work/<id>`, protected from the engineer's normal workspace writes. They
+remain local/private; export only reviewed deliverables, never raw private logs.
+`--actor` is local operator attribution, not an authenticated-person identity claim.
+
+A normal pause exits 2. A blocked/interrupted run exits 1; invalid input or identity
+drift exits 3. `work resume` preserves limits and does not retry blocked calls
+without an explicit prerequisite-resolution reason. Interrupted execution requires
+inspection and explicit `work recover`; do not blindly retry possibly partial work.
+See [the coordinator contract](docs/automation-coordinator.md) and
+[ADR-0009](docs/adr/0009-local-agent-execution-boundary.md).
 
 ## Running the lifecycle: `delivery run`
 
