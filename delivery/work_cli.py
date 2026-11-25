@@ -12,8 +12,10 @@ from delivery.work import Coordinator, WorkError
 def register_work_parser(subparsers, handler):
     parser = subparsers.add_parser("work", help="real local lead/engineer/QA coordination with saved human gates")
     actions = parser.add_subparsers(dest="work_action", required=True)
-    for action in ("start", "status", "resume", "approve", "accept", "recover"):
-        command = actions.add_parser(action)
+    for action in ("start", "status", "resume", "approve", "accept", "recover", "extend", "approve-extension"):
+        help_text = {"extend": "prepare a limit-only continuation review; executes nothing",
+                     "approve-extension": "approve an exact extension; use resume to execute"}.get(action)
+        command = actions.add_parser(action, help=help_text)
         command.add_argument("--target", required=True, help="separate product Git repository root")
         command.add_argument("--id", required=True, help="stable work ID")
         command.set_defaults(func=handler)
@@ -39,6 +41,13 @@ def register_work_parser(subparsers, handler):
             command.add_argument("--reason", required=True)
             command.add_argument("--confirm-stopped", action="store_true",
                                  help="operator has inspected/terminated previous execution and reviewed partial source changes")
+        elif action == "extend":
+            command.add_argument("--max-invocations", type=int, required=True, help="absolute cumulative role-call limit, at most 20")
+            command.add_argument("--fix-limit", type=int, required=True, help="absolute cumulative fix limit, at most 5")
+            command.add_argument("--reason", required=True)
+        elif action == "approve-extension":
+            command.add_argument("--extension-hash", required=True)
+            command.add_argument("--actor", required=True, help="human operator attribution; not authenticated identity")
 
 
 def handle_work(args, executor: ExecutionPort | None) -> int:
@@ -58,14 +67,29 @@ def handle_work(args, executor: ExecutionPort | None) -> int:
             state = coordinator.accept(args.candidate, args.actor)
         elif action == "recover":
             state = coordinator.recover(args.reason, args.confirm_stopped)
+        elif action == "extend":
+            state = coordinator.extend(max_invocations=args.max_invocations, fix_limit=args.fix_limit, reason=args.reason)
+        elif action == "approve-extension":
+            state = coordinator.approve_extension(args.extension_hash, args.actor)
         else:
             state = coordinator.resume(args.unblock_reason)
         print(f"work: {state['run_id']} — {state['status']} (phase: {state['phase']})")
         print(f"target: {state['target']}")
         print(f"saved records: {coordinator.directory}")
         print(f"project check network: {state['definition'].get('check_network', 'none')}")
-        print(f"role calls: {len(state['attempts'])}/{state['definition']['max_invocations']}; "
-              f"fix rounds: {state['fix_rounds']}/{state['definition']['fix_limit']}")
+        limits = coordinator.effective_limits(state)
+        print(f"original limits: {state['definition']['max_invocations']} role calls; {state['definition']['fix_limit']} fix rounds")
+        print(f"role calls: {len(state['attempts'])}/{limits['max_invocations']}; "
+              f"fix rounds: {state['fix_rounds']}/{limits['fix_limit']} (consumed/approved effective limit)")
+        print(f"approved extensions: {sum(record['approval'] is not None for record in state.get('extensions', []))}")
+        pending_extension = state.get("extensions") and state["extensions"][-1]["approval"] is None
+        if pending_extension:
+            number = state["extensions"][-1]["proposal"]["number"]
+            print(f"extension hash: {coordinator.extension_digest(state)}")
+            print(f"Read {coordinator.directory / 'extensions' / f'{number:02d}.md'} before approving.")
+            print("Next: delivery work approve-extension --target <same target> --id <same id> --extension-hash <hash above> --actor <human>")
+        elif action == "approve-extension":
+            print("Extension approval recorded; no role or check executed. Next: delivery work resume --target <same target> --id <same id>")
         if state.get("reason"):
             print(f"reason: {state['reason']}")
         if state["status"] == "awaiting_scope":
@@ -79,7 +103,7 @@ def handle_work(args, executor: ExecutionPort | None) -> int:
             print("Human handoff acceptance recorded. No merge, deployment or source-service change performed.")
         if state["status"] == "accepted":
             return 0
-        if state["status"] in {"awaiting_scope", "awaiting_acceptance"}:
+        if state["status"] in {"awaiting_scope", "awaiting_acceptance"} or pending_extension or action == "approve-extension":
             return 2
         return 1
     except (WorkError, OSError, ValueError, TypeError) as exc:

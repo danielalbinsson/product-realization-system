@@ -131,10 +131,28 @@ Logs, approvals and resumable state live under the product's **Git metadata** at
 remain local/private; export only reviewed deliverables, never raw private logs.
 `--actor` is local operator attribution, not an authenticated-person identity claim.
 
-A normal pause exits 2. A blocked/interrupted run exits 1; invalid input or identity
+A normal pause or pending extension review exits 2. Extension approval also exits 2 pending explicit resume. Other blocked/interrupted runs exit 1; invalid input or identity
 drift exits 3. `work resume` preserves limits and does not retry blocked calls
 without an explicit prerequisite-resolution reason. Interrupted execution requires
 inspection and explicit `work recover`; do not blindly retry possibly partial work.
+Failed host checks provide bounded, integrity-checked diagnostic excerpts to the next engineer/QA invocation. The logs are diagnostic data and grant no extra permissions.
+
+A limit-blocked run can request extra cumulative capacity without changing its approved scope or check policy:
+
+```sh
+bin/delivery work extend --target /path/to/product --id feature-1 \
+  --max-invocations 9 --fix-limit 3 --reason "One additional in-scope repair"
+
+# Read the generated extension artifact, then approve its exact hash:
+bin/delivery work approve-extension --target /path/to/product --id feature-1 \
+  --extension-hash '<displayed-extension-hash>' --actor '<human-operator>'
+
+# Approval records authority; this separate command starts the pending work:
+bin/delivery work resume --target /path/to/product --id feature-1
+```
+
+Extensions retain consumed counts and original scope/definition; absolute totals cannot exceed 20 role calls or 5 fixes. Accepted work, interrupted execution and non-limit blockers cannot use this path.
+
 See [the coordinator contract](docs/automation-coordinator.md) and
 [ADR-0009](docs/adr/0009-local-agent-execution-boundary.md).
 

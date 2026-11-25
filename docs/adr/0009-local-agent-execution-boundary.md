@@ -55,3 +55,11 @@ The runtime depends on a working local Codex CLI and existing authentication. Ro
 Real socket-verification preparation exposed that the default no-network sandbox rejects even loopback binds. Add an operator-selected `--check-network none|loopback` (default none), frozen with check argv in the work definition and exact scope approval. Old definitions without the option retain none and their original review-artifact rendering.
 
 Only host project checks receive the loopback capability. The adapter uses the managed network proxy, local binding permission and an empty remote allowlist. An unsupported proxy/sandbox fails closed without unsandboxed or general-network fallback. Preserve metadata read restrictions, sanitized environment, start markers and candidate binding. Role execution policies remain unchanged. This is a bounded prerequisite for actual local test fixtures, not authorization for external source access.
+
+## Addendum: diagnostic feedback and limit-only continuation (2026-11-25)
+
+The exact-port pilot exposed a gap between host-observed integration failures and roles that cannot read protected logs. The next relevant role receives bounded, integrity-checked excerpts with check/candidate provenance. This does not permit the role to execute new host commands or access protected control records. Treat output as untrusted data. Interactive in-role host-check requests remain deferred.
+
+Preserve the original definition and scope approval when extra capacity is explicitly approved. A limit-blocked run can generate a candidate/checkpoint-bound extension artifact, and an exact hash plus human actor records its approval. The extension chain determines effective cumulative limits within the existing ceilings; it does not reset counters or change scope, checks, network or timeout. Preparation and approval perform no execution; the operator resumes separately.
+
+Persist the pending action at the limit stop so continuation neither skips a required fix nor consumes it twice. Refuse stale/replayed approvals, edited artifacts, ambiguous legacy stops and attempts to bypass other kinds of blocker. This is narrower than arbitrary scope amendments and retains the existing interruption recovery and candidate acceptance rules. Verification is recorded in [continuation QA](../work-continuation-qa.md).

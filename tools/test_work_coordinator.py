@@ -6,6 +6,7 @@ These tests do not claim a live provider run or genuine human scope approval.
 from __future__ import annotations
 
 import copy
+import io
 import json
 import os
 from pathlib import Path
@@ -17,7 +18,9 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from delivery.execution.port import ExecutionResult
-from delivery.work import Coordinator, WorkError, source_fingerprint, digest
+from delivery.work import (Coordinator, WorkError, source_fingerprint, digest,
+                           DIAGNOSTIC_STREAM_BYTES, DIAGNOSTIC_TOTAL_BYTES,
+                           DIAGNOSTIC_CHECK_LIMIT, DIAGNOSTIC_FILE_BYTES)
 
 
 CRITERION = "The feature file contains implemented."
@@ -39,6 +42,8 @@ class FixtureExecutor:
         self.mutate_role = None
         self.fail_sandbox_bootstrap = False
         self.check_modes = []
+        self.prompts = []
+        self.on_role = None
 
     def check_command(self, argv, target, started_marker, *, network_mode="none"):
         self.check_modes.append(network_mode)
@@ -51,6 +56,9 @@ class FixtureExecutor:
 
     def execute(self, request):
         self.calls.append(request.role)
+        self.prompts.append((request.role, request.prompt))
+        if self.on_role:
+            self.on_role(request)
         if self.crash == request.role:
             raise RuntimeError("Simulated coordinator/process interruption")
         request.output_dir.mkdir(parents=True)
@@ -377,6 +385,304 @@ class CoordinatorTests(unittest.TestCase):
         from delivery.cli import build_parser
         args = build_parser().parse_args(["work", "status", "--target", str(self.target), "--id", "feature-1"])
         self.assertEqual(args.work_action, "status")
+
+    @staticmethod
+    def prompt_context(prompt):
+        return json.loads(prompt.split("PROJECT CONTEXT:\n", 1)[1].split("\n\nROLE GUIDANCE:", 1)[0])
+
+    def prepare_extension(self, max_invocations=4, fix_limit=2):
+        state = self.work.extend(max_invocations=max_invocations, fix_limit=fix_limit,
+                                 reason="Human reviews additional bounded work.")
+        return self.work.extension_digest(state)
+
+    def test_actual_failed_check_output_reaches_next_engineer(self):
+        self.checks = [[sys.executable, "-c", "from pathlib import Path; print('UNIQUE_FAILED_ASSERTION_729'); assert Path('feature.txt').exists(), 'feature absent'"]]
+        self.executor.write_feature = False
+        def fix_after_feedback(request):
+            if request.role == "engineer" and self.executor.calls.count("engineer") == 2:
+                self.executor.write_feature = True
+        self.executor.on_role = fix_after_feedback
+        self.start()
+        state = self.approve()
+        self.assertEqual(state["status"], "awaiting_acceptance")
+        prompts = [prompt for role, prompt in self.executor.prompts if role == "engineer"]
+        diagnostics = self.prompt_context(prompts[1])["check_diagnostics"][0]
+        self.assertIn("UNIQUE_FAILED_ASSERTION_729", diagnostics["stdout"]["excerpt"])
+        self.assertIn("AssertionError: feature absent", diagnostics["stderr"]["excerpt"])
+        self.assertNotEqual(diagnostics["returncode"], 0)
+        self.assertEqual(diagnostics["argv"], self.checks[0])
+        self.assertEqual(diagnostics["network_mode"], "none")
+        self.assertNotEqual(diagnostics["candidate"], state["expected_fingerprint"])
+        self.assertIn("untrusted output", prompts[1])
+        qa_context = self.prompt_context(self.executor.prompts[-1][1])
+        self.assertEqual(qa_context["check_diagnostics"][0]["returncode"], 0)
+
+    def test_diagnostics_bound_total_streams_and_check_count(self):
+        self.checks = [[sys.executable, "-c", "import os; os.write(1,b'a'*20000); os.write(2,b'b'*20000)"]] * 6
+        self.start()
+        state = self.approve()
+        diagnostics = self.work._check_diagnostics(state)
+        self.assertEqual(len(diagnostics), DIAGNOSTIC_CHECK_LIMIT)
+        total = 0
+        for record in diagnostics:
+            for name in ("stdout", "stderr"):
+                stream = record[name]
+                size = len(stream["excerpt"].encode())
+                self.assertEqual(size, DIAGNOSTIC_STREAM_BYTES)
+                self.assertTrue(stream["truncated"])
+                total += size
+        self.assertLessEqual(total, DIAGNOSTIC_TOTAL_BYTES)
+
+    def test_changed_missing_symlink_and_parent_symlink_logs_are_unavailable(self):
+        self.start()
+        state = self.approve()
+        record = state["check_results"][0]
+        output = Path(record["stdout_path"])
+        original = output.read_bytes()
+        output.write_bytes(b"modified evidence")
+        self.assertEqual(self.work._check_diagnostics(state)[0]["stdout"]["status"], "unavailable")
+        output.unlink()
+        self.assertEqual(self.work._check_diagnostics(state)[0]["stdout"]["status"], "unavailable")
+        outside = Path(self.temporary.name) / "private-sentinel"
+        outside.write_text("DO_NOT_READ_EXTERNAL_SENTINEL")
+        output.symlink_to(outside)
+        feedback = self.work._check_diagnostics(state)
+        self.assertNotIn("DO_NOT_READ_EXTERNAL_SENTINEL", json.dumps(feedback))
+        self.assertEqual(feedback[0]["stdout"]["status"], "unavailable")
+        output.unlink()
+        output.write_bytes(original)
+        directory = output.parent
+        moved = directory.with_name(directory.name + "-moved")
+        directory.rename(moved)
+        directory.symlink_to(moved, target_is_directory=True)
+        self.assertEqual(self.work._check_diagnostics(state)[0]["stdout"]["status"], "unavailable")
+
+    def test_unverified_binary_fifo_and_oversized_output_cannot_expand_feedback(self):
+        self.start()
+        state = self.approve()
+        record = state["check_results"][0]
+        output = Path(record["stdout_path"])
+        record.pop("output_identity")
+        self.assertEqual(self.work._check_diagnostics(state)[0]["stdout"]["status"], "unavailable")
+        output.write_bytes(b"\xff\x00" * 6000)
+        _, identity = self.work._read_owned(record["directory"] + "/stdout.txt", DIAGNOSTIC_FILE_BYTES)
+        record["output_identity"] = {"stdout": identity}
+        diagnostic = self.work._check_diagnostics(state)[0]["stdout"]
+        self.assertEqual(diagnostic["status"], "available")
+        self.assertLessEqual(len(diagnostic["excerpt"].encode()), DIAGNOSTIC_STREAM_BYTES)
+        output.write_bytes(b"z" * (DIAGNOSTIC_FILE_BYTES + 1))
+        self.assertEqual(self.work._check_diagnostics(state)[0]["stdout"]["status"], "unavailable")
+        output.unlink()
+        os.mkfifo(output)
+        self.assertEqual(self.work._check_diagnostics(state)[0]["stdout"]["status"], "unavailable")
+        record["directory"] = "../../private-sentinel"
+        self.assertEqual(self.work._check_diagnostics(state)[0]["stdout"]["status"], "unavailable")
+
+    def test_call_extension_preserves_authority_and_resumes_only_pending_qa(self):
+        self.start(max_invocations=2)
+        blocked = self.approve()
+        self.assertEqual(blocked["limit_pending"], {"action": "role", "role": "qa", "phase": "qa"})
+        old = copy.deepcopy(blocked)
+        extension_hash = self.prepare_extension(max_invocations=3)
+        self.assertEqual(self.executor.calls, ["product_lead", "engineer"])
+        self.assertEqual(self.work.resume()["status"], "blocked")
+        approved = self.work.approve_extension(extension_hash, "fixture-human")
+        self.assertEqual(approved["status"], "ready")
+        self.assertEqual(self.executor.calls, ["product_lead", "engineer"])
+        self.assertEqual(approved["definition"], old["definition"])
+        self.assertEqual(approved["approval"], old["approval"])
+        self.assertEqual(approved["check_results"], old["check_results"])
+        self.assertEqual(approved["attempts"], old["attempts"])
+        self.assertEqual(approved["events"][:len(old["events"])], old["events"])
+        self.work = Coordinator(self.target, "feature-1", self.executor)
+        result = self.work.resume()
+        self.assertEqual(result["status"], "awaiting_acceptance")
+        self.assertEqual(self.executor.calls, ["product_lead", "engineer", "qa"])
+        self.assertEqual(len(self.executor.check_modes), 1)
+        self.assertEqual(result["fix_rounds"], 0)
+        self.assertEqual(self.work.effective_limits(result), {"max_invocations": 3, "fix_limit": 2})
+        with self.assertRaises(WorkError):
+            self.work.approve_extension(extension_hash, "fixture-human")
+
+    def test_zero_fix_extension_counts_exactly_one_fix_then_new_checks(self):
+        self.executor.write_feature = False
+        self.start(fix_limit=0)
+        blocked = self.approve()
+        self.assertEqual(blocked["phase"], "checks")
+        self.assertEqual(blocked["fix_rounds"], 0)
+        old_check = copy.deepcopy(blocked["check_results"][0])
+        extension_hash = self.prepare_extension(max_invocations=7, fix_limit=1)
+        approved = self.work.approve_extension(extension_hash, "fixture-human")
+        self.assertEqual(approved["fix_rounds"], 1)
+        self.assertEqual(approved["phase"], "engineer")
+        self.assertEqual(approved["check_results"][0], old_check)
+        self.executor.write_feature = True
+        result = self.work.resume()
+        self.assertEqual(result["status"], "awaiting_acceptance")
+        self.assertEqual(result["fix_rounds"], 1)
+        self.assertEqual(self.executor.calls, ["product_lead", "engineer", "engineer", "qa"])
+        self.assertTrue(any(event["event"] == "check.finished" and event["detail"] == old_check for event in result["events"]))
+
+    def test_already_counted_fix_waiting_for_call_is_not_counted_twice(self):
+        self.executor.write_feature = False
+        self.start(max_invocations=2, fix_limit=1)
+        blocked = self.approve()
+        self.assertEqual(blocked["fix_rounds"], 1)
+        self.assertEqual(blocked["limit_pending"]["action"], "role")
+        extension_hash = self.prepare_extension(max_invocations=4, fix_limit=1)
+        self.work.approve_extension(extension_hash, "fixture-human")
+        self.executor.write_feature = True
+        result = self.work.resume()
+        self.assertEqual(result["status"], "awaiting_acceptance")
+        self.assertEqual(result["fix_rounds"], 1)
+
+    def test_qa_fix_limit_extension_does_not_repeat_old_qa_before_fix(self):
+        self.executor.overrides["qa"] = {**QA, "verdict": "changes_requested", "findings": [{"severity": "blocking", "description": "Fix required", "path": "feature.txt"}]}
+        self.start(fix_limit=0)
+        blocked = self.approve()
+        self.assertEqual(blocked["limit_pending"]["action"], "fix")
+        extension_hash = self.prepare_extension(max_invocations=7, fix_limit=1)
+        self.work.approve_extension(extension_hash, "fixture-human")
+        del self.executor.overrides["qa"]
+        result = self.work.resume()
+        self.assertEqual(result["status"], "awaiting_acceptance")
+        self.assertEqual(self.executor.calls, ["product_lead", "engineer", "qa", "engineer", "qa"])
+
+    def test_multiple_extensions_are_cumulative_across_reload(self):
+        self.executor.write_feature = False
+        self.start(max_invocations=2, fix_limit=1)
+        self.approve()
+        first = self.prepare_extension(max_invocations=3, fix_limit=1)
+        self.work.approve_extension(first, "first-human")
+        self.executor.write_feature = True
+        blocked = self.work.resume()
+        self.assertEqual(blocked["phase"], "qa")
+        self.assertEqual(blocked["fix_rounds"], 1)
+        second = self.prepare_extension(max_invocations=4, fix_limit=1)
+        self.work.approve_extension(second, "second-human")
+        self.work = Coordinator(self.target, "feature-1", self.executor)
+        result = self.work.resume()
+        self.assertEqual(result["status"], "awaiting_acceptance")
+        self.assertEqual(result["definition"]["max_invocations"], 2)
+        self.assertEqual(len(result["extensions"]), 2)
+        self.assertEqual(len(result["attempts"]), 4)
+        self.assertEqual(result["fix_rounds"], 1)
+
+    def test_extension_refuses_bad_budgets_and_does_not_reset_history(self):
+        self.start(max_invocations=2)
+        blocked = self.approve()
+        before = copy.deepcopy(blocked)
+        for calls, fixes in ((2, 2), (1, 3), (21, 2), (3, 6), (3, 1), (True, 2), (3.0, 2)):
+            with self.subTest(calls=calls, fixes=fixes), self.assertRaises(WorkError):
+                self.prepare_extension(calls, fixes)
+        with self.assertRaises(WorkError):
+            self.work.extend(max_invocations=3, fix_limit=2, reason=" ")
+        self.assertEqual(self.work.load(), before)
+
+    def test_extension_wrong_hash_empty_actor_artifact_edit_and_source_drift_refused(self):
+        self.start(max_invocations=2)
+        self.approve()
+        extension_hash = self.prepare_extension(max_invocations=3)
+        for value, actor in (("wrong", "human"), (extension_hash, " ")):
+            with self.assertRaises(WorkError):
+                self.work.approve_extension(value, actor)
+        artifact = self.work.directory / "extensions/01.md"
+        original = artifact.read_text()
+        artifact.write_text("Changed limits")
+        with self.assertRaises(WorkError):
+            self.work.approve_extension(extension_hash, "human")
+        artifact.write_text(original)
+        (self.target / "feature.txt").write_text("external drift")
+        with self.assertRaises(WorkError):
+            self.work.approve_extension(extension_hash, "human")
+        self.assertEqual(self.executor.calls, ["product_lead", "engineer"])
+
+    def test_stale_checkpoint_or_event_history_refuses_extension_approval(self):
+        self.start(max_invocations=2)
+        self.approve()
+        extension_hash = self.prepare_extension(max_invocations=3)
+        state = self.work.load()
+        original = copy.deepcopy(state)
+        state["reports"]["engineer"]["summary"] = "Different checkpoint"
+        self.work.state_path.write_text(json.dumps(state))
+        with self.assertRaises(WorkError):
+            self.work.approve_extension(extension_hash, "human")
+        self.work.state_path.write_text(json.dumps(original))
+        self.work.save(original, "operator.unrelated_event")
+        with self.assertRaises(WorkError):
+            self.work.approve_extension(extension_hash, "human")
+
+    def test_limit_extension_cannot_bypass_other_states_or_ambiguous_legacy_stop(self):
+        self.start(max_invocations=2)
+        blocked = self.approve()
+        for status, kind, inflight in (("accepted", "limit", None), ("awaiting_acceptance", "limit", None),
+                                       ("interrupted", "limit", None), ("blocked", "prerequisite", None),
+                                       ("blocked", "execution", None), ("blocked", "integrity", None),
+                                       ("blocked", "limit", {"role": "engineer"})):
+            state = copy.deepcopy(blocked)
+            state.update(status=status, blocked_kind=kind, inflight=inflight)
+            self.work.state_path.write_text(json.dumps(state))
+            with self.subTest(status=status, kind=kind), self.assertRaises(WorkError):
+                self.prepare_extension(max_invocations=3)
+        blocked.pop("limit_pending")
+        self.work.state_path.write_text(json.dumps(blocked))
+        with self.assertRaises(WorkError):
+            self.prepare_extension(max_invocations=3)
+        self.assertEqual(len(self.executor.calls), 2)
+
+    def test_extension_metadata_or_review_json_edits_and_lock_are_refused(self):
+        self.start(max_invocations=2)
+        self.approve()
+        extension_hash = self.prepare_extension(max_invocations=3)
+        with self.work.locked(), self.assertRaises(WorkError):
+            self.work.approve_extension(extension_hash, "human")
+        artifact = self.work.directory / "extensions/01.json"
+        original = artifact.read_text()
+        artifact.write_text('{}')
+        with self.assertRaises(WorkError):
+            self.work.approve_extension(extension_hash, "human")
+        artifact.write_text(original)
+        self.work.approve_extension(extension_hash, "human")
+        state = self.work.load()
+        state["extensions"][0]["proposal"]["proposed_limits"]["max_invocations"] = 20
+        self.work.state_path.write_text(json.dumps(state))
+        with self.assertRaises(WorkError):
+            self.work.resume()
+
+    def test_recovery_retains_approved_extensions_and_cumulative_totals(self):
+        self.start(max_invocations=2)
+        self.approve()
+        extension_hash = self.prepare_extension(max_invocations=4)
+        self.work.approve_extension(extension_hash, "human")
+        (self.target / "README.md").write_text("Reviewed external change")
+        recovered = self.work.recover("Inspected external source change", True)
+        self.assertEqual(recovered["status"], "awaiting_scope")
+        self.assertIsNone(recovered["approval"])
+        self.assertEqual(len(recovered["attempts"]), 2)
+        self.assertEqual(self.work.effective_limits(self.work.load())["max_invocations"], 4)
+        result = self.work.approve(self.work.scope_digest(recovered), "human")
+        self.assertEqual(result["status"], "awaiting_acceptance")
+        self.assertEqual(len(result["attempts"]), 4)
+
+    def test_extension_cli_help_status_and_approval_are_no_execution(self):
+        from delivery.cli import build_parser
+        from delivery.work_cli import handle_work
+        self.start(max_invocations=2)
+        self.approve()
+        parser = build_parser()
+        common = ["--target", str(self.target), "--id", "feature-1"]
+        args = parser.parse_args(["work", "extend", *common, "--max-invocations", "3", "--fix-limit", "2", "--reason", "Human reviewed"])
+        output = io.StringIO()
+        with mock.patch("sys.stdout", output):
+            self.assertEqual(handle_work(args, self.executor), 2)
+        self.assertIn("extension hash:", output.getvalue())
+        self.assertIn("original limits: 2", output.getvalue())
+        extension_hash = self.work.extension_digest(self.work.load())
+        args = parser.parse_args(["work", "approve-extension", *common, "--extension-hash", extension_hash, "--actor", "fixture-human"])
+        with mock.patch("sys.stdout", output):
+            self.assertEqual(handle_work(args, self.executor), 2)
+        self.assertIn("no role or check executed", output.getvalue())
+        self.assertEqual(self.executor.calls, ["product_lead", "engineer"])
 
 
 if __name__ == "__main__":

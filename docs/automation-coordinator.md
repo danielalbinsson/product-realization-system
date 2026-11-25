@@ -126,3 +126,25 @@ The loopback adapter requires the Codex managed network proxy (`--enable network
 ## Reading an accepted handoff
 
 `handoff.md` is the review artifact produced at `awaiting_acceptance`, so its opening text describes that saved pause. After `work accept`, use `work status` and the protected state’s `acceptance` record for the current disposition. Acceptance does not imply a feature commit, push, merge, deployment, or publication. Operator-authorized repository publication is separate from actions the coordinator may perform.
+
+## Bounded check feedback and approved extensions
+
+The approved [continuation scope](work-continuation-scope.md) adds two narrowly related capabilities. Host-captured check diagnostics reach a later engineer/QA invocation; this is not an interactive check tool inside a running role. Output remains untrusted diagnostic data and cannot grant commands, credentials or broader permissions. The excerpt budget is 4,096 source bytes per stdout/stderr stream, 32,768 total excerpt bytes and at most four recent checks. Output identity capture reads at most 8 MiB per file; oversized logs are unavailable for verified excerpts. Raw logs stay private in Git metadata. Changed, unavailable or unsafe output is identified explicitly rather than presented as verified evidence. Legacy records without captured output integrity metadata cannot supply verified excerpts.
+
+A run stopped specifically by its call/fix limits can prepare a limit-only extension:
+
+```sh
+python3 bin/delivery work extend --target /path/to/product --id feature-1 \
+  --max-invocations 9 --fix-limit 3 --reason 'One additional in-scope repair'
+python3 bin/delivery work approve-extension --target /path/to/product --id feature-1 \
+  --extension-hash '<displayed-extension-hash>' --actor '<human-operator>'
+python3 bin/delivery work resume --target /path/to/product --id feature-1
+```
+
+Read the generated extension JSON/Markdown before approving. It binds the original scope and definition, current source candidate/checkpoint, used/current/proposed absolute limits, reason and next action. Preparation and approval launch no role or check. Approval records extra authority; a separate resume executes it. Status distinguishes original bounds, effective approved bounds and consumed totals. There is no automatic increase.
+
+An extension never rewrites the original request, proposal, scope approval, checks, network mode or timeout. Totals stay cumulative, with hard ceilings of 20 role invocations and 5 fixes; a budget cannot be reduced and at least one must increase. Original execution/check events remain evidence. Broader scope changes need a separately reviewed workflow. Local actor attribution still does not authenticate a person's identity.
+
+A pending fix consumes one fix round when scheduled. A role-call stop resumes its pending role rather than repeating completed phases. Stale candidate/checkpoint approvals, changed review artifacts, repeated approval and concurrent mutation are refused. Acceptance, uncertain in-flight execution, missing prerequisites and execution/integrity failures cannot be bypassed. Ambiguous old limit blocks are refused rather than inferred.
+
+Existing runs without these fields keep their original scope rendering and policy. Downgrading to a runtime that cannot validate approved extensions is unsupported: preserve their records and use a capable runtime. See the [focused QA evidence](work-continuation-qa.md) for actual verification and remaining limitations.
