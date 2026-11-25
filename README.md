@@ -6,9 +6,11 @@ and is **installed into** a target repository rather than copied into it.
 
 Status: **local delivery framework with real three-role coordination**. `delivery work`
 executes bounded agent work and observed checks in a separate product repository,
-with scope and acceptance stops. `delivery run` remains a sample-driven lifecycle
+with scope and acceptance stops. One real CLI feature has reached human acceptance; the run and its manual interventions are documented in [the pilot report](docs/exact-port-pilot.md). `delivery run` remains a sample-driven lifecycle
 demonstration. Live product integrations and end-to-end release readiness must be
 verified per project. Historical milestone notes are in [docs/milestones.md](docs/milestones.md).
+
+Current evidence and remaining work: [software automation status](docs/current-status.md). The original milestone plan is historical; use the current status page for implementation claims.
 
 ## Requirements
 
@@ -256,13 +258,13 @@ decision recorded against it.
 This slice runs against the fake orchestration adapter and a fake forge (no network, no real PR
 or CI) — wiring a real adapter is a later slice's job, not this command's.
 
-## What is deliberately not here yet
+## Remaining validation
 
-M0 fixed the architecture, the evidence schema and the checks; building the implementations
-before the seam was agreed is how the seam gets ignored. M1 is adding them.
+The lifecycle runners and local `delivery work` coordinator are implemented. An accepted local CLI-feature pilot is recorded. Configuration-driven second-product reuse, full live-source product integration and release readiness remain to be demonstrated. See [current status](docs/current-status.md) and [independent coordinator QA](docs/local-coordinator-qa.md).
 
-What is **not** here: a stage runner. Nothing yet reads `roles/`, `templates/` and `gates/`
-and drives a stage from one to the next — the content exists and is checked against the
-lifecycle that declares it, and a human or an agent currently carries it between stages by
-hand. The orchestration adapters and the ledger generator are in flight on their own
-branches.
+## Feedback from real products
+
+Each real delivery should feed observed reusable fixes and missing automation back into this framework. See [product feedback](docs/product-feedback.md) for the contribution/verification loop and the distinction between recorded lessons and verified automation.
+
+
+For product checks that create local socket fixtures, `delivery work start` accepts `--check-network loopback`. The default remains `none`. The policy is operator-selected and frozen into scope approval; managed sandboxing continues to deny external traffic and protect Git metadata. This does not change role-command permissions. See [local socket check contract](docs/automation-coordinator.md#local-socket-fixtures-2026-11-24-extension) and its independent QA evidence.

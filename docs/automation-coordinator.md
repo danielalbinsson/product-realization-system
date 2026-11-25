@@ -1,6 +1,6 @@
 # Local agent coordinator: first slice
 
-Status: implemented contract, 2026-11-18; live pilot verification is still in progress. This document does not claim a completed pilot, working Vklass integration or sponsor acceptance. Architecture: [ADR-0009](adr/0009-local-agent-execution-boundary.md).
+Status: implemented local coordinator with an accepted real-feature pilot (2026-11-24). Updated 2026-11-25. The exact-port pilot completed through observed checks, independent QA and human acceptance after explicitly authorized follow-ups; this does not establish Vklass integration, every adversarial case, or unattended delivery. See [current status](current-status.md), [pilot evidence](exact-port-pilot.md), and [ADR-0009](adr/0009-local-agent-execution-boundary.md).
 
 ## Purpose and boundaries
 
@@ -18,7 +18,7 @@ Control files include the atomic `state.json`, event history, frozen definition,
 
 ## Roles and JSON handoffs
 
-The execution boundary is distinct from orchestration and forge access. `ExecutionPort.execute(request)` launches one bounded role invocation and returns process observations plus its structured report. `ExecutionPort.check_command(argv, target, started_marker)` builds a no-model local sandbox wrapper for an operator-approved check. Core coordination does not depend on provider CLI syntax.
+The execution boundary is distinct from orchestration and forge access. `ExecutionPort.execute(request)` launches one bounded role invocation and returns process observations plus its structured report. `ExecutionPort.check_command(argv, target, started_marker, *, network_mode="none")` builds a no-model local sandbox wrapper for an operator-approved check. Core coordination does not depend on provider CLI syntax.
 
 The coordinator supplies actual request/target context, existing role prompts/templates, frozen scope and relevant prior reports. Reports are schema-validated objects with no extra fields:
 
@@ -49,9 +49,9 @@ Definition/check changes invalidate integrity. Scope approval is bound to the pr
 
 ## Host-observed project checks
 
-Checks are JSON argument arrays supplied by the operator at `start`, not shell strings or commands selected from agent reports. They are frozen in the run definition and its digest. A model cannot silently replace them with an easier command.
+Checks are JSON argument arrays supplied by the operator at `start`, not shell strings or commands selected from agent reports. They and the selected check-network policy are frozen in the run definition and its digest. A model cannot silently replace them with an easier command.
 
-The host coordinator observes the actual check process, candidate, return code and private stdout/stderr paths. Checks execute through the no-model sandbox wrapper: project tests cannot write approval metadata or use network access. Check environments are allowlisted/sanitized rather than inheriting API keys or GitHub credentials. This first slice intentionally cannot verify credentialed/network-dependent checks by secretly forwarding secrets.
+The host coordinator observes the actual check process, candidate, return code and private stdout/stderr paths. Checks execute through the no-model sandbox wrapper: project tests cannot write approval metadata. Network access is disabled by default. An explicit `start --check-network loopback` permits local socket fixtures using the managed proxy with an empty external allowlist; the mode is frozen in the definition, rendered scope, approval digest and check records. Direct external networking stays denied. Role invocations keep their original network-disabled/read-only or workspace policies. Unsupported sandbox capabilities block execution; there is no broader-permission fallback. Check environments are allowlisted/sanitized rather than inheriting API keys or GitHub credentials. The check environment does not support credentialed/external-source checks by secretly forwarding secrets. Loopback mode is for local fixtures, not permission to access external sources.
 
 A guest-created started marker distinguishes a test that actually began from sandbox/bootstrap failure. An unavailable executable, failed sandbox launch or timeout blocks the run; it must not become an assertion failure sent repeatedly to the engineer. A normal nonzero exit from a started check can request a bounded fix. If a check changes tracked/relevant source, integrity blocks QA attachment to the changed candidate.
 
@@ -69,7 +69,7 @@ Schema-valid JSON or a successful process exit alone cannot establish green CI, 
 
 ## Bounds, prerequisites and interruption
 
-Defaults are two engineer fix rounds, seven total role invocations and a 900-second timeout for each role/check process. Limits are saved before execution; no automatic expansion occurs. Tighten them at start when useful.
+Defaults are two engineer fix rounds, seven total role invocations and a 900-second timeout for each role/check process. Limits are saved before execution; no automatic expansion occurs. Tighten them at start when useful. A zero-fix run stops on its first observed check failure or unresolved QA finding; unused role-call capacity does not override that fix bound. The accepted pilot demonstrated why host-only integration changes benefit from a bounded feedback round.
 
 A missing prerequisite can be retried with `resume --unblock-reason` after the operator actually resolves it. This does not reset bounds or authorize secret access automatically. Other block kinds require their stated remediation rather than blind retry.
 
@@ -101,16 +101,28 @@ python3 bin/delivery work recover --target /path/to/product --id calendar-featur
 
 Run this only after that inspection is true. Re-approve the resulting scope as instructed; do not use recovery to bypass an old process or a limit.
 
-## First pilot: Vklass calendar feature
+## Product pilots and current evidence
 
-The separate family-calendar target is the real pilot. Use its actual documents, not example-owner data. Guardian authorization, the actual feed, homework coverage and school-message access remain unproven. Offline parser/reconciliation tests cannot satisfy live guardian-integration conditions.
+The original family-calendar pilot remains at its saved scope-approval gate. Its first lead attempt exposed a planning/prerequisite protocol issue; a subsequent real lead produced a proposal. No engineer/QA cycle, live guardian feed, homework coverage or school-message integration is established by that calendar run. Do not expose subscription URLs or credentials to advance it.
 
-The first live lead attempt was preserved as blocked after incorrectly treating future source URL/access and scope approval as planning blockers. The phase protocol was corrected to distinguish a ready proposal from execution prerequisites; a new attempt is running. This records an observed runtime issue and its correction, not completed pilot acceptance.
+The first accepted real-feature result is NoShitSherlock's exact TCP port filter, completed on 2026-11-24. It exercised actual local lead/engineer/QA invocations, frozen host checks, human scope gates, bounded failures/fixes and final candidate acceptance. Earlier blocked runs remain preserved. The accepted result required operator setup, a reusable loopback-check improvement, two explicitly authorized follow-ups and manual packaging; it is not evidence of fully unattended delivery. See the [pilot report](exact-port-pilot.md) and [observed run summary](exact-port-pilot-results.json).
 
-Stop when execution or acceptance needs unavailable authorized access. Never print private subscription URLs or passwords in reports/logs. A calendar feature alone is not the whole family MVP.
+The previous [coordinator QA report](local-coordinator-qa.md) is a dated component/pilot snapshot. The newer [loopback QA report](loopback-check-qa.md) and accepted feature report extend its evidence without retroactively changing its observations.
 
 ## Acceptance plan and deferred scope
 
 Verify target isolation; a real CLI invocation separately from fake tests; exact scope/acceptance binding; frozen host checks; sandbox bootstrap versus genuine test failure; read-only independent QA; bounded fixes; durable clean resume; explicit interrupted recovery; candidate-drift rejection; and absence of automatic external actions. Report which checks actually ran and what remains unverified.
 
 Parallel scheduling, cloud operation, automatic uncertain-write recovery, provider discovery, dollar-budget enforcement, automatic PR management and a seven-runner rewrite are outside this slice.
+
+
+## Local socket fixtures (2026-11-24 extension)
+
+Use `--check-network loopback` at `work start` only when the product checks require local TCP/UDP fixtures. Default is `none`, including for older saved definitions without this field. This is operator input, never an agent-chosen command or permission. A changed policy requires a new definition/review, and resume keeps the saved mode. The mode does not grant network access to lead, engineering or QA role commands; those roles use actual host-check evidence for socket-dependent validation.
+
+The loopback adapter requires the Codex managed network proxy (`--enable network_proxy`), `allow_local_binding=true`, and an empty external allowlist. Merely setting `network.enabled=true` is unsafe and is not used without the managed proxy. macOS OS-level probe evidence and limits belong in [loopback QA](loopback-check-qa.md). No Linux/Windows runtime claim is implied.
+
+
+## Reading an accepted handoff
+
+`handoff.md` is the review artifact produced at `awaiting_acceptance`, so its opening text describes that saved pause. After `work accept`, use `work status` and the protected state’s `acceptance` record for the current disposition. Acceptance does not imply a feature commit, push, merge, deployment, or publication. Operator-authorized repository publication is separate from actions the coordinator may perform.

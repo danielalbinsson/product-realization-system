@@ -21,6 +21,8 @@ def register_work_parser(subparsers, handler):
             command.add_argument("--request-file", type=Path, required=True)
             command.add_argument("--check", action="append", required=True, metavar='JSON_ARGV',
                                  help='operator-approved argv, e.g. ["python3", "-m", "unittest"] (repeatable)')
+            command.add_argument("--check-network", choices=("none", "loopback"), default="none",
+                                 help="frozen check policy: no network (default) or local loopback only")
             command.add_argument("--fix-limit", type=int, default=2)
             command.add_argument("--max-invocations", type=int, default=7)
             command.add_argument("--timeout-seconds", type=int, default=900)
@@ -46,7 +48,8 @@ def handle_work(args, executor: ExecutionPort | None) -> int:
         if action == "start":
             checks = [json.loads(value) for value in args.check]
             state = coordinator.create(args.request_file.read_text(), checks, fix_limit=args.fix_limit,
-                                       max_invocations=args.max_invocations, timeout_seconds=args.timeout_seconds)
+                                       max_invocations=args.max_invocations, timeout_seconds=args.timeout_seconds,
+                                       check_network=getattr(args, "check_network", "none"))
         elif action == "status":
             state = coordinator.load()
         elif action == "approve":
@@ -60,6 +63,7 @@ def handle_work(args, executor: ExecutionPort | None) -> int:
         print(f"work: {state['run_id']} — {state['status']} (phase: {state['phase']})")
         print(f"target: {state['target']}")
         print(f"saved records: {coordinator.directory}")
+        print(f"project check network: {state['definition'].get('check_network', 'none')}")
         print(f"role calls: {len(state['attempts'])}/{state['definition']['max_invocations']}; "
               f"fix rounds: {state['fix_rounds']}/{state['definition']['fix_limit']}")
         if state.get("reason"):

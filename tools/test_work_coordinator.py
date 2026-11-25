@@ -17,7 +17,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from delivery.execution.port import ExecutionResult
-from delivery.work import Coordinator, WorkError, source_fingerprint
+from delivery.work import Coordinator, WorkError, source_fingerprint, digest
 
 
 CRITERION = "The feature file contains implemented."
@@ -38,8 +38,10 @@ class FixtureExecutor:
         self.write_feature = True
         self.mutate_role = None
         self.fail_sandbox_bootstrap = False
+        self.check_modes = []
 
-    def check_command(self, argv, target, started_marker):
+    def check_command(self, argv, target, started_marker, *, network_mode="none"):
+        self.check_modes.append(network_mode)
         # Fixture-only runtime: observe real tiny subprocess checks without a
         # provider installation. Production CLI supplies the sandbox wrapper.
         if self.fail_sandbox_bootstrap:
@@ -113,6 +115,40 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(accepted["status"], "accepted")
         self.work.resume()
         self.assertEqual(len(self.executor.calls), 3)
+
+    def test_network_policy_is_frozen_reviewed_and_resumed(self):
+        state = self.start(check_network="loopback")
+        self.assertEqual(state["definition"]["check_network"], "loopback")
+        self.assertIn("loopback sockets allowed", (self.work.directory / "scope.md").read_text())
+        original = self.work.scope_digest(state)
+        self.work.resume()
+        self.assertEqual(self.work.scope_digest(self.work.load()), original)
+        state = self.approve()
+        self.assertEqual(state["status"], "awaiting_acceptance")
+        self.assertEqual(self.executor.check_modes, ["loopback"])
+        self.assertEqual(state["check_results"][0]["network_mode"], "loopback")
+
+    def test_legacy_saved_definition_preserves_no_network_and_review_artifacts(self):
+        state = self.start()
+        del state["definition"]["check_network"]
+        state["definition_digest"] = digest(state["definition"])
+        self.work._write_proposal_artifacts(state)
+        self.work.save(state, "fixture.legacy_definition")
+        self.assertNotIn("## Project check network", (self.work.directory / "scope.md").read_text())
+        self.work.resume()
+        state = self.approve()
+        self.assertEqual(state["status"], "awaiting_acceptance")
+        self.assertEqual(self.executor.check_modes, ["none"])
+
+    def test_network_mode_change_cannot_reuse_approval_and_invalid_mode_refused(self):
+        with self.assertRaises(WorkError):
+            self.start(check_network="unrestricted")
+        state = self.start()
+        state["definition"]["check_network"] = "loopback"
+        self.work.state_path.write_text(json.dumps(state))
+        with self.assertRaises(WorkError):
+            self.work.approve(self.work.scope_digest(state), "contract-test-fixture")
+        self.assertEqual(self.executor.calls, ["product_lead"])
 
     def test_wrong_scope_hash_cannot_authorize_engineer(self):
         self.start()

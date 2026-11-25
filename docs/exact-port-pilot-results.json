@@ -1,0 +1,110 @@
+{
+  "observed_date": "2026-11-24",
+  "runs": [
+    {
+      "run": "exact-port-001",
+      "status": "awaiting_scope",
+      "role_calls": 1,
+      "fix_rounds": 0,
+      "max_calls": 7,
+      "max_fixes": 2,
+      "network": "none",
+      "scope_approved": false,
+      "human_accepted": false,
+      "qa_verdict": null,
+      "candidate": "e7a7d85f69cfa2faa5714015c62a63e24a5c67302a5c6081a367815efb489441",
+      "checks": []
+    },
+    {
+      "run": "exact-port-002",
+      "status": "blocked",
+      "role_calls": 7,
+      "fix_rounds": 2,
+      "max_calls": 7,
+      "max_fixes": 2,
+      "network": "loopback",
+      "scope_approved": true,
+      "human_accepted": false,
+      "qa_verdict": "changes_requested",
+      "candidate": "abb0a2fc1da7d1038919c17d7d00fecb11e84d23299189e7737b2369fa97f7d0",
+      "checks": [
+        {
+          "command": "fmt",
+          "exit": 0,
+          "network": "loopback"
+        },
+        {
+          "command": "clippy",
+          "exit": 0,
+          "network": "loopback"
+        },
+        {
+          "command": "test",
+          "exit": 0,
+          "network": "loopback"
+        }
+      ]
+    },
+    {
+      "run": "exact-port-cleanup-001",
+      "status": "blocked",
+      "role_calls": 2,
+      "fix_rounds": 0,
+      "max_calls": 3,
+      "max_fixes": 0,
+      "network": "loopback",
+      "scope_approved": true,
+      "human_accepted": false,
+      "qa_verdict": null,
+      "candidate": "6bc5da4c84e717aa1a06baf9f52a5c6b9905df46ae746ac8a5f348331d942565",
+      "checks": [
+        {
+          "command": "fmt",
+          "exit": 0,
+          "network": "loopback"
+        },
+        {
+          "command": "clippy",
+          "exit": 0,
+          "network": "loopback"
+        },
+        {
+          "command": "test",
+          "exit": 101,
+          "network": "loopback"
+        }
+      ]
+    },
+    {
+      "run": "exact-port-context-001",
+      "status": "accepted",
+      "role_calls": 5,
+      "fix_rounds": 1,
+      "max_calls": 5,
+      "max_fixes": 1,
+      "network": "loopback",
+      "scope_approved": true,
+      "human_accepted": true,
+      "qa_verdict": "accept",
+      "candidate": "c9a8cc706b0f3e909c5191a40e1a3462481246f2b97c8ee5e9921ac784bdcc6e",
+      "checks": [
+        {
+          "command": "fmt",
+          "exit": 0,
+          "network": "loopback"
+        },
+        {
+          "command": "clippy",
+          "exit": 0,
+          "network": "loopback"
+        },
+        {
+          "command": "test",
+          "exit": 0,
+          "network": "loopback"
+        }
+      ]
+    }
+  ],
+  "raw_logs": "preserved privately in product Git metadata; not copied here"
+}

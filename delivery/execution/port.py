@@ -35,6 +35,6 @@ class ExecutionResult:
 class ExecutionPort(Protocol):
     def execute(self, request: ExecutionRequest) -> ExecutionResult: ...
 
-    def check_command(self, argv: list[str], target: Path, started_marker: Path) -> list[str]:
-        """Wrap operator-approved argv in the runtime's no-model project sandbox."""
+    def check_command(self, argv: list[str], target: Path, started_marker: Path, *, network_mode: str = "none") -> list[str]:
+        """Wrap approved argv with the frozen network mode; never fall back unsandboxed."""
         ...

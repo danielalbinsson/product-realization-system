@@ -4,7 +4,9 @@ The CLI uses the existing file-based login. Project checks, approvals and durabl
 workflow transitions belong to the caller; a completed report is only a claim.
 Raw logs are private local evidence and must never be committed or published.
 Host checks also require the local CLI's named-permissions sandbox support. They
-run without a model, with Git metadata read-only and network access disabled.
+run without a model, with Git metadata read-only. Networking is disabled by
+default; an operator-frozen loopback mode uses the managed proxy to deny external
+traffic while allowing local socket fixtures.
 """
 
 from __future__ import annotations
@@ -133,13 +135,15 @@ class CodexExecutor:
     def __init__(self, binary: str = "codex") -> None:
         self.binary = binary
 
-    def check_command(self, argv: list[str], target: Path, started_marker: Path) -> list[str]:
+    def check_command(self, argv: list[str], target: Path, started_marker: Path, *, network_mode: str = "none") -> list[str]:
         """Wrap operator-approved argv; never execute an agent-proposed command.
 
         Workspace permissions alone do not protect Git metadata in the sandbox
         debugging command. Explicit read-only entries close that host-check escape.
         No fallback to an unsandboxed check is permitted when this CLI is absent.
         """
+        if network_mode not in {"none", "loopback"}:
+            raise ValueError("Project check network mode must be none or loopback.")
         if not isinstance(argv, list) or not argv or any(
             not isinstance(value, str) or "\0" in value for value in argv
         ) or not argv[0]:
@@ -170,7 +174,12 @@ class CodexExecutor:
             target / name for name in (".codex", ".agents", ".aws") if (target / name).exists()
         )
         filesystem = ",".join(json.dumps(str(path), ensure_ascii=False) + '=\"read\"' for path in sorted(protected))
-        profile = ('permissions.delivery-checks={extends=":workspace",network={enabled=false},'
+        # The managed proxy is essential: enabled=true without it permits general
+        # networking. An empty allowlist denies proxy egress; local binding only
+        # opens loopback at the OS boundary. Never retry with broader permissions.
+        network = ('enabled=true,allow_local_binding=true,allowed_domains=[]'
+                   if network_mode == "loopback" else 'enabled=false')
+        profile = ('permissions.delivery-checks={extends=":workspace",network={' + network + '},'
                    'filesystem={' + filesystem + '}}')
         shim = (
             "import os,sys; "
@@ -178,7 +187,8 @@ class CodexExecutor:
             "os.write(fd,b'started'); os.close(fd); "
             "os.execvpe(sys.argv[2],sys.argv[2:],os.environ)"
         )
-        return [self.binary, "sandbox", "--permission-profile", "delivery-checks", "-c", profile,
+        flags = ["--enable", "network_proxy"] if network_mode == "loopback" else []
+        return [self.binary, "sandbox", *flags, "--permission-profile", "delivery-checks", "-c", profile,
                 "-C", str(target), "--", sys.executable, "-c", shim, str(started_marker), *argv]
 
     def execute(self, request: ExecutionRequest) -> ExecutionResult:

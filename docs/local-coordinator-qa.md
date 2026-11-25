@@ -1,5 +1,8 @@
 # Independent QA contract: local automated coordinator
 
+Historical QA snapshot from 2026-11-18. Its results and pilot state are preserved below. Current implementation/evidence is summarized in [current status](current-status.md), with [loopback QA](loopback-check-qa.md) and the [accepted feature pilot](exact-port-pilot.md). Later evidence does not imply that every case in this original adversarial matrix was rerun.
+
+
 Status: acceptance specification for implementation and adversarial review, 2026-11-18, with bounded component results recorded below. The full coordinator/pilot matrix has not passed. This concerns a new real coordinator, separate from the canned `delivery run` lifecycle demonstration.
 
 ## Intended claim

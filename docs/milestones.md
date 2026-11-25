@@ -1,5 +1,7 @@
 # Milestones
 
+Historical original plan. Its feature descriptions and state labels are not a current implementation inventory. See [current status](current-status.md) for observed capability, tests and remaining validation; no milestone completion is inferred solely from implemented code.
+
 | | Milestone | Exit condition | State |
 |---|---|---|---|
 | M0 | Foundations | repo exists, architecture ADRs merged, evidence schema fixed, CI green | **in progress** |
@@ -33,3 +35,17 @@ run — a system validated by its own author, which is weak evidence. The qualit
 reviewer provides partial independence. The stronger answer is a separate delivery engineer
 at M2 who did not build the system, so the second validation is run by someone the system
 has to actually work for. That hire is made on M1's evidence rather than guessed at now.
+
+
+## Current evidence map — 2026-11-25
+
+The table above preserves the original roadmap states. It must not be used as a present-day feature inventory.
+
+| Milestone | Current evidence and remaining condition |
+| --- | --- |
+| M0 foundations | Core assets, runners and the local coordinator exist; original release/CI criteria are not automatically re-certified by implementation |
+| M1 working delivery | One real CLI feature reached independent QA and human acceptance after recorded interventions; this is not a claim of a published change or a complete seven-stage lifecycle ledger |
+| M2 reuse | A different technology/product was exercised, but required a reusable loopback capability; configuration-only second-product reuse and measured apply cost remain to be demonstrated |
+| M3 harden/publish | No tagged framework release or public-product distribution is claimed. VERSION remains the existing development prerelease |
+
+See [current status](current-status.md) and the [pilot report](exact-port-pilot.md) for actual commands, results and limits.

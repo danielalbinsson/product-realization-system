@@ -255,6 +255,23 @@ class CheckCommandTests(unittest.TestCase):
         for path in (worktree / ".git", self.target / ".git", Path(gitdir)):
             self.assertEqual(profile["filesystem"][str(path)], "read")
 
+    def test_loopback_requires_managed_proxy_and_blocks_external_domains(self):
+        command = self.executor.check_command(["python", "--version"], self.target, self.marker,
+                                              network_mode="loopback")
+        self.assertIn("network_proxy", command)
+        profile = self.profile(command)
+        network = profile["network"]
+        self.assertTrue(network["enabled"])
+        self.assertTrue(network["allow_local_binding"])
+        self.assertEqual(network["allowed_domains"], [])
+        self.assertEqual(profile["filesystem"][str(self.target / ".git")], "read")
+        default = self.executor.check_command(["python", "--version"], self.target, self.marker)
+        self.assertNotIn("network_proxy", default)
+        self.assertFalse(self.profile(default)["network"]["enabled"])
+        with self.assertRaises(ValueError):
+            self.executor.check_command(["python", "--version"], self.target, self.marker,
+                                         network_mode="unrestricted")
+
     def test_invalid_argv_or_untrusted_config_cannot_fall_back(self):
         for argv in ([], "echo bad", [""], ["python", "\0"]):
             with self.subTest(argv=argv), self.assertRaises(ValueError):
