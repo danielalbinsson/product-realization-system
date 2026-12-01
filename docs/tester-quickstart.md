@@ -74,7 +74,9 @@ git clone --branch main https://github.com/noshitsherlock/product-realization-sy
 cd product-realization-system
 ```
 
-Use a real Git clone: the factory stores local decisions in this checkout's Git metadata. If GitHub reports that the repository cannot be found, confirm your authorized account has access with the repository owner.
+Use a real Git clone: the factory stores local decisions in this checkout's Git metadata. If GitHub reports that the repository cannot be found, check the URL and ask the owner whether its visibility has changed.
+
+Public access allows cloning and pulling; it does not grant push access to the original repository. Keep your changes in your local clone or your own fork. The owner currently retains the only collaborator write permission.
 
 A fresh clone starts with your own empty project registry. The developer's Alpha Notes, NoShitSherlock, test apps, credentials and private run history are not bundled with it.
 

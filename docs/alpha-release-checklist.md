@@ -1,6 +1,6 @@
 # Colleague alpha release review
 
-The tester branch is `main` in `noshitsherlock/product-realization-system`. The user authorized committing and pushing this work on 2026-12-01, followed by building and publishing the browser-verification improvement. The user also authorized updating main with the completed core changes. Tags, visibility changes and deployment remain separate actions. Dated pre-publication evidence below records what was verified before publication; a source commit is not a claim that the remaining self-service gap is solved.
+The tester branch is `main` in `noshitsherlock/product-realization-system`. The user authorized committing and pushing this work on 2026-12-01, followed by building and publishing the browser-verification improvement. The user also authorized updating main with the completed core changes. The user subsequently approved making the repository public on 2026-12-01. Anonymous repository and tester-guide access were verified; only the owner was listed with push permission, and there were no deploy keys. Tags and deployment remain separate actions. Dated pre-publication evidence below records what was verified before publication; a source commit is not a claim that the remaining self-service gap is solved.
 
 ## Included experience
 

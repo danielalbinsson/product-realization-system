@@ -20,6 +20,8 @@ Choose an existing CLI account without finding a config file: `./start --ai code
 
 Explicit OpenAI API, OpenRouter and bounded Claude Code profiles are available through `--execution-config`. Codex remains required for protected local checks. Claude profiles use bounded source snapshots, validated edits and disabled model tools. The macOS organization runtime supports work accounts while externally confining the CLI and its managed customizations; see [Claude work accounts](docs/claude-organization.md) for prerequisites and current evidence. API-key presence is not live account/model compatibility. See [browser verification and Claude support](docs/browser-self-service.md). The tester branch is `main`; see [alpha release review](docs/alpha-release-checklist.md) for its evidence and remaining limits.
 
+The repository is public. Colleagues can clone and pull without an invitation; this does not grant push access to this repository. Follow the [tester quickstart](docs/tester-quickstart.md) from `main`.
+
 ## Requirements
 
 Python 3.11+, standard library plus two dependencies (`PyYAML`, `jsonschema`): `pip install -r requirements.txt`. `./start` handles an isolated environment and a managed Playwright/Chromium installation for the tester flow (`--no-browser` skips browser setup for CLI/API-only work); `delivery doctor` checks runtime prerequisites without a model call.
