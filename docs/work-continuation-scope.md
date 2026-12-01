@@ -73,3 +73,7 @@ Proposed product acceptance conditions:
 5. The real coordinator drives planning, exact scope approval, implementation, frozen checks and independent QA. Record operator interventions and the number of core changes required by this second product. Do not infer live sharing, Vklass, device behavior or configuration-only reuse from offline tests.
 
 Likely product paths are its Core duplicate-query logic/tests, app draft-review UI and product documentation. Exact paths, check commands and finite run budgets belong in that later generated scope. No product implementation or existing work-run extension is authorized by this proposal.
+
+## Source-review correction (2026-11-25)
+
+Detailed coordinator review for the newly authorized second-product run found that the calendar already has a case/whitespace-normalized `hasSimilarText` helper and a similar-content indicator. The earlier planning statement that no duplicate warning existed was too broad. The exact approved product scope replaces that heuristic with a shared exact-byte predicate and improves the existing review warning; it does not claim to introduce all duplicate-review behavior from nothing. The original planning history remains visible above.

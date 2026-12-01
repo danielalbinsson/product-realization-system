@@ -24,6 +24,7 @@ from typing import Any
 import jsonschema
 
 from delivery.execution.port import ExecutionRequest, ExecutionResult
+from delivery.execution.settings import ExecutionSettings, SettingsError
 
 
 _ROLES = {"product_lead": "read-only", "engineer": "workspace-write", "qa": "read-only"}
@@ -132,8 +133,11 @@ def _read_protocol(path: Path) -> tuple[str | None, bool, bool]:
 
 
 class CodexExecutor:
-    def __init__(self, binary: str = "codex") -> None:
+    def __init__(self, binary: str = "codex", settings: ExecutionSettings | None = None) -> None:
         self.binary = binary
+        self.settings = settings if settings is not None else ExecutionSettings()
+        if not isinstance(self.settings, ExecutionSettings):
+            raise SettingsError('Execution settings must be a validated immutable profile.')
 
     def check_command(self, argv: list[str], target: Path, started_marker: Path, *, network_mode: str = "none") -> list[str]:
         """Wrap operator-approved argv; never execute an agent-proposed command.
@@ -207,6 +211,10 @@ class CodexExecutor:
 
         if request.role not in _ROLES:
             return result("blocked", "Unsupported execution role.")
+        try:
+            execution_environment = {**_environment(), **self.settings.credential_environment()}
+        except SettingsError as error:
+            return result("blocked", str(error))
         if not isinstance(request.timeout_seconds, (int, float)) or not 0 < request.timeout_seconds <= 3600:
             return result("blocked", "Execution timeout must be positive and at most one hour.")
         target = request.target.resolve()
@@ -243,6 +251,7 @@ class CodexExecutor:
             "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
             "-c", 'shell_environment_policy.inherit="core"',
             "-c", 'web_search="disabled"', "-c", "features.multi_agent=false",
+            *self.settings.cli_flags(),
             "--output-schema", str(schema_path), "--output-last-message", str(report_path), "-",
         ]
         _private_write(output_dir / "command.json", json.dumps(command))
@@ -254,7 +263,7 @@ class CodexExecutor:
             try:
                 process = subprocess.Popen(command, cwd=target, stdin=subprocess.PIPE,
                                            stdout=stdout, stderr=stderr, text=True,
-                                           env=_environment(), start_new_session=True)
+                                           env=execution_environment, start_new_session=True)
                 started_at = datetime.now(timezone.utc).isoformat()
                 try:
                     _process_record(output_dir, process, started_at, completed=False)

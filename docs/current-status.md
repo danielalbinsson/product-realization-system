@@ -1,6 +1,6 @@
 # Software automation: current status
 
-Updated 2026-11-25 after the first accepted real-feature pilot (2026-11-24). Current claim: **a local coordinator has delivered an accepted real product feature through observed checks and independent QA, with explicit human gates and recorded operator intervention**. Full unattended delivery and cross-product reuse are not yet proven.
+Updated 2026-11-25 after the first accepted real-feature pilot (2026-11-24). Current claim: **a local coordinator has delivered an accepted real product feature through observed checks and independent QA, with explicit human gates and recorded operator intervention**. Real reuse across two product types is now observed; full unattended delivery and configuration-only onboarding remain unproven.
 
 ## Implemented
 
@@ -28,7 +28,7 @@ The [approved core scope](work-continuation-scope.md) also contains a separately
 
 The calendar pilot vklass-calendar-002 remains at its scope-approval gate. No engineering/QA or live Vklass coverage is established by that run. This accepted CLI feature does not establish school integration, the family MVP or every lifecycle milestone.
 
-Next priorities: repair the observed baseline timeout fixture, approve and execute a second-product feature, then assess a small local dashboard over the proven workflow. Interactive in-role host-check feedback, arbitrary scope amendments, reusable source manifests and optional packaging checks remain deferred. Keep live/private-source access and release actions separately authorized.
+The requested timeout repair, accepted second-product feature and local dashboard are now implemented and verified below. Next priorities are reviewable project build recipes and artifact/package verification that reduce manual onboarding. Interactive in-role host-check feedback, arbitrary scope amendments, reusable source manifests and optional packaging checks remain deferred. Keep live/private-source access and release actions separately authorized.
 
 The original milestone plan is historical. Formal milestone completion is not inferred just from this accepted feature. Existing Git-metadata evidence remains private, and hosted CI, Linux runtime, OS Accessibility automation, product release, merge or deployment are not inferred from local checks. User-authorized Git publication of this framework branch is an operator action, not automatic coordinator behavior.
 
@@ -37,3 +37,102 @@ The original milestone plan is historical. Formal milestone completion is not in
 On 2026-11-25, all 38 local framework validation/test scripts passed: `tools/check_identity.py`, `tools/check_containment.py`, `tools/check_ci_coverage.py`, `tools/validate.py`, and every `tools/test_*.py`. Changed documentation passed local-link and whitespace checks. These are local results; hosted CI is not claimed. The earlier 17 sandbox assertions in the loopback QA report are separate runtime evidence, not probes repeated during publication. Raw local logs remain unpublished.
 
 The earlier green 38-script publication run above predates the feedback/continuation work. The newer 37/38 result and reproduced baseline failure are recorded separately; the earlier result has not been substituted for current verification.
+
+## Follow-up: reliable timeout fixture (2026-11-25)
+
+The previously reproduced baseline timing weakness is repaired in the test fixture without changing production runtime deadlines. Independent QA passed all 21 adapter tests and confirmed a parent-only-cleanup mutation fails. A subsequent full local run passed all 38 validation/test scripts. [Repair evidence](timeout-fixture-qa.md).
+
+The user has authorized the family-calendar reuse feature and a local dashboard. Their concrete scope gates and verification are tracked separately; neither is complete merely because the timeout repair passed.
+
+## Second real product accepted (2026-11-25)
+
+The family-calendar exact-byte duplicate-review feature is accepted after 3 real role calls, 0 fixes, 20 passing Core tests, sandboxed SDK compilation/linking and all 8 independent QA criteria. Its shared coordinator/runtime required zero changed lines; manually configured cache paths and a protected build helper remain onboarding work. This establishes real reuse across two product types, not configuration-only unattended setup. [Evidence and limits](family-calendar-reuse-pilot.md). Full Xcode packaging/device sharing and live integrations remain unverified.
+
+## Local dashboard verified (2026-11-25)
+
+The approved Review desk dashboard is implemented over the existing coordinator: explicit registered projects, work/review summaries, exact scope/candidate/extension decisions and a bounded background worker. It binds only to loopback, protects API reads/mutations with a per-launch capability and origin/host checks, and exposes no raw private logs. CLI creation/recovery remains separate.
+
+Independent HTTP/authority scenarios and targeted correction checks passed. The final browser pass passed 16 assertions/action observations at desktop and narrow sizes; all 11 dashboard tests and all 39 framework validation/test scripts passed locally. The one correction batch fixed stale accepted summaries and skip-link focus. [Usage](local-dashboard.md) and [evidence/limits](local-dashboard-qa.md). No hosted CI, merge, deployment or remote-access capability is inferred.
+
+## Browser project intake implemented (2026-11-25)
+
+The browser now saves ideas, reviews exact setup, authorizes local Git/scaffold creation, persists registration and starts a real first-feature coordinator run using one known dependency-free web starter. The reviewed check recipe is automatically frozen in protected metadata, replacing the manually prepared helper step for this profile. Read-only snapshots remain responsive alongside mutation locks.
+
+All 40 framework validation/test scripts, independent setup/HTTP/production-sandbox cases and 15 parent browser observations passed after a browser-discovered read-lock contention correction. [Usage](project-intake.md) and [evidence](project-intake-qa.md). The actual live-model notes pilot is prepared and paused at exact setup approval; it has not yet created its project or invoked the lead. Do not mark live end-to-end proof complete from fixture tests.
+
+
+## Durable project backlog implemented (2026-11-25)
+
+The local control room now saves and edits tasks without invoking agents, presents four work sections with next actions, reviews reusable project check profiles and explicitly plans a frozen task revision through the existing coordinator. Profiles derive from accepted runs or protected reviewed factory recipes; separate adoption is required before future task planning. Scope approval, frozen checks, independent QA, bounded budgets and candidate acceptance remain coordinator decisions. Interrupted planning surfaces recovery and never replays automatically.
+
+NoShitSherlock's four exact-port attempts are grouped beneath one completed task using its actual accepted canonical run. All 195 historical evidence files and the product source fingerprint were unchanged. Its reusable profile is proposed, awaiting user adoption. Independent QA passed 11 filesystem/HTTP scenarios; focused suites passed 7 task, 17 HTTP and 16 setup tests, all 41 framework validation/test scripts passed, and 28 browser observations passed across primary and final desktop/narrow checks. The dashboard is restarted on loopback with its durable state. [Usage](project-backlog.md), [scope](project-backlog-scope.md) and [evidence/limits](project-backlog-qa.md).
+
+Task ordering currently uses explicit operator priority and stable creation order. Automatic business prioritization, a conversational task-refinement UI, arbitrary new recipe authoring and another real-model task delivery remain unverified or deferred. No publication or deployment was performed by this slice.
+
+
+## Task editor save correction (2026-11-25)
+
+A real user reported that Plan task refused an already saved task. Independent browser QA reproduced the whitespace/line-break mismatch against the previous asset, then passed five bounded regression scenarios on the correction: canonical new/existing saves, planning at the scope gate, edits made during a pending save and navigation without another editor being overwritten. The save response now uses the server's canonical values for unchanged fields and preserves genuine in-flight edits. All 17 dashboard HTTP tests and JavaScript syntax/whitespace checks passed. The live server serves the corrected uncached asset; existing tabs need a refresh. No real task was started or modified by verification. [Evidence](task-save-qa.md).
+
+
+## Follow run activity in the browser (2026-11-25)
+
+Plan task now opens its run immediately and shows observed role/stage progress, known start/elapsed time, bounded recent commands/messages/check output and coordinator events. The pane preserves output reading position, disclosures, approval fields and focus; Follow latest output is explicit. Exact approval and acceptance gates remain separate. Read-only bounded log projection excludes prompts, reasoning, tool arguments/results and raw agent stderr; a confirmed active local job is required to claim live execution.
+
+Independent QA passed seven filesystem/HTTP scenarios, seven focused activity tests and eighteen HTTP tests. The complete local framework run passed all 42 scripts; a later notice-copy refinement passed the activity suite again. Primary and final browser passes passed 29 observations at desktop/narrow sizes, including real saved-run reconstruction and a delayed response that did not hijack another task. The actual GUI-port task remains at scope approval; testing did not approve or rerun it. [Usage](local-dashboard.md), [scope](run-activity-scope.md) and [evidence/limits](run-activity-qa.md). This is local observed progress, not a full raw terminal transcript or another verified live-model product delivery.
+
+
+## Readable project overview and task workspace (2026-11-27)
+
+Projects now open on Needs you, Working now, Up next and Completed, with human task titles, plain-language states, next-action consequences and recorded outcomes. Task workspaces separate Overview, Activity and Changes & verification; original attempts and technical identifiers remain under History. Current-cycle/candidate-bound evidence drives check/QA status, and accepted outcomes prefer current QA summaries so an old engineer “QA pending” statement cannot contradict acceptance. Reported paths and summaries remain identified as role reports; no historical diff or prose-derived test count is invented.
+
+Independent QA passed 11 filesystem/HTTP scenarios plus 3 bounded outcome follow-ups. The broad local run passed all 43 framework scripts; final affected suites passed 8 projection and 19 HTTP tests. Browser verification passed 51 observations across primary, supplemental, final and targeted checks at desktop/narrow sizes. The live dashboard was restarted/opened with its durable registry while idle; all 272 original task/run evidence files were unchanged, and the actual GUI-port task remains awaiting scope review. [Usage](readable-board.md), [approved scope](readable-board-scope.md) and [evidence/limits](readable-board-qa.md). No commit, push, merge, deployment, publication or new real-model product delivery is claimed.
+
+
+## Verification prerequisites can be completed from GUI and CLI/chat (2026-11-27)
+
+Configured QA prerequisites now show Run verification, concrete guided capture/cancel controls and Continue to QA after a matching host-evidence receipt passes. Registered helper bytes, executable, candidate, blocker and artifacts are bound; stale/missing recipes cannot fall back to free-text resume. GUI and CLI share active attempts, and host progress is distinct from the blocked QA role. Existing scope/checks/budgets stay frozen; receipt integrity is rechecked before QA and acceptance.
+
+The native port-filter adapter builds the current candidate offline, owns its app/listeners, compares GUI PID/port with CLI and an unrelated control, and guides paused manual refresh plus Live removal with unchanged filters. Actual capability preflight found screenshot access but no synthetic input permission, so native actions are guided. No product source change or actual native behavior pass was made by this slice. The real blocked run remains at 3/5 calls with its recipe registered and Run verification ready; 38 existing evidence files were unchanged.
+
+Independent QA passed 15 backend/CLI/HTTP scenarios and 9 native-contract scenarios. The broad run passed 44 framework scripts plus the native suite; final focused results were 12 host, 21 HTTP, 46 coordinator and 8 native tests. Browser verification passed 32 observations across fixture lifecycle and actual read-only desktop/narrow checks. The native guided observations still require the user's app interactions; passing fixture tests is not substituted for them. [Usage](host-verification.md), [scope](host-verification-scope.md), [QA/limits](host-verification-qa.md). No commit, push, merge, deployment or publication was performed.
+
+
+## Guided native verification feedback repair (2026-11-30)
+
+A real guided capture did not advance: Live remained enabled and OCR included the search magnifier as a leading Q. The query crop now excludes the icon while still rejecting actual extra query characters. Failed captures name the unmet conditions beside the step, and capture progress shows when the screenshot is being checked. The previous attempt was ended with its owned app/listeners closed; its evidence remains unchanged. A repaired recipe is registered for the same blocked candidate; the operator should refresh the dashboard and run verification again using the newly displayed values with Live unchecked.
+
+Independent targeted QA passed 16 observations and all 9 native tests, including reprocessing the original screenshot and refusing incorrect query values. The live server serves the repaired assets. A fresh browser pass could not run because the previous temporary Playwright installation is missing its entry point; no new browser visual pass is claimed. Actual native verification and QA continuation remain pending, with the original role budget unchanged at 3/5 calls. See [targeted QA evidence](host-verification-qa.md).
+
+
+## Clear next steps after delivery (2026-11-30)
+
+The operator subsequently completed guided native verification, independent QA and candidate acceptance through the dashboard. Read-only inspection now confirms the actual NoShitSherlock GUI-port task is accepted with passing QA and matching recorded acceptance. This supersedes the pending native/QA status above; this UI slice did not invoke those product actions.
+
+Tasks now explain what happened, the current state, who acts next and the next action/consequence in persistent guidance. Navigation opens the relevant existing review/control without submitting it. Saved-task guidance stays visible across tabs and changes to Save changes when edits are unsaved. Accepted locally offers Choose next task and explicitly labels Git commit/release as not tracked. Project overview recommends pending attention, confirmed active work or the first saved task in existing priority/creation order, and offers Add task when nothing remains. Long reported run summaries follow the guidance so they cannot obscure the next action.
+
+Targeted suites passed 14 overview, 7 backlog, 21 HTTP and 12 host-verification tests, plus JavaScript syntax and whitespace checks. Independent QA passed 7 backend/HTTP scenarios and 69 final browser observations across representative fixtures, unsaved edits and the real accepted task at desktop/narrow widths. The primary browser pass caught saved guidance disappearing on tab changes; the correction passed final confirmation. Six additional structural assertions confirmed guidance precedes the actual long run summary after that final ordering correction; no additional visual audit was performed. The live dashboard was restarted only while idle and opened with its new launch session. All 716 original product delivery-evidence files were unchanged after restart/read-only inspection. Commit/release integration remains outside factory tracking; no commit, push, merge or deployment was performed. See [scope](next-action-scope.md), [usage](readable-board.md), and [QA evidence/limits](next-action-qa.md).
+
+
+## Discuss what to build before adding a task (2026-11-30)
+
+Add task now opens a durable project conversation: shape an idea, request grounded suggestions or ask what could be built next without an idea in mind. Each explicit message reserves one read-only product-lead CLI call using bounded saved project context and the editable draft. Suggestions label evidence and assumptions. Applying a proposal, editing and Save task are explicit, and deterministic provenance prevents duplicate tasks after a lost response or interrupted write. Plan task and scope approval stay separate. The manual entry path remains available. Saved unfinished replies require inspection and never replay; conversation budget is 12 calls with 180-second per-call timeout. Browser-tab draft caching complements durable transcripts without claiming permanent unsent-draft storage.
+
+Verification passed 12 discussion, 7 backlog and 22 dashboard HTTP tests; JavaScript syntax/whitespace checks and CI coverage registration passed (44 scripts referenced, not a claim that all 44 were rerun). Independent QA passed 10 backend/HTTP scenarios, 119 primary and 36 final desktop/narrow browser observations. Corrections clarified the completed-reply banner and explanatory spacing, and a focused 48KB UTF-8 request confirmed valid multilingual fields fit the bounded route/context. GET-only live NoShitSherlock inspection created no conversation/task or model call. All 720 original product metadata files remained unchanged after the idle dashboard restart and read-only inspection.
+
+A real two-turn Codex CLI smoke used NoShitSherlock's recorded context with a disposable Git target: the first reply suggested two options and asked a follow-up; the second proposed a validated draft after an explicit choice. Independent protocol review found two completed turns, agent-message items only, no tool calls, no source change and no task creation. This proves the conversation adapter path, not another product implementation or release. The live dashboard runs the updated flow. [Scope](task-discussion-scope.md), [usage](task-discussions.md), [QA/limits](task-discussion-qa.md). No commit, push, merge, deployment or Paperclip was performed.
+
+
+## Tester-alpha onboarding and explicit AI profiles (2026-12-01)
+
+`./start` prepares an isolated Python environment, checks readiness with a protected model-free sandbox probe and opens the launch session automatically. `delivery doctor` checks Python 3.11+, dependencies, Git, Codex capabilities/login or selected key presence, workspace, port and optional loopback/Git-write protection. Missing/stale browser sessions now replace misleading Connecting placeholders with a concrete launch instruction; browser storage is optional. The dashboard identifies the active AI route. MIT licensing was explicitly chosen by the user and added.
+
+Immutable `--execution-config` profiles support existing Codex login, explicit OpenAI API and OpenRouter Responses routing through the Codex harness. Only the selected key's environment variable reaches model execution; protected checks receive none. No arbitrary harness command/config is accepted, user configuration remains ignored, and model/account/tool/schema compatibility is not inferred from a key's presence. The colleague's actual harness and live API trial remain outstanding.
+
+Independent QA passed 80 clean-source tests (12 onboarding, 4 pure settings, 26 adapter, 16 setup and 22 HTTP), bootstrap/architecture checks and 84 desktop/narrow session-startup observations. The rehearsal installed requirements into a fresh environment with an empty operator home, no copied private Git data and a source path containing spaces/metacharacters. A real local doctor probe passed all ten checks without a model call. A broad run executed 49 CI Python commands: 45 passed initially and four containment-family failures identified the concrete-adapter boundary defect; all four passed after dependency injection and moving adapter contract cases into their existing suite. Initial failures and fixture shebang corrections remain recorded. This is local evidence, not hosted CI or another physical machine. All 720 original product metadata files were unchanged. [QA](alpha-onboarding-qa.md).
+
+The user approved a separate fresh-source Alpha Notes setup and its exact generated scope. Engineering and the three frozen checks passed, then independent model QA honestly blocked on missing actual browser evidence. One real browser/host pass observed all ten criteria against the unchanged candidate. Its helper accidentally included mutable journal metadata, so its original receipt was unusable; a reviewed importer hash-verified and preserved the actual immutable observations in a new receipt without repeating the browser audit. A reusable guard now rejects managed journals/receipts as evidence; 13 host tests and 22 HTTP tests passed.
+
+QA then accepted all criteria but requested two material source fixes: note-API host-header validation and cross-process save coordination. The approved fix loop corrected both; the coordinator rejected the old receipt before spending a phantom QA call. One functional confirmation on candidate `d4d616beac36363b7632795e3d0ec79c82bf56fc13e11b8ed52b69581069cf1c` passed all ten criteria plus both correction checks: 64 browser assertions, nine protected unit tests, 24 concurrent acknowledged saves without loss/duplication, valid immutable artifact hashes and complete owned-child cleanup. Final model QA accepted all ten criteria. The real run used six of seven approved role calls and one fix round and reached the exact human acceptance gate. [First-app evidence](alpha-first-app-qa.md).
+
+This revealed a remaining unassisted-onboarding gap: a fresh project does not automatically receive a browser toolkit and candidate-specific verification recipe. The real first-app run uses an operator-prepared helper and existing independent browser tooling; do not claim that every colleague can complete strict browser QA unaided yet. Generic browser evidence setup, live OpenRouter/model validation, another harness/platform and a colleague's independent-machine run remain separate work. [Tester walkthrough](tester-quickstart.md), [scope](alpha-onboarding-scope.md) and [publication checklist](alpha-release-checklist.md). Source publication is prepared for review, not committed/tagged/pushed; no deployment or Paperclip action was performed.

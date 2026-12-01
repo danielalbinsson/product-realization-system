@@ -1,0 +1,39 @@
+# Design: Review desk
+
+User-selected direction on 2026-11-25 for the local delivery control room. Product truth lives in PRODUCT.md; functional scope lives in docs/local-dashboard-scope.md. This is an operational interface for frequent use.
+
+## Visual world
+
+A warm, quiet review desk: pale neutral canvas, clean reading surfaces, precise ruled work rows and a focused detail pane. Brand expression comes from typography, alignment and useful interaction details. Do not imitate paper objects literally or add decorative dashboards, gradients, metric cards or fake activity.
+
+Use a restrained evergreen accent for selection and primary decisions, amber for a required review or blocker, and red for errors/destructive outcomes. Text labels always accompany status color. Keep borders subtle and contrast sufficient. Use system sans-serif typography and system monospace for identifiers, command arrays and counts; no remote font dependency.
+
+## Composition and hierarchy
+
+Projects open on a readable full-width overview with ruled task sections for Needs you, Working now, Up next and Completed. Each item leads with a human task title, plain-language state and useful next action/consequence. Avoid metric-card summaries. Selecting work opens its task workspace; Overview is the default, Activity follows explicitly requested planning, and Changes & verification carries evidence. Keep run IDs and older attempts in secondary History/details, preserving access and original statuses.
+
+The desktop surface has a narrow project rail, a main work queue and a readable run-detail pane. A concise header establishes local operation and current project. The queue emphasizes what needs the operator's attention before other saved work. Show original/effective/consumed budgets near the decisions they constrain; do not inflate them into decorative metrics.
+
+The selected run's scope, checks, candidate and continuation information have clear sections and bounded reading widths. Exact identifiers are selectable and copyable. Long paths/IDs wrap or truncate with an accessible complete value; they must not force horizontal page scrolling.
+
+On narrow windows, retain a usable list-to-detail path with an explicit back control and accessible project selection. Avoid squeezing three desktop columns onto a phone.
+
+## Interaction
+
+Display one clear next action for each eligible state. Approvals name the exact scope, candidate or extension being approved and require an actor. Preparing an extension and approving it are distinct from resuming work. Refusals remain visible beside their context and preserve input. No action happens merely from selecting a row.
+
+Run guidance remains above the workspace tabs: a plain current-state heading, who acts next, what happened, the next action and its consequence. Its navigation button names opening or reviewing the existing control, so navigation cannot be mistaken for submitting approval or starting execution. Accepted work offers a return to project guidance and labels commit/release tracking as unavailable. Project overview leads with a single recommendation and a reason grounded in saved attention, active work and operator priorities.
+
+Task discovery uses the full project workspace, with a reading-sized conversation beside an editable draft on desktop and stacked sections on narrow windows. Starter prompts fill the composer; only Send requests a reply. Structured suggestions show evidence/assumptions under disclosure and an explicit Use this idea action. Replies never overwrite draft edits. Save task and Plan task remain separate. Transcripts update only when their messages change, preserving input, focus, disclosures and reading position during polling; progress is concise saved text, not estimated percentages or decorative animation.
+
+Polling preserves selection, keyboard focus, scroll position and typed fields. Frequently changing status/count text updates instantly without animation. Buttons have hover, focus, disabled and subtle pointer-press feedback; transitions name exact properties and stay brief. Keyboard-initiated interaction and reduced-motion mode use instant state changes.
+
+## Verification
+
+Run activity sits above the saved review sections. Use a quiet stage list and text status, without estimated percentages or animated progress. Recorded commands and output use bounded, scrollable text with stable disclosures; following new output is an explicit reader control. Only the current concise state is announced. A requested run opens immediately unless the operator has navigated elsewhere; polling never steals focus from approval input.
+
+Check desktop and narrow windows together once, fix concrete failures as one batch and confirm at most once. Include long names, no projects/runs, pending scope, pending extension, blocked/interrupted work, busy actions and failed requests. Real project inspection is read-only; mutations use disposable fixtures.
+
+## New-project extension
+
+The authorized intake flow uses the same Review desk world. Give idea entry and setup review a focused full workspace surface rather than a modal or cramped run-detail panel. Keep saved ideas accessible in the project rail. Clearly separate saving an idea, authorizing Git/scaffold setup, approving a generated feature scope and accepting a candidate. Progress describes observed setup steps; it must not imply the feature works merely because its starter exists. Preserve field values/focus while status polls, and use readable metadata at 12px or above.

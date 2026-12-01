@@ -7,12 +7,15 @@ from dataclasses import replace
 import json
 import os
 from pathlib import Path
+import signal
+import shlex
 import sys
 import tempfile
 import time
 import subprocess
 import tomllib
 import unittest
+from unittest import mock
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -20,6 +23,7 @@ sys.path.insert(0, str(ROOT))
 
 from adapters.codex.executor import CodexExecutor
 from delivery.execution.port import ExecutionRequest
+from delivery.execution.settings import ExecutionSettings, SettingsError, load_settings
 
 
 STUB = r'''
@@ -32,7 +36,13 @@ scenario = re.search(r"CASE:(\w+)", prompt).group(1)
 print(json.dumps({"type":"thread.started","thread_id":"fixture-thread"}),flush=True)
 if scenario == "timeout":
     marker = str(report.parent / "survived-timeout")
-    code = "import signal,time,pathlib;signal.signal(signal.SIGTERM,signal.SIG_IGN);time.sleep(0.8);pathlib.Path(" + repr(marker) + ").write_text('still running')"
+    ready = str(report.parent / "descendant-ready.json")
+    code = ("import json,os,signal,time,pathlib;signal.signal(signal.SIGTERM,signal.SIG_IGN);"
+            "ready=pathlib.Path(" + repr(ready) + ");"
+            "ready.with_suffix('.pending').write_text(json.dumps({'pid':os.getpid(),"
+            "'ignores_term':signal.getsignal(signal.SIGTERM)==signal.SIG_IGN}));"
+            "ready.with_suffix('.pending').replace(ready);time.sleep(0.8);pathlib.Path("
+            + repr(marker) + ").write_text('still running')")
     subprocess.Popen([sys.executable,"-c",code])
     time.sleep(20)
 if scenario == "bad_protocol": print("not-json",flush=True)
@@ -60,7 +70,7 @@ class CodexExecutorTests(unittest.TestCase):
         self.target.mkdir()
         (self.target / ".git").mkdir()
         self.binary = self.root / "codex-fixture"
-        self.binary.write_text("#!" + sys.executable + "\n" + STUB)
+        self.binary.write_text("#!/bin/sh\n'''exec' " + shlex.quote(sys.executable) + ' "$0" "$@"\n' + "' '''\n" + STUB)
         self.binary.chmod(0o755)
         self.executor = CodexExecutor(str(self.binary))
 
@@ -144,12 +154,51 @@ class CodexExecutorTests(unittest.TestCase):
 
     def test_timeout_preserves_logs_and_kills_descendant(self):
         request = self.request("timeout", timeout_seconds=0.2)
-        result = self.executor.execute(request)
-        self.assertEqual(result.status, "timed_out")
-        self.assertEqual(result.thread_id, "fixture-thread")
-        self.assertTrue(result.stdout_path.exists())
-        time.sleep(0.9)
-        self.assertFalse((request.output_dir / "survived-timeout").exists())
+        ready = request.output_dir / "descendant-ready.json"
+        communicate = subprocess.Popen.communicate
+        started = []
+
+        def after_descendant_ready(process, input=None, timeout=None):
+            # This test exercises timeout cleanup after execution has begun. Give
+            # interpreter startup its own bounded readiness window rather than
+            # charging it to the 0.2-second cleanup deadline. The production
+            # adapter and the real communicate timeout are unchanged.
+            started.append(process)
+            process.stdin.write(input)
+            process.stdin.close()
+            process.stdin = None
+            deadline = time.monotonic() + 5
+            while not ready.is_file():
+                self.assertIsNone(process.poll(), "Fixture exited before descendant readiness")
+                self.assertLess(time.monotonic(), deadline, "Descendant did not become ready within 5 seconds")
+                time.sleep(0.01)
+            return communicate(process, timeout=timeout)
+
+        try:
+            with patch.object(subprocess.Popen, "communicate", after_descendant_ready):
+                result = self.executor.execute(request)
+            descendant = json.loads(ready.read_text())
+            self.assertGreater(descendant["pid"], 0)
+            self.assertTrue(descendant["ignores_term"], "Cleanup must exercise a child that ignores SIGTERM")
+            self.assertEqual(result.status, "timed_out")
+            self.assertEqual(result.thread_id, "fixture-thread")
+            self.assertTrue(result.stdout_path.exists())
+            self.assertIn('"thread_id": "fixture-thread"', result.stdout_path.read_text())
+            process_record = json.loads((request.output_dir / "process.json").read_text())
+            self.assertTrue(process_record["completed"])
+            self.assertEqual(process_record["returncode"], result.returncode)
+            time.sleep(0.9)
+            self.assertFalse((request.output_dir / "survived-timeout").exists(),
+                             "Timed-out descendant wrote the survived-timeout marker")
+        finally:
+            # Also reap/kill on readiness or assertion failures, so a broken
+            # adapter cannot leave this deliberately resistant fixture running.
+            for process in started:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.wait(timeout=2)
 
     def test_existing_attempt_is_not_reused_or_overwritten(self):
         request = self.request()
@@ -204,6 +253,91 @@ class CodexExecutorTests(unittest.TestCase):
         self.assertEqual(result.status, "blocked")
         self.assertTrue(result.stderr_path.exists())
         self.assertIsNone(result.report)
+
+
+    def _profile(self, value):
+        path = self.root / 'execution.json'
+        path.write_text(json.dumps(value))
+        return path
+
+    def _execute_profile(self, settings, attempt='attempt'):
+        request = self.request(role='product_lead', attempt=attempt, timeout_seconds=5)
+        result = CodexExecutor(str(self.binary), settings=settings).execute(request)
+        self.assertEqual(result.status, 'completed', result.error)
+        return request, json.loads((request.output_dir / 'capture.json').read_text())
+
+    def test_default_preserves_file_login_and_filters_all_api_keys(self):
+        settings = load_settings()
+        self.assertEqual(settings.cli_flags(), [])
+        self.assertEqual(settings.credential_environment(), {})
+        self.assertEqual(settings.preflight()['credential'], 'codex-login')
+        with mock.patch.dict(os.environ, {'OPENAI_API_KEY': 'private-openai', 'OPENROUTER_API_KEY': 'private-router'}):
+            request, capture = self._execute_profile(settings)
+        self.assertNotIn('OPENAI_API_KEY', capture['env'])
+        self.assertNotIn('OPENROUTER_API_KEY', capture['env'])
+        self.assertIn('--ignore-user-config', capture['argv'])
+        self.assertIn('read-only', capture['argv'])
+
+    def test_openrouter_routes_explicit_model_and_only_selected_key(self):
+        settings = load_settings(self._profile({'schema_version': 1, 'provider': 'openrouter',
+                                              'model': 'example/fixture-model:free', 'api_key_env': 'TEAM_API_KEY'}))
+        with mock.patch.dict(os.environ, {'TEAM_API_KEY': 'private-selected-token',
+                                         'OPENAI_API_KEY': 'unselected-openai-token', 'OPENROUTER_API_KEY': 'unselected-router-token'}):
+            request, capture = self._execute_profile(settings)
+        self.assertEqual(capture['env']['TEAM_API_KEY'], 'private-selected-token')
+        self.assertNotIn('OPENAI_API_KEY', capture['env'])
+        self.assertNotIn('OPENROUTER_API_KEY', capture['env'])
+        argv = capture['argv']
+        self.assertEqual(argv[argv.index('--model') + 1], settings.model)
+        config = '\n'.join(argv[index + 1] for index, value in enumerate(argv) if value == '-c')
+        parsed = tomllib.loads(config)
+        route = parsed['model_providers']['delivery_openrouter']
+        self.assertEqual(route['base_url'], 'https://openrouter.ai/api/v1')
+        self.assertEqual(route['wire_api'], 'responses')
+        self.assertEqual(route['env_key'], 'TEAM_API_KEY')
+        self.assertFalse(route['requires_openai_auth'])
+        self.assertFalse(route['supports_websockets'])
+        self.assertEqual(parsed['approval_policy'], 'never')
+        self.assertEqual(parsed['shell_environment_policy']['inherit'], 'core')
+        for path in ('command.json', 'prompt.txt', 'report-schema.json', 'report.json'):
+            self.assertNotIn('private-selected-token', (request.output_dir / path).read_text())
+        self.assertNotIn('private-selected-token', repr(settings))
+        self.assertNotIn('private-selected-token', json.dumps(settings.public_view()))
+
+    def test_openai_key_mode_does_not_select_stored_chatgpt_auth(self):
+        settings = ExecutionSettings(provider='openai-api', model='fixture-model')
+        with mock.patch.dict(os.environ, {'OPENAI_API_KEY': 'fixture-api-key'}):
+            _, capture = self._execute_profile(settings)
+        config = '\n'.join(capture['argv'][i + 1] for i, value in enumerate(capture['argv']) if value == '-c')
+        parsed = tomllib.loads(config)
+        self.assertEqual(parsed['model_provider'], 'delivery_openai_api')
+        route = parsed['model_providers']['delivery_openai_api']
+        self.assertEqual(route['env_key'], 'OPENAI_API_KEY')
+        self.assertEqual(route['base_url'], 'https://api.openai.com/v1')
+        self.assertFalse(route['requires_openai_auth'])
+
+    def test_missing_key_blocks_before_a_process_or_attempt_is_created(self):
+        settings = ExecutionSettings(provider='openrouter', model='example/model', api_key_env='MISSING_API_KEY')
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertFalse(settings.preflight()['ready'])
+            result = CodexExecutor(str(self.binary), settings=settings).execute(self.request())
+        self.assertEqual(result.status, 'blocked')
+        self.assertIn('MISSING_API_KEY', result.error)
+        self.assertFalse(self.request().output_dir.exists())
+
+    def test_check_runner_never_receives_selected_api_credentials(self):
+        settings = ExecutionSettings(provider='openrouter', model='example/model')
+        executor = CodexExecutor(str(self.binary), settings=settings)
+        def fake_git(command, **kwargs):
+            self.assertNotIn('OPENROUTER_API_KEY', kwargs['env'])
+            self.assertNotIn('OPENAI_API_KEY', kwargs['env'])
+            return mock.Mock(stdout=str(self.target / '.git') + '\n')
+        with mock.patch.dict(os.environ, {'OPENROUTER_API_KEY': 'private-key'}), mock.patch(
+                'adapters.codex.executor.subprocess.run', side_effect=fake_git):
+            argv = executor.check_command(['python3', '-V'], self.target, self.root / 'guest-start')
+        self.assertNotIn('private-key', repr(argv))
+        self.assertFalse(any('model_provider' in part for part in argv))
+        self.assertEqual(argv[1], 'sandbox')
 
 
 class CheckCommandTests(unittest.TestCase):

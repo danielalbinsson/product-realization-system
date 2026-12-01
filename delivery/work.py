@@ -450,7 +450,7 @@ class Coordinator:
             self.save(state, "scope.approved", {"scope_hash": scope_hash, "actor": actor})
             return self._advance(state)
 
-    def resume(self, unblock_reason: str | None = None) -> dict:
+    def resume(self, unblock_reason: str | None = None, *, verification_receipt: str | None = None) -> dict:
         with self.locked():
             state = self.load()
             if state["inflight"]:
@@ -459,6 +459,17 @@ class Coordinator:
                 return state
             self._assert_source(state)
             if state["status"] == "blocked":
+                if state.get("blocked_kind") == "prerequisite":
+                    from delivery.host_verification import HostVerification
+                    verification = HostVerification(self)
+                    if verification.required:
+                        if not verification.configured:
+                            raise WorkError("The required host verification recipe is missing. Register and review it again before continuing.")
+                        if not verification_receipt:
+                            raise WorkError("Run the reviewed verification and use Continue to QA after its matching evidence passes.")
+                        receipt = verification.receipt(state, verification_receipt)
+                        state["host_verification_receipt"] = verification_receipt
+                        unblock_reason = "Host verification passed: " + receipt["report"]["summary"][:1000]
                 if not unblock_reason or state["blocked_kind"] != "prerequisite":
                     return state
                 state.update(status="ready", reason=None, blocked_kind=None)
@@ -473,6 +484,9 @@ class Coordinator:
             self._assert_source(state)
             if candidate != state["expected_fingerprint"] or not actor.strip():
                 raise WorkError("Acceptance must name the exact candidate fingerprint and a human actor.")
+            if state.get("host_verification_receipt"):
+                from delivery.host_verification import HostVerification
+                HostVerification(self).context(state)
             state["acceptance"] = {"candidate": candidate, "actor": actor, "at": now()}
             state["status"] = "accepted"
             self.save(state, "handoff.accepted", {"actor": actor, "candidate": candidate})
@@ -530,6 +544,9 @@ class Coordinator:
                    "observed_check_results": state["check_results"],
                    "check_diagnostics": self._check_diagnostics(state) if role in {"engineer", "qa"} else [],
                    "prior_engineer": state["reports"].get("engineer"), "prior_qa": state["reports"].get("qa")}
+        if state.get("host_verification_receipt"):
+            from delivery.host_verification import HostVerification
+            context["host_verification_evidence"] = HostVerification(self).context(state)
         task = {
             "product_lead": "Return a concrete brief, scope, implementation plan and unique observable acceptance criteria. Read the existing project. Do not edit sources. Current task is PLANNING ONLY: status=ready means a proposal is ready for HUMAN SCOPE REVIEW, not that implementation or live validation passed. Put later requirements (private feed access, signed device, live comparison) in execution_prerequisites. Those are not blockers to planning. The coordinator itself pauses for scope approval; do not mark lack of that future approval as a planning blocker. Use status=blocked/blockers only when you cannot produce the scope proposal at all. Do not widen the request.",
             "engineer": "Implement only the approved scope in this target. Preserve unrelated work. Do not commit, push, merge, deploy, create accounts or use credentials. Report blocked if necessary access is missing. A fixture is not a live integration. Use prior QA/check results for targeted fixes.",
@@ -752,6 +769,12 @@ class Coordinator:
                     state.update(status="ready", phase="qa", inflight=None)
                     self.save(state, "checks.passed", {"candidate": state["expected_fingerprint"]})
             elif phase == "qa":
+                if state.get("host_verification_receipt"):
+                    from delivery.host_verification import HostVerification
+                    try:
+                        HostVerification(self).context(state)
+                    except (WorkError, OSError, ValueError, KeyError):
+                        return self._block(state, "Host verification evidence no longer matches this candidate. Review and run verification again before QA.", "prerequisite")
                 report = self._execute_role(state, "qa")
                 if report is None:
                     break
@@ -766,6 +789,12 @@ class Coordinator:
                 accepted = (report["verdict"] == "accept" and not report["findings"]
                             and all(item["verdict"] == "pass" and item["evidence"].strip() for item in report["acceptance"]))
                 if accepted:
+                    if state.get("host_verification_receipt"):
+                        from delivery.host_verification import HostVerification
+                        try:
+                            HostVerification(self).context(state)
+                        except (WorkError, OSError, ValueError, KeyError):
+                            return self._block(state, "Host verification evidence changed during QA. Review verification again before accepting this candidate.", "prerequisite")
                     state.update(status="awaiting_acceptance", phase="handoff", reason=None, inflight=None)
                     self._handoff(state)
                     self.save(state, "handoff.ready", {"candidate": state["expected_fingerprint"]})

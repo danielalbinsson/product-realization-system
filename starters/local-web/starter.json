@@ -1,0 +1,6 @@
+{
+  "id": "local-web-v1",
+  "name": "Local web app",
+  "description": "Python standard-library server and local HTML/CSS/JavaScript, with no dependency installation.",
+  "files": [".gitignore", "README.md", "app.py", "static/index.html", "static/style.css", "static/app.js", "tests/test_app.py"]
+}

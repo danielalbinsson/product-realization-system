@@ -148,3 +148,12 @@ An extension never rewrites the original request, proposal, scope approval, chec
 A pending fix consumes one fix round when scheduled. A role-call stop resumes its pending role rather than repeating completed phases. Stale candidate/checkpoint approvals, changed review artifacts, repeated approval and concurrent mutation are refused. Acceptance, uncertain in-flight execution, missing prerequisites and execution/integrity failures cannot be bypassed. Ambiguous old limit blocks are refused rather than inferred.
 
 Existing runs without these fields keep their original scope rendering and policy. Downgrading to a runtime that cannot validate approved extensions is unsupported: preserve their records and use a capable runtime. See the [focused QA evidence](work-continuation-qa.md) for actual verification and remaining limitations.
+
+
+## Supplemental host verification
+
+A QA prerequisite may need observations outside the original frozen check recipe, such as an actual desktop session. The operator can register a reviewed bounded helper through `work verify-register`, then explicitly invoke `work verify` or the dashboard Run verification action. Registration freezes helper bytes, executable identity, declared effects/checks, timeout, candidate and blocker. It adds no role calls and changes neither the frozen check definition nor scope approval.
+
+The helper writes typed progress and observations/artifacts into protected attempt metadata. Passing requires all reviewed observations, successful execution, unchanged candidate and valid artifact hashes. Configured verification cannot be bypassed by free-text `resume`. `continue-verified` validates the receipt and returns to the existing independent QA role; QA still judges the approved criteria, remaining budgets stay cumulative, and acceptance remains human. Evidence is revalidated before QA dispatch and candidate acceptance. Failed/interrupted work never replays automatically; a dead uncertain helper requires explicit recovery after process inspection.
+
+GUI and CLI/chat share attempt identity and capture/cancel controls. A live recorded helper may be observed across clients without claiming the original QA role is running. The current native adapter uses guided owned-window capture/OCR and local listeners; its capability-only probe is blocked/nonverifying by design. [Usage](host-verification.md) and [QA](host-verification-qa.md).

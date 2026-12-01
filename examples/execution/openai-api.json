@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "provider": "openai-api",
+  "api_key_env": "OPENAI_API_KEY"
+}

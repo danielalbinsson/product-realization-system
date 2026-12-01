@@ -12,9 +12,15 @@ verified per project. Historical milestone notes are in [docs/milestones.md](doc
 
 Current evidence and remaining work: [software automation status](docs/current-status.md). The original milestone plan is historical; use the current status page for implementation claims.
 
+## Try the local tester alpha
+
+On macOS, install Git, Python 3.11+ and a supported Codex CLI, then sign in with your own CLI account and run `./start`. It prepares this checkout's environment, checks readiness and opens the correct browser session. [The tester walkthrough](docs/tester-quickstart.md) covers creating a first Python web app, provider choices and troubleshooting. MIT licensing is in [LICENSE](LICENSE).
+
+Explicit OpenAI API and experimental OpenRouter model profiles are available through `--execution-config`; both currently use the Codex harness and protected check runner. API-key presence is not live account/model compatibility. Other harnesses and platforms need separate verification. The tester branch is `feat/local-control-room`; see [alpha release review](docs/alpha-release-checklist.md) for its evidence and remaining limits.
+
 ## Requirements
 
-Python 3, standard library plus two dependencies (`PyYAML`, `jsonschema`): `pip install -r requirements.txt`.
+Python 3.11+, standard library plus two dependencies (`PyYAML`, `jsonschema`): `pip install -r requirements.txt`. `./start` handles an isolated environment for the tester flow; `delivery doctor` checks runtime prerequisites without a model call.
 
 ## The claim this repository has to earn
 
@@ -155,6 +161,38 @@ Extensions retain consumed counts and original scope/definition; absolute totals
 
 See [the coordinator contract](docs/automation-coordinator.md) and
 [ADR-0009](docs/adr/0009-local-agent-execution-boundary.md).
+
+## Local project dashboard
+
+Each project opens with a readable overview of **Needs you**, **Working now**, **Up next** and **Completed**. Tasks use human titles and explain the next action. Their workspace separates **Overview**, **Activity** and **Changes & verification**, with original attempts under History. See [reading project progress](docs/readable-board.md).
+
+Start with **Recommended next step**. Each task explains what happened, whether you or the factory acts next, and where to continue. Accepted results offer **Choose next task**; local acceptance is recorded separately from commit and release, which are not tracked by this factory.
+
+A local control room shows explicitly registered projects, a durable task backlog and pending reviews. **Add task** opens a [project conversation](docs/task-discussions.md): describe an idea, ask for suggestions or explore what could be built next. Each explicit message requests a bounded read-only reply. Apply/edit a draft and **Save task** without starting delivery, or use **Write task myself** for direct entry. **Plan task** uses a reviewed project check profile and starts the existing coordinator, retaining its exact scope/candidate/extension approvals. The New project wizard starts supported projects and their first feature; CLI work creation remains available.
+
+```sh
+.venv/bin/python bin/delivery dashboard \
+  --project 'Project A=/path/to/project-a' \
+  --project 'Project B=/path/to/project-b' --port 8765
+```
+
+Open the launch URL printed in the terminal. The server binds only to 127.0.0.1 and uses a per-launch capability; the page removes its fragment from the address. It exposes curated summaries rather than private raw logs. Actions run through one bounded background worker, and restarting never replays work.
+
+Plan task opens a live activity pane with observed stages, commands, bounded output and coordinator events. It follows planning through human approvals, engineering, checks and QA; saved activity remains available after refresh. See [activity verification](docs/run-activity-qa.md).
+
+Configured verification blockers offer **Run verification**, guided **Check this step**/cancel controls, and **Continue to QA** after candidate-bound evidence passes. The native port-filter check uses a freshly built app, owned loopback fixtures and window capture/OCR; native interactions are guided when automated input is unavailable. The same attempt can be controlled from the CLI/chat. See [host verification](docs/host-verification.md).
+
+See [usage and boundaries](docs/local-dashboard.md), [task planning](docs/project-backlog.md), [dashboard verification](docs/local-dashboard-qa.md) and the [accepted second-product pilot](docs/family-calendar-reuse-pilot.md).
+
+## New project from the browser
+
+Configure an existing workspace, then use **New project** to save an idea, review exact local setup and authorize the starter. The factory registers the project and plans its first feature; existing scope/check/QA/candidate decisions continue in the same interface.
+
+```sh
+.venv/bin/python bin/delivery dashboard --workspace '/path/to/projects' --port 8765
+```
+
+The first starter is a dependency-free Python web app with an automatically protected, frozen compile/unit/HTTP-smoke recipe. Saved ideas, setup progress and registered projects survive restart; startup does not replay work. Existing destinations are never overwritten. See [the flow and configuration](docs/project-intake.md) and [verification/live-pilot status](docs/project-intake-qa.md).
 
 ## Running the lifecycle: `delivery run`
 

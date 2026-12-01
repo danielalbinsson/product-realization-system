@@ -346,8 +346,75 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 def cmd_work(args: argparse.Namespace) -> int:
     from adapters.codex.executor import CodexExecutor
+    from delivery.execution.settings import load_settings
     from delivery.work_cli import handle_work
-    return handle_work(args, CodexExecutor())
+    from delivery.work import WorkError
+    try:
+        settings = load_settings(getattr(args, 'execution_config', None))
+    except (WorkError, OSError, ValueError):
+        print('work: execution settings are invalid or unavailable. Check the operator-selected file.', file=sys.stderr)
+        return 3
+    return handle_work(args, CodexExecutor(settings=settings))
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    import json
+    from adapters.codex.executor import CodexExecutor
+    from delivery.execution.settings import load_settings
+    from delivery.onboarding import doctor
+    from delivery.work import WorkError
+    try:
+        settings = load_settings(args.execution_config)
+        report = doctor(settings, args.workspace, args.check_sandbox, port=args.port,
+                        check_executor=CodexExecutor(settings=settings) if args.check_sandbox else None)
+    except (WorkError, OSError, ValueError):
+        print('doctor: execution settings or workspace are invalid or unavailable.', file=sys.stderr)
+        return 3
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print('Delivery readiness: ' + report['status'])
+        for check in report['checks']:
+            print(f"  {check['status']}: {check['label']} — {check['message']}")
+            if check.get('remediation'):
+                print('    ' + check['remediation'])
+        print('No model was called. Provider/model compatibility requires a separate explicit trial.')
+    return 0 if report['ready'] else 2
+
+
+def cmd_dashboard(args: argparse.Namespace) -> int:
+    from adapters.codex.executor import CodexExecutor
+    from delivery.execution.settings import load_settings
+    from delivery.dashboard import DashboardServer, parse_projects
+    from delivery.project_setup import FactoryStore
+    from delivery.work import WorkError, git
+    try:
+        settings = load_settings(getattr(args, 'execution_config', None))
+        state_dir = args.state_dir or Path(git(CORE_ROOT, "rev-parse", "--path-format=absolute", "--git-dir")) / "control-room"
+        factory_store = FactoryStore(state_dir, workspace=args.workspace)
+        server = DashboardServer(parse_projects(args.project), port=args.port,
+                                 executor_factory=lambda target: CodexExecutor(settings=settings), factory_store=factory_store,
+                                 execution_info=settings.public_view())
+    except (WorkError, OSError, ValueError) as exc:
+        print(f"dashboard: refused — {exc}", file=sys.stderr)
+        return 3
+    print("Local delivery dashboard. Open this per-launch link in your browser:", flush=True)
+    print(server.launch_url, flush=True)
+    print("Keep the launch link private. Ctrl-C closes the server; running coordinator work finishes first.", flush=True)
+    if getattr(args, 'open_browser', False):
+        import webbrowser
+        try:
+            if not webbrowser.open(server.launch_url):
+                print('The browser did not open automatically. Open the launch link above.', flush=True)
+        except Exception:
+            print('The browser did not open automatically. Open the launch link above.', flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -447,6 +514,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="skip rendering the process ledger at the end of this command (default: render it)",
     )
     p_run.set_defaults(func=cmd_run)
+
+    p_dashboard = sub.add_parser("dashboard", help="local browser control room for explicitly registered projects")
+    p_dashboard.add_argument("--project", action="append", default=[], metavar="LABEL=/ABSOLUTE/ROOT",
+                             help="register an existing project Git root (repeatable); no automatic discovery")
+    p_dashboard.add_argument("--port", type=int, default=8765, help="127.0.0.1 listener port (default: 8765; 0 selects a free port)")
+    p_dashboard.add_argument("--workspace", type=Path, help="existing operator-approved root for new project folders")
+    p_dashboard.add_argument("--state-dir", type=Path, help="protected durable registry/intake state (default: core Git metadata)")
+    p_dashboard.add_argument('--execution-config', type=Path, help='operator-selected AI settings JSON; default: existing Codex login')
+    p_dashboard.add_argument('--open', dest='open_browser', action='store_true', help='open this launch session in the browser')
+    p_dashboard.set_defaults(func=cmd_dashboard)
+
+    p_doctor = sub.add_parser('doctor', help='check local alpha prerequisites without a model call')
+    p_doctor.add_argument('--workspace', type=Path, help='existing directory for new projects')
+    p_doctor.add_argument('--execution-config', type=Path, help='operator-selected AI settings JSON')
+    p_doctor.add_argument('--port', type=int, default=8765, help='check dashboard port; 0 selects a free port')
+    p_doctor.add_argument('--check-sandbox', action='store_true', help='run an owned local, model-free sandbox probe')
+    p_doctor.add_argument('--json', action='store_true', help='print a machine-readable readiness report')
+    p_doctor.set_defaults(func=cmd_doctor)
 
     from delivery.work_cli import register_work_parser
     register_work_parser(sub, cmd_work)

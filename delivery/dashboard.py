@@ -1,0 +1,794 @@
+"""Loopback control room over the existing coordinator; no new workflow authority."""
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+import hmac
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import secrets
+import stat
+import threading
+from typing import Callable
+from urllib.parse import urlsplit
+
+from delivery.execution.port import ExecutionPort
+from delivery.work import Coordinator, RUN_ID, WorkError, git, now, target_root
+from delivery.project_setup import FactoryStore, LIMITS
+from delivery.project_tasks import TaskStore
+from delivery.task_discussions import DiscussionStore
+from delivery.host_verification import HostVerification
+from delivery.run_activity import project_activity
+from delivery.project_overview import present_run, present_task, project_groups, run_title, verification, run_guidance
+
+ASSETS = Path(__file__).with_name("dashboard_assets")
+MAX_BODY = 16_384
+MAX_STATE = 8 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class Project:
+    id: str
+    label: str
+    target: Path
+
+
+def parse_projects(values: list[str]) -> dict[str, Path]:
+    projects = {}
+    for value in values:
+        label, separator, location = value.partition("=")
+        if not separator or not label.strip() or len(label) > 80 or label in projects:
+            raise WorkError("Each --project must be a unique label=/absolute/repository/root.")
+        path = Path(location).expanduser()
+        if not path.is_absolute():
+            raise WorkError("Registered project paths must be absolute repository roots.")
+        projects[label] = target_root(path)
+    return projects
+
+
+class Dashboard:
+    def __init__(self, projects: dict[str, Path], executor_factory: Callable[[Path], ExecutionPort] | None = None,
+                 factory_store: FactoryStore | None = None, execution_info: dict | None = None):
+        if len(projects) > 32:
+            raise WorkError("Register at most 32 projects in one local dashboard.")
+        self.projects = {}
+        roots = set()
+        for index, (label, path) in enumerate(projects.items(), 1):
+            if not isinstance(label, str) or not label.strip() or len(label) > 80:
+                raise WorkError("Project labels must contain 1–80 characters.")
+            target = target_root(Path(path))
+            if target in roots:
+                raise WorkError("Register each repository once.")
+            roots.add(target)
+            project = Project(f"project-{index}", label, target)
+            self.projects[project.id] = project
+        self.executor_factory = executor_factory
+        self.execution_info = dict(execution_info) if execution_info else None
+        self.factory_store = factory_store
+        if factory_store is not None:
+            factory_store.register_projects(projects)
+            self._reload_projects()
+        self._lock = threading.Lock()
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="delivery-dashboard")
+        self._future = None
+        self._job = None
+
+    def close(self):
+        # Running work is not replayed or killed by the web layer. Normal close
+        # waits for it; a forcibly stopped process retains the core's inflight state.
+        self._pool.shutdown(wait=True, cancel_futures=True)
+
+    def project(self, project_id: str) -> Project:
+        self._reload_projects()
+        try:
+            return self.projects[project_id]
+        except KeyError:
+            raise WorkError("Unknown registered project.") from None
+
+    def coordinator(self, project_id: str, run_id: str, *, execute: bool = False) -> Coordinator:
+        project = self.project(project_id)
+        if not RUN_ID.fullmatch(run_id):
+            raise WorkError("Invalid work ID.")
+        executor = self.executor_factory(project.target) if execute and self.executor_factory else None
+        coordinator = Coordinator(project.target, run_id, executor)
+        # The coordinator validates identity/authority. Before its normal JSON
+        # loader, also refuse unsafe metadata and bound web read size.
+        for path in (coordinator.root, coordinator.directory):
+            if path.exists() and (path.is_symlink() or not path.is_dir()):
+                raise WorkError("Unsafe work metadata is unavailable.")
+        for filename, maximum in (("state.json", MAX_STATE), ("scope.json", 1024 * 1024),
+                                  ("scope.md", 1024 * 1024), ("brief.md", 1024 * 1024), ("plan.md", 1024 * 1024)):
+            path = coordinator.directory / filename
+            if path.exists() or path.is_symlink():
+                info = path.lstat()
+                if not stat.S_ISREG(info.st_mode) or info.st_size > maximum:
+                    raise WorkError("Unsafe or oversized work metadata is unavailable.")
+        return coordinator
+
+    @staticmethod
+    def allowed_actions(state: dict) -> list[str]:
+        if state.get("inflight") or state["status"] in {"interrupted", "running", "accepted"}:
+            return []
+        if state["status"] == "awaiting_scope":
+            return ["approve"]
+        if state["status"] == "awaiting_acceptance":
+            return ["accept"]
+        if state["status"] == "ready":
+            return ["resume"]
+        if state["status"] == "blocked":
+            if state.get("blocked_kind") == "prerequisite":
+                return ["resume"]
+            if state.get("blocked_kind") == "limit" and state.get("limit_pending"):
+                records = state.get("extensions", [])
+                return ["approve-extension"] if records and records[-1]["approval"] is None else ["extend"]
+        return []
+
+    def project_list(self) -> list[dict]:
+        self._reload_projects()
+        return [{"id": p.id, "label": p.label, "path": str(p.target)} for p in self.projects.values()]
+
+    def _reload_projects(self) -> None:
+        if self.factory_store is not None:
+            self.projects = {item["id"]: Project(item["id"], item["label"], Path(item["target"]))
+                             for item in self.factory_store.projects()}
+
+    def factory_configuration(self) -> dict:
+        if self.factory_store is not None:
+            result = self.factory_store.configuration()
+        else:
+            result = {"enabled": False, "workspace": None,
+                      "starter": {"id": "local-web-v1", "name": "Local web app",
+                                  "description": "Configure a workspace to create projects."}, "defaults": LIMITS.copy()}
+        if self.execution_info:
+            result['execution'] = self.execution_info.copy()
+        return result
+
+    def _factory(self) -> FactoryStore:
+        if self.factory_store is None:
+            raise WorkError("Project setup is not configured. Start the dashboard with --workspace.")
+        return self.factory_store
+
+    def intake_action(self, intake_id: str, body: dict) -> tuple[int, dict]:
+        action = body.get("action")
+        expected = {"save": {"action", "fields"}, "review": {"action"},
+                    "approve": {"action", "setup_hash", "actor"}, "retry": {"action", "setup_hash", "actor"}}
+        if action not in expected or set(body) != expected[action]:
+            raise WorkError("Unknown setup action or unsupported fields.")
+        store = self._factory()
+        if action == "save":
+            return 200, {"intake": store.save(body["fields"], intake_id)}
+        if action == "review":
+            return 200, {"intake": store.review(intake_id)}
+        if not isinstance(body["setup_hash"], str) or not isinstance(body["actor"], str):
+            raise WorkError("Setup decisions require an exact hash and an actor.")
+        if self.executor_factory is None:
+            raise WorkError("No execution adapter is configured for project planning.")
+        with self._lock:
+            if self._future is not None and not self._future.done():
+                raise WorkError("Another dashboard action is still running. Wait for it to finish.")
+            decision = store.approve if action == "approve" else store.retry
+            intake = decision(intake_id, body["setup_hash"], body["actor"])
+            self._job = {"id": secrets.token_hex(8), "intake_id": intake_id,
+                         "project_id": intake["project_id"], "run_id": intake["run_id"], "action": "setup",
+                         "status": "running", "started_at": now(), "error": None}
+            job = self._job.copy()
+            self._future = self._pool.submit(self._perform_intake, intake_id, job["id"])
+            return 202, {"job": job}
+
+    def _perform_intake(self, intake_id: str, job_id: str) -> None:
+        error = None
+        intake = {"project_id": None, "run_id": None}
+        try:
+            intake = self._factory().perform(intake_id, self.executor_factory)
+        except (WorkError, OSError, ValueError, TypeError) as exc:
+            error = str(exc) if isinstance(exc, WorkError) else "Project setup stopped. Inspect its saved progress before retrying."
+        except Exception:
+            error = "Project setup stopped unexpectedly. Inspect its saved progress; execution is not replayed automatically."
+        if error:
+            try:
+                intake = self._factory().get(intake_id)
+            except (WorkError, OSError, ValueError, TypeError):
+                pass
+        with self._lock:
+            if self._job and self._job["id"] == job_id:
+                self._job.update(status="failed" if error else "completed", error=error, finished_at=now(),
+                                 project_id=intake["project_id"], run_id=intake["run_id"])
+
+    def task_store(self, project_id: str) -> TaskStore:
+        project = self.project(project_id)
+        return TaskStore(project.target, lambda run_id: self.coordinator(project_id, run_id), self.factory_store,
+                         active_run=lambda run_id: bool(self._job and self._job.get("project_id") == project_id
+                                                        and self._job.get("run_id") == run_id
+                                                        and self._future and not self._future.done()))
+
+    def discussion_store(self, project_id: str) -> DiscussionStore:
+        return DiscussionStore(self.project(project_id).target)
+
+    def _discussion_active(self, project_id: str, discussion_id: str) -> bool:
+        return bool(self._job and self._job.get('project_id') == project_id
+                    and self._job.get('discussion_id') == discussion_id
+                    and self._future and not self._future.done())
+
+    def discussions(self, project_id: str) -> dict:
+        store = self.discussion_store(project_id)
+        values = store.list()
+        for index, value in enumerate(values):
+            if self._discussion_active(project_id, value['id']):
+                values[index] = store.get(value['id'], active=True)
+        return {'discussions': values, 'available': self.executor_factory is not None}
+
+    def discussion(self, project_id: str, discussion_id: str) -> dict:
+        return self.discussion_store(project_id).get(discussion_id, active=self._discussion_active(project_id, discussion_id))
+
+    def discussion_context(self, project_id: str) -> dict:
+        project = self.project(project_id)
+        board = self.tasks(project_id)
+        items = [item for group in board['overview']['groups'] for item in group['items'] if item['kind'] != 'profile']
+        profile = board['profile'] or {}
+        context = {'project': project.label, 'captured_at': now(),
+                'sources': ['Saved task descriptions and priorities', 'Recorded coordinator status and verification summaries',
+                            'Engineer/QA-reported outcomes (claims, not source inspection)', 'Check-profile readiness'],
+                'limitations': ['Source files are not inspected for this conversation.',
+                                'Recorded acceptance is local; commit and release are not tracked.',
+                                'Saved context can be incomplete. Label proposed work and assumptions explicitly.'],
+                'profile': {'approved': bool(profile.get('approval')), 'fresh': bool(profile.get('fresh'))},
+                'tasks': [], 'recorded_work': [], 'truncated': False}
+        candidates = {'tasks': [{'title': task['fields']['title'], 'problem': task['fields']['problem'][:1200],
+                                 'desired_outcome': task['fields']['outcome'][:1200], 'priority': task['fields']['priority']}
+                                for task in board['tasks'][:24]],
+                      'recorded_work': [{key: item.get(key) for key in ('title', 'status_label', 'summary', 'summary_source',
+                                                                     'current_activity', 'verification_summary')}
+                                        for item in items[:24]]}
+        for key, values in candidates.items():
+            for value in values:
+                if len(json.dumps(context[key] + [value], ensure_ascii=False).encode()) > 14_000:
+                    break
+                context[key].append(value)
+        context['truncated'] = len(context['tasks']) < len(board['tasks']) or len(context['recorded_work']) < len(items)
+        return context
+
+    def discussion_action(self, project_id: str, discussion_id: str, body: dict) -> tuple[int, dict]:
+        store = self.discussion_store(project_id)
+        if body.get('action') == 'save-task' and set(body) == {'action', 'revision', 'fields'}:
+            task = store.save_task(discussion_id, body['revision'], body['fields'])
+            return 200, {'task': self.task(project_id, task['id']), 'discussion': self.discussion(project_id, discussion_id)}
+        if body.get('action') != 'send' or set(body) not in ({'action', 'revision', 'message'}, {'action', 'revision', 'message', 'draft'}):
+            raise WorkError('Unknown conversation action or unsupported fields.')
+        if self.executor_factory is None:
+            raise WorkError('No execution adapter is configured for conversations. Manual task entry remains available.')
+        with self._lock:
+            if self._future is not None and not self._future.done():
+                raise WorkError('Another dashboard action is still running. Your message has not been sent.')
+            context = self.discussion_context(project_id)
+            if 'draft' in body:
+                draft = body['draft']
+                if not isinstance(draft, dict) or set(draft) != {'title', 'problem', 'outcome', 'priority'}:
+                    raise WorkError('Supply only the editable task draft fields.')
+                for key, maximum in [('title', 120), ('problem', 4000), ('outcome', 4000)]:
+                    if not isinstance(draft[key], str) or len(draft[key]) > maximum or '\0' in draft[key]:
+                        raise WorkError('The editable task draft is invalid or too long.')
+                if draft['priority'] not in ('high', 'normal', 'low'):
+                    raise WorkError('Choose a valid draft priority.')
+                context['editable_draft'] = draft
+                context['editable_draft_note'] = 'Operator-edited proposal, not a saved task or approved scope.'
+                while len(json.dumps(context, ensure_ascii=False).encode()) > 38_000 and (context['tasks'] or context['recorded_work']):
+                    key = max(('tasks', 'recorded_work'), key=lambda name: len(json.dumps(context[name], ensure_ascii=False).encode()))
+                    context[key].pop()
+                    context['truncated'] = True
+            discussion = store.reserve(discussion_id, body['revision'], body['message'], context)
+            self._job = {'id': secrets.token_hex(8), 'project_id': project_id, 'discussion_id': discussion_id,
+                         'action': 'discuss-task', 'status': 'running', 'started_at': now(), 'error': None}
+            job = self._job.copy()
+            self._future = self._pool.submit(self._perform_discussion, store, discussion_id, job['id'])
+            return 202, {'job': job, 'discussion': discussion}
+
+    def _perform_discussion(self, store: DiscussionStore, discussion_id: str, job_id: str) -> None:
+        error = None
+        try:
+            value = store.perform(discussion_id, self.executor_factory(store.target))
+            if value.get('status') != 'ready':
+                error = value.get('error') or 'The conversation reply did not finish. Your message is saved.'
+        except Exception:
+            error = 'The conversation stopped. Reopen its saved messages; it will not restart automatically.'
+        with self._lock:
+            if self._job and self._job['id'] == job_id:
+                self._job.update(status='failed' if error else 'completed', error=error, finished_at=now())
+
+    def tasks(self, project_id: str) -> dict:
+        store = self.task_store(project_id)
+        tasks = store.list()
+        runs = self.runs(project_id, linked_tasks={run_id: task for task in tasks for run_id in task['run_ids']})
+        by_id = {run['id']: run for run in runs}
+        for task in tasks:
+            self._present_task(task, by_id.get(task['canonical_run_id']))
+        grouped = {run_id for task in tasks for run_id in task["run_ids"]}
+        unlinked = [run for run in runs if run['id'] not in grouped]
+        profile = store.profile()
+        return {"tasks": tasks, "unlinked_runs": unlinked, "profile": profile,
+                "overview": project_groups(tasks, unlinked, profile)}
+
+    @staticmethod
+    def _present_task(task: dict, run: dict | None) -> dict:
+        task['presentation'] = present_task(task, run if run and run.get('presentation') else None)
+        task.update(section=task['presentation']['section'], reason=task['presentation']['current_activity'],
+                    next_action=task['presentation']['next_action'])
+        return task
+
+    def task(self, project_id: str, task_id: str) -> dict:
+        task = self.task_store(project_id).get(task_id)
+        run = None
+        if task['canonical_run_id']:
+            try:
+                run = self.detail(project_id, task['canonical_run_id'], summary=True,
+                                  linked_tasks={task['canonical_run_id']: task})
+            except (WorkError, OSError, ValueError, TypeError, KeyError):
+                pass
+        return self._present_task(task, run)
+
+    def profile_action(self, project_id: str, body: dict) -> dict:
+        store = self.task_store(project_id)
+        if set(body) == {"action", "run_id"} and body["action"] == "propose":
+            return {"profile": store.propose_profile(body["run_id"])}
+        if set(body) == {"action", "profile_hash", "actor"} and body["action"] == "approve":
+            return {"profile": store.approve_profile(body["profile_hash"], body["actor"])}
+        raise WorkError("Unknown profile action or unsupported fields.")
+
+    def task_action(self, project_id: str, task_id: str, body: dict) -> tuple[int, dict]:
+        store = self.task_store(project_id)
+        action = body.get("action")
+        expected = {"save": {"action", "revision", "fields"},
+                    "link-history": {"action", "revision", "run_ids", "canonical_run_id"},
+                    "plan": {"action", "revision", "profile_hash"}}
+        if action not in expected or set(body) != expected[action]:
+            raise WorkError("Unknown task action or unsupported fields.")
+        if action == "save":
+            return 200, {"task": store.save(body["fields"], task_id, body["revision"])}
+        if action == "link-history":
+            return 200, {"task": store.link_history(task_id, body["revision"], body["run_ids"], body["canonical_run_id"])}
+        if self.executor_factory is None:
+            raise WorkError("No execution adapter is configured for task planning.")
+        with self._lock:
+            if self._future is not None and not self._future.done():
+                raise WorkError("Another dashboard action is still running. Wait for it to finish.")
+            task = store.reserve_plan(task_id, body["revision"], body["profile_hash"])
+            self._job = {"id": secrets.token_hex(8), "project_id": project_id, "task_id": task_id,
+                         "run_id": task["run_id"], "action": "plan-task", "status": "running",
+                         "started_at": now(), "error": None}
+            job = self._job.copy()
+            self._future = self._pool.submit(self._perform_task, store, task_id, job["id"])
+            return 202, {"job": job}
+
+    def _perform_task(self, store: TaskStore, task_id: str, job_id: str) -> None:
+        error = None
+        try:
+            store.perform_plan(task_id, self.executor_factory)
+        except (WorkError, OSError, ValueError, TypeError) as exc:
+            error = str(exc) if isinstance(exc, WorkError) else "Task planning stopped. Inspect its saved state."
+        except Exception:
+            error = "Task planning stopped unexpectedly. Inspect saved state; work is not replayed."
+        with self._lock:
+            if self._job and self._job["id"] == job_id:
+                self._job.update(status="failed" if error else "completed", error=error, finished_at=now())
+
+    def runs(self, project_id: str, *, linked_tasks: dict | None = None) -> list[dict]:
+        project = self.project(project_id)
+        if linked_tasks is None:
+            linked_tasks = {run_id: task for task in self.task_store(project_id)._values() for run_id in task['run_ids']}
+        root = Path(git(project.target, "rev-parse", "--path-format=absolute", "--git-dir")) / "delivery-work"
+        if root.is_symlink() or (root.exists() and not root.is_dir()):
+            raise WorkError("Unsafe work metadata is unavailable.")
+        if not root.exists():
+            return []
+        result = []
+        for directory in sorted(root.iterdir(), reverse=True):
+            if not RUN_ID.fullmatch(directory.name):
+                continue
+            if directory.is_symlink() or not directory.is_dir():
+                result.append({"id": directory.name, "status": "unavailable", "phase": "unknown", "reason": "Unsafe work metadata is unavailable.", "actions": []})
+                continue
+            try:
+                result.append(self.detail(project_id, directory.name, summary=True, linked_tasks=linked_tasks))
+            except (WorkError, OSError, ValueError, TypeError, KeyError):
+                result.append({"id": directory.name, "status": "unavailable", "phase": "unknown", "reason": "Saved work could not be read safely. Inspect it with the CLI.", "actions": []})
+        for item in result:
+            if 'presentation' not in item:
+                item['title'] = item['id']
+                item['presentation'] = present_run(dict(item, run_id=item['id']))
+        return result
+
+    @staticmethod
+    def current_summary(state: dict) -> str:
+        """Describe the current handoff, never reuse a planning claim as completion."""
+        proposal = state.get("proposal") or {}
+        status = state["status"]
+        if status == "awaiting_scope" or state["phase"] == "lead":
+            return proposal.get("summary") or "Scope planning is in progress."
+        roles = ("qa", "engineer") if status in {"accepted", "awaiting_acceptance"} or state["phase"] == "qa" else ("engineer", "qa")
+        for role in roles:
+            report = state.get("reports", {}).get(role) or {}
+            text = report.get("summary")
+            if isinstance(text, str) and text.strip():
+                return text
+        if status == "accepted":
+            return "Human acceptance is recorded for this candidate."
+        if status == "awaiting_acceptance":
+            return "This candidate is awaiting human acceptance."
+        return proposal.get("summary") or "Saved coordinator work"
+
+    def detail(self, project_id: str, run_id: str, *, summary: bool = False, linked_tasks: dict | None = None) -> dict:
+        coordinator = self.coordinator(project_id, run_id)
+        state = coordinator.load()
+        effective = coordinator.effective_limits(state)
+        actions = self.allowed_actions(state)
+        proposal = state.get("proposal") or {}
+        if linked_tasks is None:
+            linked_tasks = {key: task for task in self.task_store(project_id)._values() for key in task['run_ids']}
+        linked_task = linked_tasks.get(run_id)
+        job_active = bool(self._job and self._job.get('project_id') == project_id and self._job.get('run_id') == run_id
+                          and self._future and not self._future.done())
+        verification_active = bool(job_active and self._job.get("action") == "verify")
+        active = bool(job_active and not verification_active)
+        presentation = present_run(state, live=active, task=linked_task)
+        presentation.update(task_id=linked_task['id'] if linked_task else None,
+                            canonical_run_id=linked_task['canonical_run_id'] if linked_task else run_id,
+                            is_canonical=not linked_task or linked_task['canonical_run_id'] == run_id)
+        result = {"id": state["run_id"], "status": state["status"], "phase": state["phase"],
+                  "title": run_title(state, linked_task), "presentation": presentation,
+                  "reason": state.get("reason"), "blocked_kind": state.get("blocked_kind"),
+                  "updated_at": state.get("updated_at", state.get("created_at")),
+                  "summary": self.current_summary(state), "actions": actions,
+                  "budgets": {"original": {k: state["definition"][k] for k in ("max_invocations", "fix_limit")},
+                              "effective": effective, "consumed": {"max_invocations": len(state["attempts"]), "fix_limit": state["fix_rounds"]}},
+                  "approved_extensions": sum(item["approval"] is not None for item in state.get("extensions", []))}
+        host = HostVerification(coordinator, active=lambda: verification_active)
+        host_brief = host.view()
+        if host_brief.get("configured") and state["status"] == "blocked" and state.get("blocked_kind") == "prerequisite":
+            progress = host_brief.get("progress") or {}
+            if host_brief.get("status") == "running":
+                action_required = progress.get("status") == "action_required"
+                presentation.update(section="needs_decision" if action_required else "in_progress",
+                                    status_label="Verification needs your action" if action_required else "Verifying desktop behavior",
+                                    summary=progress.get("instructions") or progress.get("instruction") or "The host verifier is collecting evidence.",
+                                    current_activity=progress.get("label") or "Host verification is running.",
+                                    next_action="Follow verification", consequence="Follow the current verification step. No QA call is made until you continue after a passing result.")
+            elif host_brief.get("status") == "passed":
+                presentation.update(status_label="Verification evidence ready", next_action="Review verification",
+                                    current_activity="Host verification finished. Review the evidence before continuing to QA.",
+                                    consequence="Continue to QA uses the existing approved role budget; candidate acceptance remains separate.")
+            elif host_brief.get("status") in {"failed", "blocked", "cancelled", "interrupted", "unavailable"}:
+                presentation.update(status_label="Verification needs attention", next_action="Review verification",
+                                    summary=host_brief.get("permission_help") or host_brief.get("summary") or "Inspect the saved verification before continuing.",
+                                    current_activity="Verification has not produced a matching passing receipt.",
+                                    consequence="Read the missing step or permission. QA stays blocked until matching evidence passes.")
+            else:
+                presentation.update(status_label="Verification needed", next_action="Run verification",
+                                    current_activity="Run the reviewed host check to collect the missing verification evidence.",
+                                    consequence="Review the local verification checks and start evidence collection.")
+        presentation['guidance'] = run_guidance(state, presentation, live=active, host=host_brief,
+                                               actions=actions, job_active=job_active)
+        if summary:
+            return result
+        if state["status"] == "awaiting_scope":
+            coordinator._assert_proposal_artifacts(state)
+        pending = None
+        if state.get("extensions") and state["extensions"][-1]["approval"] is None:
+            record = state["extensions"][-1]
+            coordinator._assert_extension_artifacts(record)
+            item = record["proposal"]
+            pending = {key: item[key] for key in ("number", "candidate", "used", "current_limits", "proposed_limits", "reason", "blocked_reason", "next_action", "definition_digest", "checkpoint")}
+            pending["extension_hash"] = coordinator.extension_digest(state)
+        result["activity"] = project_activity(coordinator.directory, state, live=active)
+        result["verification_task"] = host_brief
+        if host_brief.get("status") == "running":
+            progress = host_brief.get("progress") or {}
+            result["activity"]["current"].update(label=progress.get("label") or "Host verification is running", status="waiting" if progress.get("status") == "action_required" else "running", live=True)
+            result["activity"]["notice"] = progress.get("instructions") or progress.get("instruction") or "Verification is collecting host evidence."
+            result["activity"]["current"].update(role="host_verification", started_at=result["verification_task"].get("started_at"))
+        elif result["verification_task"].get("configured") and state["status"] == "blocked" and state.get("blocked_kind") == "prerequisite":
+            check = result["verification_task"]
+            if check.get("can_continue") or check.get("can_run"):
+                result["activity"]["current"].update(label="Verification passed; continue to QA" if check.get("can_continue") else "Host verification needed", status="waiting", live=False, role="host_verification", started_at=None)
+                result["activity"]["notice"] = "Use Continue to QA above to request the next independent review." if check.get("can_continue") else "Use Run verification above. The factory will explain the exact native-app actions and record the observations."
+        result['verification'] = verification(state, active)
+        result.update(scope={"brief": proposal.get("brief", ""), "scope": proposal.get("scope", ""),
+                             "plan": proposal.get("implementation_plan", ""), "criteria": proposal.get("acceptance_criteria", []),
+                             "prerequisites": proposal.get("execution_prerequisites", []),
+                             "scope_hash": coordinator.scope_digest(state) if state["status"] == "awaiting_scope" else None},
+                      candidate=state["expected_fingerprint"],
+                      checks={"argv": state["definition"]["checks"], "network": state["definition"].get("check_network", "none"), "timeout_seconds": state["definition"]["timeout_seconds"]},
+                      handoff={"engineer": state.get("reports", {}).get("engineer", {}).get("summary"),
+                               "qa": state.get("reports", {}).get("qa", {}).get("summary"),
+                               "checks": [{key: check.get(key) for key in ("argv", "returncode", "candidate", "network_mode", "guest_started")} for check in state.get("check_results", [])]},
+                      extension=pending)
+        return result
+
+    def job(self) -> dict | None:
+        with self._lock:
+            return self._job.copy() if self._job else None
+
+    def submit(self, project_id: str, run_id: str, body: dict) -> dict:
+        if body.get("action") in {"verify", "verification-step", "continue-verified"}:
+            return self.submit_verification(project_id, run_id, body)
+        allowed_fields = {
+            "approve": {"action", "scope_hash", "actor"}, "accept": {"action", "candidate", "actor"},
+            "approve-extension": {"action", "extension_hash", "actor"},
+            "resume": {"action", "unblock_reason"}, "extend": {"action", "max_invocations", "fix_limit", "reason"}}
+        action = body.get("action")
+        if action not in allowed_fields or set(body) - allowed_fields[action]:
+            raise WorkError("Unknown action or unsupported action fields.")
+        required = allowed_fields[action] - ({"unblock_reason"} if action == "resume" else set())
+        if not required <= set(body):
+            raise WorkError("Required action fields are missing.")
+        for key, value in body.items():
+            if key in {"max_invocations", "fix_limit"}:
+                if type(value) is not int:
+                    raise WorkError("Extension limits must be whole numbers.")
+            elif not isinstance(value, str) or len(value.encode()) > 10_000 or (key != "unblock_reason" and not value.strip()):
+                raise WorkError("Action fields must be nonempty bounded strings.")
+        coordinator = self.coordinator(project_id, run_id, execute=True)
+        state = coordinator.load()
+        if action not in self.allowed_actions(state):
+            raise WorkError("That action is not available for the current saved state. Refresh and review it again.")
+        if action in {"approve", "resume"} and coordinator.executor is None:
+            raise WorkError("No execution adapter is configured for this dashboard.")
+        if action == "resume" and state.get("blocked_kind") == "prerequisite" and not body.get("unblock_reason", "").strip():
+            raise WorkError("Explain which prerequisite was resolved before resuming.")
+        if action == "resume" and state.get("blocked_kind") == "prerequisite" and HostVerification(coordinator).required:
+            raise WorkError("Use Run verification and Continue to QA for this configured prerequisite.")
+        with self._lock:
+            if self._future is not None and not self._future.done():
+                raise WorkError("Another dashboard action is still running. Wait for it to finish.")
+            self._job = {"id": secrets.token_hex(8), "project_id": project_id, "run_id": run_id,
+                         "action": action, "status": "running", "started_at": now(), "error": None}
+            job = self._job.copy()
+            self._future = self._pool.submit(self._perform, coordinator, body.copy(), job["id"])
+            return job
+
+    def submit_verification(self, project_id: str, run_id: str, body: dict) -> dict:
+        action = body.get("action")
+        fields = {"verify": {"action", "recipe_hash", "candidate", "actor"},
+                  "verification-step": {"action", "attempt_id", "step", "operation"},
+                  "continue-verified": {"action", "receipt_hash"}}
+        if set(body) != fields[action] or any(not isinstance(value, str) or len(value) > 4000 or
+                (not value.strip() and not (key == "step" and body.get("operation") == "cancel")) for key, value in body.items()):
+            raise WorkError("Verification action fields are missing or unsupported.")
+        coordinator = self.coordinator(project_id, run_id, execute=action == "continue-verified")
+        host = HostVerification(coordinator, active=lambda: bool(self._job and self._job.get("project_id") == project_id and self._job.get("run_id") == run_id and self._job.get("action") == "verify" and self._future and not self._future.done()))
+        with self._lock:
+            running = self._future is not None and not self._future.done()
+            if action == "verification-step":
+                if running and (not self._job or self._job.get("project_id") != project_id or self._job.get("run_id") != run_id or self._job.get("action") != "verify"):
+                    raise WorkError("Another dashboard action is running; its verification controls are separate.")
+                current = host.view()
+                if current.get("status") != "running" or current.get("attempt_id") != body["attempt_id"]:
+                    raise WorkError("No matching verification process is active.")
+                host.step(body["attempt_id"], body["step"], body["operation"])
+                return self._job.copy() if running else {"id": body["attempt_id"], "project_id": project_id, "run_id": run_id,
+                                                        "action": "verify", "status": "running", "started_at": current.get("started_at"),
+                                                        "error": None, "external": True}
+            if running:
+                raise WorkError("Another dashboard action is running. Wait for it to finish.")
+            if action == "verify":
+                host.reserve(body["recipe_hash"], body["candidate"], body["actor"])
+            else:
+                state = coordinator.load()
+                coordinator._assert_source(state)
+                host.receipt(state, body["receipt_hash"])
+                if coordinator.executor is None:
+                    raise WorkError("No execution adapter is configured for QA continuation.")
+            self._job = {"id": secrets.token_hex(8), "project_id": project_id, "run_id": run_id,
+                         "action": action, "status": "running", "started_at": now(), "error": None}
+            job = self._job.copy()
+            self._future = self._pool.submit(self._perform_verification, host, body.copy(), job["id"])
+            return job
+
+    def _perform_verification(self, host, body, job_id):
+        error = None
+        try:
+            if body["action"] == "verify":
+                result = host.perform()
+                if result.get("status") != "passed":
+                    error = result.get("error") or (result.get("report") or {}).get("summary") or "Verification requires attention. Read the recorded instructions."
+            else:
+                host.work.resume(verification_receipt=body["receipt_hash"])
+        except (WorkError, OSError, ValueError, TypeError, KeyError) as exc:
+            error = str(exc) if isinstance(exc, WorkError) else "Verification stopped. Inspect its saved evidence before retrying."
+        except Exception:
+            error = "Verification stopped unexpectedly; unfinished work is not replayed automatically."
+        with self._lock:
+            if self._job and self._job["id"] == job_id:
+                self._job.update(status="failed" if error else "completed", error=error, finished_at=now())
+
+    def _perform(self, coordinator: Coordinator, body: dict, job_id: str) -> None:
+        error = None
+        try:
+            action = body["action"]
+            if action == "approve":
+                coordinator.approve(body["scope_hash"], body["actor"])
+            elif action == "accept":
+                coordinator.accept(body["candidate"], body["actor"])
+            elif action == "approve-extension":
+                coordinator.approve_extension(body["extension_hash"], body["actor"])
+            elif action == "extend":
+                coordinator.extend(max_invocations=body["max_invocations"], fix_limit=body["fix_limit"], reason=body["reason"])
+            else:
+                coordinator.resume(body.get("unblock_reason"))
+        except (WorkError, OSError, ValueError, TypeError) as exc:
+            error = str(exc)
+        except Exception:
+            error = "The action could not finish. Inspect the saved coordinator state with the CLI."
+        with self._lock:
+            if self._job and self._job["id"] == job_id:
+                self._job.update(status="failed" if error else "completed", error=error, finished_at=now())
+
+
+class DashboardServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, projects: dict[str, Path], port: int = 8765,
+                 executor_factory: Callable[[Path], ExecutionPort] | None = None,
+                 factory_store: FactoryStore | None = None, execution_info: dict | None = None):
+        if type(port) is not int or not 0 <= port <= 65535:
+            raise WorkError("Dashboard port must be between 0 and 65535.")
+        self.dashboard = Dashboard(projects, executor_factory, factory_store, execution_info)
+        self.token = secrets.token_urlsafe(32)
+        try:
+            super().__init__(("127.0.0.1", port), DashboardHandler)
+        except BaseException:
+            self.dashboard.close()
+            raise
+        self.origin = f"http://127.0.0.1:{self.server_address[1]}"
+        self.launch_url = self.origin + "/#token=" + self.token
+
+    def server_close(self):
+        super().server_close()
+        self.dashboard.close()
+
+
+class DashboardHandler(BaseHTTPRequestHandler):
+    server: DashboardServer
+
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(5)
+
+    def log_message(self, format, *args):
+        # Never log request paths, fragment/session credentials or project data.
+        pass
+
+    def _reply(self, status: int, value, content_type: str = "application/json"):
+        data = json.dumps(value, ensure_ascii=False).encode() if content_type == "application/json" else value
+        self.send_response(status)
+        self.send_header("Content-Type", content_type + ("; charset=utf-8" if content_type.startswith("text/") or content_type == "application/json" else ""))
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _guard(self, *, api: bool, mutation: bool = False) -> bool:
+        host = self.headers.get_all("Host", [])
+        origin = self.headers.get_all("Origin", [])
+        if host != [self.server.origin.removeprefix("http://")] or (origin and origin != [self.server.origin]) or (mutation and origin != [self.server.origin]):
+            self._reply(403, {"error": "This dashboard only accepts its own local origin."})
+            return False
+        try:
+            parsed = urlsplit(self.path)
+        except ValueError:
+            self._reply(400, {"error": "Unsupported request URL."})
+            return False
+        if parsed.scheme or parsed.netloc or parsed.query or parsed.fragment:
+            self._reply(400, {"error": "Unsupported request URL."})
+            return False
+        if api:
+            tokens = self.headers.get_all("X-Delivery-Token", [])
+            try:
+                valid = len(tokens) == 1 and hmac.compare_digest(tokens[0], self.server.token)
+            except (TypeError, ValueError):
+                valid = False
+            if not valid:
+                self._reply(401, {"error": "Open the launch link printed by the dashboard command to connect this browser."})
+                return False
+        return True
+
+    def do_GET(self):
+        api = self.path.startswith("/api/")
+        if not self._guard(api=api):
+            return
+        assets = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
+                  "/discussions.js": ("discussions.js", "text/javascript"), "/style.css": ("style.css", "text/css")}
+        if self.path in assets:
+            filename, content_type = assets[self.path]
+            self._reply(200, (ASSETS / filename).read_bytes(), content_type)
+            return
+        try:
+            parts = self.path.split("/")
+            if self.path == "/api/projects":
+                result = {"projects": self.server.dashboard.project_list()}
+            elif self.path == "/api/factory":
+                result = self.server.dashboard.factory_configuration()
+            elif self.path == "/api/intakes":
+                store = self.server.dashboard.factory_store
+                result = {"intakes": store.list() if store else []}
+            elif len(parts) == 4 and parts[1:3] == ["api", "intakes"]:
+                result = {"intake": self.server.dashboard._factory().get(parts[3])}
+            elif self.path == "/api/job":
+                result = {"job": self.server.dashboard.job()}
+            elif len(parts) == 5 and parts[1:3] == ['api', 'projects'] and parts[4] == 'discussions':
+                result = self.server.dashboard.discussions(parts[3])
+            elif len(parts) == 6 and parts[1:3] == ['api', 'projects'] and parts[4] == 'discussions':
+                result = {'discussion': self.server.dashboard.discussion(parts[3], parts[5])}
+            elif len(parts) == 5 and parts[1:3] == ["api", "projects"] and parts[4] == "tasks":
+                result = self.server.dashboard.tasks(parts[3])
+            elif len(parts) == 6 and parts[1:3] == ["api", "projects"] and parts[4] == "tasks":
+                result = {"task": self.server.dashboard.task(parts[3], parts[5])}
+            elif len(parts) == 5 and parts[1:3] == ["api", "projects"] and parts[4] == "profile":
+                result = {"profile": self.server.dashboard.task_store(parts[3]).profile()}
+            elif len(parts) == 5 and parts[1:3] == ["api", "projects"] and parts[4] == "runs":
+                result = {"runs": self.server.dashboard.runs(parts[3])}
+            elif len(parts) == 6 and parts[1:3] == ["api", "projects"] and parts[4] == "runs":
+                result = {"run": self.server.dashboard.detail(parts[3], parts[5])}
+            else:
+                self._reply(404, {"error": "Unknown dashboard route."})
+                return
+            self._reply(200, result)
+        except (WorkError, OSError, ValueError, TypeError, KeyError):
+            self._reply(409, {"error": "This saved work is unavailable or changed. Inspect it with the CLI."})
+
+    def do_POST(self):
+        if not self._guard(api=True, mutation=True):
+            return
+        parts = self.path.split("/")
+        intake_route = self.path == "/api/intakes" or (len(parts) == 5 and parts[1:3] == ["api", "intakes"] and parts[4] == "actions")
+        task_route = (parts[1:3] == ["api", "projects"] and
+                      ((len(parts) == 5 and parts[4] == "tasks") or
+                       (len(parts) == 7 and parts[4] == "tasks" and parts[6] == "actions") or
+                       (len(parts) == 6 and parts[4:] == ["profile", "actions"])))
+        discussion_route = (parts[1:3] == ['api', 'projects'] and
+                            ((len(parts) == 5 and parts[4] == 'discussions') or
+                             (len(parts) == 7 and parts[4] == 'discussions' and parts[6] == 'actions')))
+        if not intake_route and not task_route and not discussion_route and (len(parts) != 7 or parts[1:3] != ["api", "projects"] or parts[4] != "runs" or parts[6] != "actions"):
+            self._reply(404, {"error": "Unknown dashboard action route."})
+            return
+        try:
+            lengths = self.headers.get_all("Content-Length", [])
+            if len(lengths) != 1 or not lengths[0].isdigit() or self.headers.get("Transfer-Encoding") or self.headers.get_content_type() != "application/json":
+                raise WorkError("Send one bounded application/json body.")
+            length = int(lengths[0])
+            if not 0 < length <= (48 * 1024 if intake_route else 64 * 1024 if discussion_route else MAX_BODY):
+                raise WorkError("Action body is too large or empty.")
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            if not isinstance(body, dict):
+                raise WorkError("Action body must be a JSON object.")
+            if discussion_route:
+                if len(parts) == 5:
+                    if body:
+                        raise WorkError('Create a conversation with an empty object. Sending a message is a separate action.')
+                    self._reply(201, {'discussion': self.server.dashboard.discussion_store(parts[3]).create()})
+                else:
+                    status, result = self.server.dashboard.discussion_action(parts[3], parts[5], body)
+                    self._reply(status, result)
+            elif task_route:
+                if len(parts) == 5:
+                    self._reply(201, {"task": self.server.dashboard.task_store(parts[3]).save(body)})
+                elif parts[4] == "profile":
+                    self._reply(200, self.server.dashboard.profile_action(parts[3], body))
+                else:
+                    status, result = self.server.dashboard.task_action(parts[3], parts[5], body)
+                    self._reply(status, result)
+            elif self.path == "/api/intakes":
+                self._reply(201, {"intake": self.server.dashboard._factory().save(body)})
+            elif intake_route:
+                status, result = self.server.dashboard.intake_action(parts[3], body)
+                self._reply(status, result)
+            else:
+                job = self.server.dashboard.submit(parts[3], parts[5], body)
+                self._reply(202, {"job": job})
+        except (WorkError, OSError, ValueError, TypeError, KeyError) as exc:
+            self._reply(409, {"error": str(exc) if isinstance(exc, WorkError) else "Invalid dashboard action request."})
+
+    def do_OPTIONS(self):
+        self._reply(403, {"error": "Cross-origin dashboard access is disabled."})

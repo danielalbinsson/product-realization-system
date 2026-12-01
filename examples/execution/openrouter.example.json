@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "provider": "openrouter",
+  "model": "provider/model-id",
+  "api_key_env": "OPENROUTER_API_KEY"
+}

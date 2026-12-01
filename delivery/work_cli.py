@@ -12,13 +12,31 @@ from delivery.work import Coordinator, WorkError
 def register_work_parser(subparsers, handler):
     parser = subparsers.add_parser("work", help="real local lead/engineer/QA coordination with saved human gates")
     actions = parser.add_subparsers(dest="work_action", required=True)
-    for action in ("start", "status", "resume", "approve", "accept", "recover", "extend", "approve-extension"):
+    for action in ("start", "status", "resume", "approve", "accept", "recover", "extend", "approve-extension",
+                   "verify-register", "verify", "verification-status", "verification-step", "verification-recover", "continue-verified"):
         help_text = {"extend": "prepare a limit-only continuation review; executes nothing",
                      "approve-extension": "approve an exact extension; use resume to execute"}.get(action)
         command = actions.add_parser(action, help=help_text)
         command.add_argument("--target", required=True, help="separate product Git repository root")
         command.add_argument("--id", required=True, help="stable work ID")
+        command.add_argument('--execution-config', type=Path, help='operator-selected AI settings JSON; default: existing Codex login')
         command.set_defaults(func=handler)
+        if action == "verify-register":
+            command.add_argument("--recipe-file", type=Path, required=True)
+            command.add_argument("--actor", required=True)
+        elif action == "verify":
+            command.add_argument("--recipe-hash", required=True)
+            command.add_argument("--candidate", required=True)
+            command.add_argument("--actor", required=True)
+        elif action == "verification-step":
+            command.add_argument("--attempt-id", required=True)
+            command.add_argument("--step", required=True)
+            command.add_argument("--operation", choices=("capture", "next", "cancel"), required=True)
+        elif action == "verification-recover":
+            command.add_argument("--reason", required=True)
+            command.add_argument("--confirm-stopped", action="store_true")
+        elif action == "continue-verified":
+            command.add_argument("--receipt-hash", required=True)
         if action == "start":
             command.add_argument("--request-file", type=Path, required=True)
             command.add_argument("--check", action="append", required=True, metavar='JSON_ARGV',
@@ -54,6 +72,26 @@ def handle_work(args, executor: ExecutionPort | None) -> int:
     try:
         coordinator = Coordinator(Path(args.target), args.id, executor)
         action = args.work_action
+        if action in {"verify-register", "verify", "verification-status", "verification-step", "verification-recover", "continue-verified"}:
+            from delivery.host_verification import HostVerification
+            host = HostVerification(coordinator)
+            if action == "verify-register":
+                result = host.register(json.loads(args.recipe_file.read_text()), args.actor)
+            elif action == "verify":
+                host.reserve(args.recipe_hash, args.candidate, args.actor)
+                result = host.perform()
+            elif action == "verification-step":
+                result = host.step(args.attempt_id, args.step, args.operation)
+            elif action == "verification-recover":
+                result = host.recover(args.reason, args.confirm_stopped)
+            elif action == "continue-verified":
+                state = coordinator.resume(verification_receipt=args.receipt_hash)
+                print(f"work {coordinator.run_id}: {state['status']} ({state['phase']})")
+                return 2 if state["status"] == "awaiting_acceptance" else 1
+            else:
+                result = host.view()
+            print(json.dumps(result, indent=2, ensure_ascii=False))
+            return 0 if result.get("status") in {"passed", "continued"} else 2 if result.get("status") in {"review", "reserved", "running"} else 1
         if action == "start":
             checks = [json.loads(value) for value in args.check]
             state = coordinator.create(args.request_file.read_text(), checks, fix_limit=args.fix_limit,
