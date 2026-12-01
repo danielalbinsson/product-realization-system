@@ -4,6 +4,8 @@ The factory's Claude adapter uses bounded source snapshots and validated host-ap
 
 ## Setup
 
+For the complete clone-to-first-app walkthrough, start with the [colleague guide](tester-quickstart.md). This page explains the work-account runtime and its limits.
+
 The initial organization-compatible runtime targets macOS and the default native Claude login. Install Claude Code and sign in to your permitted work account with `claude auth login`. The factory does not sign in, create credentials or change organization settings for you.
 
 Select the existing login profile; no JSON file is needed:
@@ -14,12 +16,12 @@ Select the existing login profile; no JSON file is needed:
 
 To switch back to your existing OpenAI/Codex login, stop the idle dashboard and run `./start --ai codex`. The advanced Claude profile remains at `examples/execution/claude-login.example.json` if you want to inspect or customize it. [Connection guidance](tester-quickstart.md#switch-between-existing-cli-accounts) explains both routes.
 
-Codex CLI remains installed for the factory's protected compile/test/HTTP checks. Selecting Claude controls model execution; it does not change frozen project checks or their network permissions.
+Codex CLI must also be installed for the factory's protected compile/test/HTTP checks. Selecting Claude controls model execution; it does not change frozen project checks or their network permissions.
 
 Read **AI connection** in the dashboard. It shows the account category, runtime readiness and any action needed. If setup is blocked, the disclosure opens automatically. The displayed result is a startup snapshot. Refreshing the page never starts a model or retries setup; rerun doctor and restart after changing your environment. Every actual role validates its runtime again.
 
 ```sh
-bin/delivery doctor --execution-config examples/execution/claude-login.example.json --workspace /absolute/path/to/projects
+.venv/bin/python bin/delivery doctor --execution-config examples/execution/claude-login.example.json --workspace /absolute/path/to/projects --port 0
 ```
 
 A successful readiness check proves local authentication/runtime prerequisites, not that a model has completed a request. Live role and project evidence are recorded separately in the [real Team-account rehearsal](claude-organization-pilot.md).

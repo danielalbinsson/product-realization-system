@@ -12,6 +12,8 @@ A successful current receipt allows the normal QA continuation. On a genuine ass
 
 ## Select Claude Code
 
+For the existing native CLI login, use `./start --ai claude`; switch to an existing Codex login with `./start --ai codex` after stopping the idle dashboard. Common choices need no JSON file. The examples below are for custom model/provider profiles; the [colleague guide](tester-quickstart.md) walks through initial installation and sign-in.
+
 Codex CLI is still required for protected compile/test/HTTP checks. Claude Code can provide the model work for small text repositories. It receives a bounded source snapshot and returns structured reports plus proposed edits; built-in tools and MCP are disabled. The host validates every edit and applies them transactionally. This mode does not support arbitrary binary assets, large repositories or tool-driven shell work.
 
 Copy the [login example](../examples/execution/claude-login.example.json) or [OpenRouter example](../examples/execution/claude-openrouter.example.json) to an operator-owned file. A schema-version 1 execution config selects one profile:

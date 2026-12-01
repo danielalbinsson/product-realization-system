@@ -1,59 +1,195 @@
-# Build a first local app
+# Colleague guide: from clone to a working local app
 
-This is a local tester alpha for macOS. The supported first-project starter is a dependency-free Python web app. You review setup, scope and the finished candidate; acceptance does not commit or deploy it. Linux execution remains experimental and Windows is not supported by this Unix implementation.
+Follow this guide on macOS to build a first small Python web app with the factory. Choose either your existing Codex/OpenAI CLI login or your existing Claude Code login. No factory account or execution-config file is needed for either choice.
 
-Use the tester branch `feat/local-control-room`, as in the clone command below. See [release readiness](alpha-release-checklist.md) for the verified paths and remaining limits; this is an experimental alpha rather than a tagged stable release.
+This is the local tester alpha on branch `feat/local-control-room`. Completing this guide means a working, locally tested and accepted app; publishing or deployment is a separate step. The first-project wizard currently creates dependency-free Python web apps. Other languages and platforms do not inherit that verification.
 
-## First launch
+## 1. Install the prerequisites
 
-Install Git, Python **3.11+** and the [Codex CLI](https://github.com/openai/codex). A CLI with the tested protected-execution capabilities is required; the launcher checks them. The local verification used Codex 0.172.0 on macOS, not a guarantee about every older/newer version. Codex remains required as the protected check runner. Claude Code is an optional bounded text execution harness; see the account restrictions below.
+You need GitHub read access to this repository, Git, Python **3.11+**, and **Codex CLI**. Codex is required even when Claude does the AI work: it supplies the protected runtime for project checks. Install **Claude Code** as well if you will use your Claude account.
 
-With a supported existing Codex/ChatGPT account, sign in using `codex login` and confirm `codex login status`. API alternatives are below. The factory does not install Codex, obtain credentials or sign in for you.
+| Tool | Official installation instructions | Check in Terminal |
+| --- | --- | --- |
+| Git | [Git for macOS](https://git-scm.com/install/mac) | `git --version` |
+| Python 3.11+ | [Python for macOS](https://www.python.org/downloads/macos/) | `python3 --version` |
+| Codex CLI | [OpenAI Codex CLI](https://github.com/openai/codex#quickstart) | `codex --version` |
+| Claude Code, for the Claude route | [Claude Code setup](https://code.claude.com/docs/en/setup) | `claude --version` |
+
+If you already use Homebrew, the official CLI installation commands are:
+
+```sh
+brew install --cask codex
+```
+
+For the Claude route, also install:
+
+```sh
+brew install --cask claude-code
+```
+
+Use your company's approved installation method when applicable. Open a new terminal after installation if commands are not found. The factory launcher installs its own Python environment and browser toolkit later; it does not install or sign in to these AI CLIs for you.
+
+The development-machine verification used Codex 0.172.0 and Claude Code 2.1.316. Those observations are not a promise that every CLI version is compatible; the launcher checks the required runtime capabilities.
+
+## 2. Choose your AI connection and sign in
+
+A CLI login authenticates you. The factory's AI choice selects which CLI/provider to use. It does not create another login or store credentials in a JSON profile.
+
+### Codex with your OpenAI/ChatGPT account
+
+In Terminal, sign in with the account you intend to use:
+
+```sh
+codex login
+codex login status
+```
+
+Complete the browser sign-in. If the intended account is already signed in, checking its status is enough. Select the ChatGPT sign-in route when using your supported ChatGPT subscription; API-key usage is a different billing route. Your account or administrator must permit Codex access.
+
+Your factory launch command will be **`./start --ai codex`**.
+
+### Claude Code with your personal or work account
+
+Codex CLI must still be installed, but this route does not require a separate Codex model-account login for its protected checks. Sign in to Claude:
+
+```sh
+claude auth login
+claude auth status
+```
+
+Complete the sign-in with your permitted Claude account. The factory's current macOS path uses the default native Claude Keychain login. Team/Enterprise subscription type alone is not a rejection; company policy stays in force. A mandatory integration that cannot run within the factory's confined runtime may need administrator review. See [Claude work-account setup and limits](claude-organization.md).
+
+Your factory launch command will be **`./start --ai claude`**.
+
+Both routes use your existing CLI account and its usage allowance. Model work can consume that allowance; the factory's role-call limit is not a currency budget. For OpenAI API keys or OpenRouter instead, see [API keys and custom profiles](#api-keys-and-custom-profiles).
+
+## 3. Clone the factory
+
+In a terminal folder where you keep source repositories:
 
 ```sh
 git clone --branch feat/local-control-room https://github.com/noshitsherlock/product-realization-system.git
 cd product-realization-system
-./start
 ```
 
-The launcher creates this checkout's `.venv`, installs its two Python dependencies, creates `~/DeliveryProjects` if needed, runs readiness checks plus a disposable model-free sandbox probe, then opens the authenticated dashboard launch link. Keep the terminal open. The probe verifies local loopback binding and denied Git-metadata writes; it makes no model call. Initial dependency installation needs package-index access.
+Use a real Git clone: the factory stores local decisions in this checkout's Git metadata. If GitHub reports that the repository cannot be found, confirm your authorized account has access with the repository owner.
 
-To use your own existing workspace or another/free port:
+A fresh clone starts with your own empty project registry. The developer's Alpha Notes, NoShitSherlock, test apps, credentials and private run history are not bundled with it.
+
+## 4. Start the dashboard
+
+Run **one** command, according to the account you chose:
+
+| AI work uses | Command |
+| --- | --- |
+| Existing Codex/OpenAI CLI login | `./start --ai codex` |
+| Existing Claude Code login | `./start --ai claude` |
+
+With no AI option, `./start` defaults to the existing Codex login. You do not need to find or edit a JSON file for either named choice.
+
+First launch creates this checkout's `.venv`, installs the declared Python dependencies and managed Chromium browser, checks readiness, and opens the dashboard with its private per-launch link. Installation needs network access and browser download space. Setup and readiness make **no model call**. Keep the terminal running.
+
+In the dashboard, open **AI connection**. Confirm that it shows your intended route and inspect any setup remediation before requesting work. Claude's **setup checked** state means the account/runtime check passed; actual model results are recorded per run.
+
+### Where your work is saved
+
+By default, new projects go into `~/DeliveryProjects`, created if absent. Factory decisions and its registry stay locally under this clone's `.git/control-room`; each generated project's coordinator evidence stays under that project's `.git` directory. Credentials and private launch links are not shared by pushing factory source.
+
+To choose a different existing project folder, pass it on your first launch:
 
 ```sh
-./start --workspace "$HOME/MyProjects" --port 0
+./start --ai codex --workspace "$HOME/MyProjects"
 ```
 
-An explicit workspace must already exist and must be a canonical regular directory. Quote paths containing spaces. The launcher preserves an existing environment; if it is broken, inspect/move it aside explicitly. `DELIVERY_PYTHON` can name a particular installed Python 3.11+ interpreter. `./start --help` makes no setup changes.
+Replace `codex` with `claude` for that route. The explicit folder must already exist and be a canonical regular directory. Quote paths containing spaces. Keep the same workspace and any custom `--state-dir` option on later launches; changing a registered workspace is refused instead of silently pointing existing state somewhere else.
 
-## Choose your AI connection
+## 5. Create a small first project
 
-The factory uses the official CLI for model work. A profile chooses the CLI/provider and model; it does **not** create a separate factory login and never contains a credential value. Codex is an OpenAI tool. Its existing-login route is different from the separately billed OpenAI API-key route.
+Choose **New project**. A good first trial is the same kind of small counter used in the real work-account rehearsal:
+
+- **Name:** Tiny Counter.
+- **Problem:** I want a simple local counter for keeping track of repetitions.
+- **Users:** One person using a browser on their own computer.
+- **First feature:** Start at 0, provide Increment and Reset buttons, and return to 0 on reload. Support keyboard use and a 320px-wide screen. Keep it local, dependency-free and without accounts, persistence or external integrations.
+
+Choose **Save idea**, then **Review setup**. Read the proposed folder, files, frozen compile/unit/HTTP checks and finite limits. Enter your reviewer name and approve **Create project and plan first feature** when the setup is correct.
+
+That action creates a separate local project Git repository and asks the product lead for a proposal. It creates no project commit, remote or deployment. The first model call occurs during planning, after this explicit approval.
+
+## 6. Review the scope and follow the build
+
+Open the created project and its first feature. Read the exact scope, acceptance criteria, prerequisites, checks and limits. If they match your intent, enter your name and choose **Approve scope and run**.
+
+Use **Activity** to follow observed engineering, frozen checks and independent QA. **Overview** and **Recommended next step** explain who acts next. A saved idea, a proposal, a passing test and your acceptance are different states.
+
+A role call is one bounded AI execution by the product lead, engineer or QA. Saving a draft, refreshing the page and running frozen checks do not each spend a model call. A fix round sends requested corrections back through engineering and review.
+
+The factory does not silently increase role/fix limits. If a capacity review appears, inspect its exact cumulative totals and reason. Approval records that decision; resume is a separate action. A failed or interrupted attempt stays in history, and refreshing the page never replays it.
+
+## 7. Supply browser evidence when QA asks
+
+For the supported local Python web app, QA may stop because keyboard or layout behavior has not been observed. That is a request for evidence, not proof the app failed.
+
+1. Choose **Prepare browser check**. This explicitly spends one role call from the approved run limit.
+2. Review the proposed cases, candidate and local effects. Enter your reviewer name and choose **Run reviewed browser check**.
+3. Wait for the worker to finish. The trusted runner tests isolated app copies at desktop and 320px widths, records assertions/screenshots/layout/focus measurements, and stops its owned processes. It does not use your real saved app data or call a model during execution.
+4. After a matching passing result, choose **Continue to QA**. This spends the next approved QA role call.
+
+On an observed assertion failure, **Send failed check to QA** requests a bounded review/fix; failure is not passing evidence. If source changes, use **Review for this candidate** and run fresh checks. If no calls remain, review the explicit capacity request rather than assuming a retry is free. See [browser-check details](browser-self-service.md).
+
+Do not invent a prerequisite-resolution statement or accept missing evidence just to make the status change. Follow the specific next action shown for the saved run.
+
+## 8. Try the app and record acceptance
+
+A passing handoff shows the exact candidate, host checks, QA and limitations. Open the project folder shown by the dashboard and read the generated project's own README.
+
+For the dependency-free starter, in a **second terminal** inside that project folder, you can start a local preview with your installed Python 3.11+:
+
+```sh
+python3 app.py --port 0
+```
+
+It prints a JSON line such as `{"port": 54321}`. Open `http://127.0.0.1:54321/`, using the actual printed number. This is the generated app, separate from the factory dashboard. Test Increment, Reset, keyboard operation and reload. The requested counter intentionally resets to zero on reload.
+
+Stop that preview with Ctrl-C when finished. Acceptance does not leave a preview server running: the factory's verification servers are temporary and reaped after their checks.
+
+Back in the factory, review the exact handoff and choose **Record acceptance** when satisfied. This records your decision for that source candidate. It does not commit, push, merge, publish or deploy the app. A working local first version is the finish line for this guide; source publication and deployment need their own reviewed work.
+
+## 9. Add the next feature
+
+Return to the project's **Recommended next step** or work queue. Choose **Add task** to discuss an idea or ask what could be built next. You can also choose **Write task myself**.
+
+Apply/edit a draft and **Save task**. Saving does not start delivery. Review/adopt the project's check profile when prompted, then choose **Plan task**. The next feature goes through its own proposal, exact scope approval, checks, QA and candidate acceptance.
+
+## Restart, switch or update
 
 ### Switch between existing CLI accounts
 
-Wait for active work to finish, stop the current dashboard with Ctrl-C in the terminal running it, then start one of these from the repository root:
+Wait for active work to finish, then press Ctrl-C in the terminal running the dashboard. From the same factory checkout, run `./start --ai codex` or `./start --ai claude`, keeping any custom workspace/state options. Use the newly printed or automatically opened launch link. A running worker does not change just because you edit a profile file.
+
+Your saved projects and decisions remain in their local state; restart makes no model call and does not replay work. If an agent started the server in the background, have that agent stop its owned idle server. An arbitrary process occupying a port should not be killed to free it.
+
+### Update the factory source
+
+Stop the idle dashboard first. In a clean factory checkout on `feat/local-control-room`:
 
 ```sh
-./start --ai codex
-./start --ai claude
+git pull --ff-only origin feat/local-control-room
 ```
 
-Choose one command. With no AI option, `./start` defaults to the existing Codex CLI login. If you have not signed in, run `codex login` or `claude auth login` in your own terminal first, then rerun the launcher. The factory checks your selected setup and uses that existing account; it does not open a new login automatically or ask you to paste CLI credentials into the dashboard.
+Then rerun the same launch command. The launcher checks the existing environment and updates declared dependencies/browser tooling as needed. Keep this clone's local state and project folders in place; a second fresh clone has its own registry.
 
-The dashboard's **AI connection** shows the route in use. Changing connection requires a restart; the running worker does not change just because you edit a file. Keep the same `--workspace` and `--state-dir` options if you supplied custom ones previously. Saved projects, tasks and decisions remain in that state directory; startup does not replay them. If a dashboard was started by an agent in the background, have that agent stop its owned idle server before relaunching. Use `--port 0` only when you intentionally want a separate session.
+### API keys and custom profiles
 
-### API keys and advanced profiles
-
-For OpenAI API usage, make `OPENAI_API_KEY` available in your terminal through your usual credential manager, then run:
+For separately billed OpenAI API usage, make `OPENAI_API_KEY` available in your terminal through your usual credential manager, then run:
 
 ```sh
 ./start --ai openai-api
 ```
 
-This selects separately billed API usage, not your ChatGPT subscription. Never put the key in the command's profile file or paste it into chat.
+This uses API billing rather than a ChatGPT subscription. A key being present is not a live account/model compatibility test. The launcher does not automatically load `.env` files.
 
-No JSON file is needed for those three named choices. Their bundled files are under `examples/execution/`, relative to the repository containing `./start`:
+The named choices map to bundled files under `examples/execution/`, relative to the repository containing `./start`:
 
 | Named choice | Bundled profile |
 | --- | --- |
@@ -61,63 +197,44 @@ No JSON file is needed for those three named choices. Their bundled files are un
 | `--ai claude` | `examples/execution/claude-login.example.json` |
 | `--ai openai-api` | `examples/execution/openai-api.json` |
 
-The launcher prints the selected profile path without its contents. For a custom model or provider route, use `--execution-config /absolute/path/to/your-profile.json` instead of `--ai`. The two options cannot be combined. OpenRouter still requires an explicitly selected compatible model and its own key; see below.
+For a custom model or provider route, use `--execution-config /absolute/path/to/your-profile.json` instead of `--ai`. The two options cannot be combined. The launcher prints the selected file path without its contents. Profiles contain provider/model and **environment-variable names only**; credential values belong in the process environment.
 
-### Supported routes and evidence
+For OpenRouter, choose the [Codex Responses example](../examples/execution/openrouter.example.json) or [Claude Anthropic-compatible example](../examples/execution/claude-openrouter.example.json). Copy the chosen example to an operator-owned file outside the repository, replace `provider/model-id` with an available compatible model ID, and make `OPENROUTER_API_KEY` available to the launch terminal. The selected model/route must support the harness and strict structured output; availability in the model catalog alone is insufficient.
 
-| Profile | Authentication | Current evidence |
-| --- | --- | --- |
-| Codex login (default) | Your existing CLI login | Real feature deliveries, conversation calls and local sandbox checks observed on the development Mac |
-| OpenAI API | An explicitly named API-key environment variable | Configuration/subprocess isolation tested; a separate live account/model trial remains required |
-| OpenRouter with Codex | An explicitly named OpenRouter key and model ID | Responses routing configured and fixture-tested; live account/model/tool/schema compatibility remains unverified |
-| Claude Code login | Existing supported native macOS personal/work login | Whole-process confinement; consult [work-account evidence](claude-organization-qa.md) for actual account trials |
-| Claude Code with OpenRouter | Explicit OpenRouter key and model ID | Anthropic-compatible routing fixtures; live account/model trial remains required |
-
-OpenRouter is a model provider. Choose its Codex Responses route or Claude Code Anthropic-compatible route explicitly. Both retain Codex for protected checks. OpenRouter API usage is billed separately from ChatGPT/Claude subscriptions. See [Claude profile setup and limitations](browser-self-service.md#select-claude-code).
-
-The route follows the current [OpenRouter Codex configuration guide](https://openrouter.ai/docs/cookbook/coding-agents/codex-desktop) and its Responses API. This documentation describes supported configuration, not a live test of your selected account/model.
-
-For OpenAI API, make `OPENAI_API_KEY` available in the terminal environment using your normal credential-management method, then:
+For example, after preparing your own Claude/OpenRouter profile:
 
 ```sh
-./start --execution-config examples/execution/openai-api.json
+./start --execution-config "$HOME/.config/delivery/claude-openrouter.json"
 ```
 
-For OpenRouter, copy [the example](../examples/execution/openrouter.example.json) to an operator-owned file, replace `provider/model-id` with your chosen current model ID, and make `OPENROUTER_API_KEY` available in the terminal environment. Select a model/route supporting the Responses API, coding tools and strict structured output; not every available model necessarily qualifies.
+OpenRouter API usage is billed separately from ChatGPT/Claude subscriptions. OpenRouter and OpenAI API routes have configuration/fixture coverage, but still need live account/model trials. The verified native Codex and Claude paths are the recommended first walkthrough routes. Do not treat this guide as evidence that an untested OpenRouter model will complete the flow. See [provider evidence and limits](alpha-release-checklist.md) and [Claude work accounts](claude-organization.md).
+
+## Troubleshooting
+
+| What you see | Next action |
+| --- | --- |
+| `codex`, `claude` or Python not found | Finish the official installation, open a new terminal, and check its version. Codex is needed for checks even on the Claude route. |
+| Missing login or expired Claude authentication | Sign in/refresh through the selected official CLI, then rerun the launcher. Inspect the specific doctor message; the factory does not create credentials or use a refresh token for you. |
+| Claude account/runtime/admin issue | Read **AI connection** and [work-account requirements](claude-organization.md). A Team label is not itself a rejection; an incompatible mandatory company integration needs administrator review. |
+| Address already in use | Use the existing dashboard's valid launch session, or stop your owned idle server before switching. `--port 0` is for an intentionally separate session, not automatic cleanup. |
+| Launch session required or Connecting does not resolve | Open the private launch link from that running terminal. A bare localhost URL or another launch's saved browser session is insufficient. |
+| Workspace changed | Relaunch with the original `--workspace` and state directory. A different workspace needs separate operator state; existing projects are not silently moved. |
+| Save changes before planning | Save the current task edits, wait for the save acknowledgement, then choose Plan task. |
+| Blocked/interrupted run | Read its recorded next action. No restart resets limits or replays work. Ask the coordinating operator to inspect uncertain execution before using recovery. |
+| Your app is not running after acceptance | Start it from its own README, as in step 8. The dashboard and app are separate processes. |
+
+For model-free diagnosis after the first launch, use the checkout environment and an existing project workspace:
 
 ```sh
-./start --execution-config "$HOME/.config/delivery/openrouter.json"
+.venv/bin/python bin/delivery doctor --workspace "$HOME/DeliveryProjects" --port 0 --check-sandbox --check-browser
 ```
 
-Profile files contain provider/model and **environment-variable names only**. Never paste a key value into them. The launcher does not load `.env` files automatically. Keys must exist in the process environment; only the selected key is passed to model execution, and protected host checks receive none. `--ignore-user-config` remains in effect, so custom settings in your ordinary Codex configuration do not silently select a provider. The dashboard's **AI connection** disclosure shows the selected route. Settings are snapshotted at startup; restart with a new launch session to change them.
+For Claude diagnosis, add `--execution-config examples/execution/claude-login.example.json`. The lower-level doctor uses the config-file flag; `--ai` is a launcher convenience. `./start --help` makes no setup changes. `DELIVERY_PYTHON` can name a particular installed Python 3.11+ interpreter if needed. A broken existing `.venv` is preserved for explicit inspection.
 
-Readiness proves local prerequisites and credential presence/login status, not paid API access or model compatibility. First exercise a small explicit conversation before spending a complete delivery budget on an unverified provider. A failed reply is retained and never retried automatically. Do not send sensitive project data to a new provider before deciding it is appropriate.
+When reporting a problem, include the safe error, failed step, selected route and OS/Python/CLI versions. Keep private launch links, keys, `.git` operator state, private prompts and raw logs out of the report.
 
-## Build a first version
+## What has been verified
 
-1. Choose **New project**. Try a small local note pad: “I want to save short notes and list them after reopening the app.” Add the intended user and first useful feature; avoid external APIs, accounts and dependency-heavy stacks for this trial.
-2. Save the idea and choose **Review setup**. Read the folder, scaffold, frozen compile/unit/HTTP checks and finite limits.
-3. Explicitly approve **Create project and plan first feature**. This creates a separate project Git repository and asks the product lead for scope; it creates no commit or remote.
-4. Open the first feature, review the exact criteria and choose **Approve scope and run**. Activity shows observed engineering, checks and independent QA. A blocker stays explicit; do not approve missing prerequisites by guesswork.
-5. Review the candidate, recorded checks, QA and limitations. **Record acceptance** when satisfied.
-6. Open the project folder shown by the dashboard and use its generated README's launch command. The first starter preserves `app.py --port NUMBER`; the verified HTTP smoke starts and stops its own child, so acceptance does not leave a preview server running. Confirm the requested behavior in your own browser. Follow any reported limits in the handoff.
+Real Codex product work and a real Claude Team counter rehearsal have completed observed checks and human acceptance on the development Mac. The Claude rehearsal included actual browser evidence at 320px/1440px. [Work-account pilot](claude-organization-pilot.md), [independent QA](claude-organization-qa.md), [onboarding QA](alpha-onboarding-qa.md) and [release review](alpha-release-checklist.md) distinguish those observations from fixtures and clean-source tests.
 
-**Browser evidence:** the default launcher installs a managed browser. When supported Python starter QA needs browser observations, choose **Prepare browser check**, review the cases/effects, then **Run reviewed browser check**. Preparation consumes one approved role call; running does not call a model. Failed checks can be explicitly sent to QA, while code changes require review and fresh observations. See [the full flow](browser-self-service.md). Native/other projects retain their existing verification paths.
-
-For later work, use **Add task** to discuss ideas or ask what could be built next, explicitly save a draft, then Plan task separately. Adopt the project's reviewed check profile when prompted.
-
-## Troubleshooting and feedback
-
-- **Address already in use:** an existing dashboard may still be running. Use its valid launch session or start a separate instance with `--port 0`. Never stop a running build just to free the port.
-- **Launch session required:** use the link printed by that running terminal or rerun `./start` after closing the old server. A bare localhost URL does not carry its launch capability. The page now explains this instead of retaining Connecting placeholders.
-- **Missing login/key/capability:** follow the doctor's specific remediation. A key being present is not evidence that the remote account/model works.
-- **Blocked/interrupted run:** inspect its recorded next action. Refreshing/restarting never replays execution or resets consumed limits.
-- **Different platform:** report OS, Python/Codex versions and the failed check. Passing contract tests is not a claim that the runtime sandbox is supported there.
-
-You can run readiness without starting the server:
-
-```sh
-.venv/bin/python bin/delivery doctor --workspace "$HOME/DeliveryProjects" --port 0 --check-sandbox
-```
-
-When reporting a problem, include the project step, safe error/check text and versions. Do not share launch links, keys, `.git` operator state, private prompts or raw logs. The tester's independent-machine result and an actual complete new-project delivery must be recorded separately from fixtures and an isolated snapshot rehearsal. See [QA evidence](alpha-onboarding-qa.md).
+Another person's machine, every company policy, every CLI version and live API/OpenRouter account/model access are not established by those results. Record your colleague's actual outcome separately. No hosted deployment or stable release is claimed by this local alpha guide.

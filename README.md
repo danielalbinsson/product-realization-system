@@ -14,7 +14,7 @@ Current evidence and remaining work: [software automation status](docs/current-s
 
 ## Try the local tester alpha
 
-On macOS, install Git, Python 3.11+ and a supported Codex CLI, then sign in with your own CLI account and run `./start`. It prepares this checkout's environment, checks readiness and opens the correct browser session. [The tester walkthrough](docs/tester-quickstart.md) covers creating a first Python web app, provider choices and troubleshooting. MIT licensing is in [LICENSE](LICENSE).
+Start with [the colleague guide: from clone to a working local app](docs/tester-quickstart.md). It covers installation, Codex/OpenAI or Claude login, dashboard startup, building and testing a first app, human acceptance, switching accounts and troubleshooting. On macOS, install Git, Python 3.11+ and Codex CLI for protected checks; install Claude Code as well if you choose its model account. Sign in with the CLI you selected. The launcher prepares this checkout's environment, checks readiness and opens the correct browser session. MIT licensing is in [LICENSE](LICENSE).
 
 Choose an existing CLI account without finding a config file: `./start --ai codex` or `./start --ai claude`. Stop the previous dashboard after its active work finishes, then relaunch; the running connection is shown under **AI connection**. `./start --ai openai-api` selects separately billed API usage and requires `OPENAI_API_KEY` in the terminal. See [switching connections and locating profiles](docs/tester-quickstart.md#switch-between-existing-cli-accounts).
 
