@@ -6,7 +6,7 @@ This is the local tester alpha on branch `main`. Completing this guide means a w
 
 ## 1. Install the prerequisites
 
-You need GitHub read access to this repository, Git, Python **3.11+**, and **Codex CLI**. Codex is required even when Claude does the AI work: it supplies the protected runtime for project checks. Install **Claude Code** as well if you will use your Claude account.
+The repository is public: cloning requires no GitHub account or collaborator invitation. You need Git, Python **3.11+**, and **Codex CLI**. Codex is required even when Claude does the AI work: it supplies the protected runtime for project checks. Install **Claude Code** as well if you will use your Claude account.
 
 | Tool | Official installation instructions | Check in Terminal |
 | --- | --- | --- |
