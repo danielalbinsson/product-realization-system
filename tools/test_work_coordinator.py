@@ -280,6 +280,36 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(state["blocked_kind"], "limit")
         self.assertEqual(len(self.executor.calls), 2)
 
+    def test_completed_lead_bootstrap_recovery_is_explicit_and_preserves_attempts(self):
+        execute = self.executor.execute
+        def failed(request):
+            result = execute(request)
+            return ExecutionResult('blocked', None, 1, None, result.stdout_path, result.stderr_path,
+                                   result.report_path, 'Synthetic bootstrap failure')
+        self.executor.execute = failed
+        state = self.start(max_invocations=2)
+        self.assertEqual(state['blocked_kind'], 'execution')
+        with self.assertRaises(WorkError):
+            self.work.recover('Bootstrap fixed', True)
+        process = self.work.directory / state['attempts'][-1]['directory'] / 'process.json'
+        process.write_text(json.dumps(dict(pid=123, completed=True)))
+        with mock.patch('delivery.work.os.kill'), self.assertRaises(WorkError):
+            self.work.recover('Bootstrap fixed', True)
+        with self.assertRaises(WorkError):
+            self.work.recover('Bootstrap fixed', False)
+        with mock.patch('delivery.work.os.kill', side_effect=ProcessLookupError):
+            recovered = self.work.recover('Inspected stopped fixture; bootstrap fixed', True)
+        self.assertEqual(recovered['status'], 'ready')
+        self.assertEqual(len(recovered['attempts']), 1)
+        self.assertEqual(self.executor.calls, ['product_lead'])
+        self.executor.execute = execute
+        planned = self.work.resume()
+        self.assertEqual(planned['status'], 'awaiting_scope')
+        self.assertIsNone(planned['approval'])
+        self.assertEqual(len(planned['attempts']), 2)
+        self.assertEqual(self.executor.calls, ['product_lead', 'product_lead'])
+        self.assertEqual(planned['definition']['max_invocations'], 2)
+
     def test_missing_acceptance_or_blocked_evidence_cannot_pass(self):
         self.executor.overrides["qa"] = {**QA, "acceptance": []}
         self.start()

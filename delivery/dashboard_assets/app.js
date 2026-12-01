@@ -59,7 +59,19 @@ function renderExecutionConnection(info) {
   const providers = { "codex-login": "Codex · existing login", "openai-api": "OpenAI API · Codex harness", openrouter: "OpenRouter · Codex harness", "claude-login": "Claude Code · existing login", "claude-openrouter": "OpenRouter · Claude Code harness" };
   setText($("execution-provider"), providers[info.provider] || "Configured execution profile");
   setText($("execution-model"), info.model ? `Model: ${info.model}` : info.harness === "claude-code" ? "Model: Claude Code default" : "Model: Codex default");
-  setText($("execution-support"), info.harness === "claude-code" ? "Bounded text snapshots and validated file edits; built-in tools are disabled. Protected checks use the Codex sandbox. API routes need their own live trial." : info.provider === "codex-login" ? "Uses this machine’s Codex login. Protected checks use the Codex sandbox." : "Explicit API profile. Live account/model compatibility needs a separate trial. Protected checks still use the Codex sandbox.");
+  const runtime = info.runtime; const runtimeLabel = $("execution-runtime"); const remediation = $("execution-remediation");
+  if (runtimeLabel && remediation) {
+    runtimeLabel.hidden = !runtime; remediation.hidden = !runtime?.remediation;
+    if (runtime) {
+      const account = { team: "Team account", enterprise: "Enterprise account", pro: "Pro account", max: "Max account", personal: "Personal account", api: "API profile", unknown: "Account not verified" }[runtime.account_type] || "Account not verified";
+      setText(runtimeLabel, `${account} · ${runtime.message}`); runtimeLabel.dataset.status = runtime.status;
+      setText(remediation, runtime.remediation || "");
+      setText(panel.querySelector("summary"), runtime.status === "ready" ? "AI connection · setup checked" : "AI connection · needs attention");
+      if (panel.dataset.runtimeStatus !== runtime.status && runtime.status === "blocked") panel.open = true;
+      panel.dataset.runtimeStatus = runtime.status;
+    }
+  }
+  setText($("execution-support"), info.harness === "claude-code" ? "Bounded source snapshots and validated edits. Protected project checks use Codex. Setup readiness is checked at launch and again before each role; refreshing this page starts no model. Organization policies remain in force. Model results are recorded per run." : info.provider === "codex-login" ? "Uses this machine’s Codex login. Protected checks use the Codex sandbox." : "Explicit API profile. Live account/model compatibility needs a separate trial. Protected checks still use the Codex sandbox.");
 }
 function runPath(run = state.run, project = state.project) {
   return `/api/projects/${encodeURIComponent(project)}/runs/${encodeURIComponent(run)}`;

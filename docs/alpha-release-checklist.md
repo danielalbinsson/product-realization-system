@@ -21,7 +21,7 @@ See [alpha QA](alpha-onboarding-qa.md), [tester instructions](tester-quickstart.
 - Credential presence and correct routing from a live provider/model trial.
 - Local acceptance from a commit, package, deployment or release.
 
-macOS is the first runtime target. OpenRouter still needs a live account/model trial. The bounded Claude Code adapter supports personal Pro/Max native login or explicit OpenRouter routing, subject to runtime policy checks; managed Team/Enterprise logins are refused. See [the browser/Claude verification report](browser-self-service-qa.md) for current evidence. The native NoShitSherlock capture recipe is product-specific and is not required for the Python starter.
+macOS is the first runtime target. OpenRouter still needs a live account/model trial. The Claude Code adapter now confines the whole native macOS process, including organization customizations. Work subscription category alone is no longer a refusal; actual platform/account/policy evidence and remaining administrator limits are in [work-account QA](claude-organization-qa.md). See [the browser/Claude verification report](browser-self-service-qa.md) for current evidence. The native NoShitSherlock capture recipe is product-specific and is not required for the Python starter.
 
 ## Before publication
 

@@ -33,7 +33,7 @@ An explicit workspace must already exist and must be a canonical regular directo
 | Codex login (default) | Your existing CLI login | Real feature deliveries, conversation calls and local sandbox checks observed on the development Mac |
 | OpenAI API | An explicitly named API-key environment variable | Configuration/subprocess isolation tested; a separate live account/model trial remains required |
 | OpenRouter with Codex | An explicitly named OpenRouter key and model ID | Responses routing configured and fixture-tested; live account/model/tool/schema compatibility remains unverified |
-| Claude Code login | Verified personal Pro/Max login; managed accounts unsupported | Bounded text adapter fixtures; supported-account live trial remains required |
+| Claude Code login | Existing supported native macOS personal/work login | Whole-process confinement; consult [work-account evidence](claude-organization-qa.md) for actual account trials |
 | Claude Code with OpenRouter | Explicit OpenRouter key and model ID | Anthropic-compatible routing fixtures; live account/model trial remains required |
 
 OpenRouter is a model provider. Choose its Codex Responses route or Claude Code Anthropic-compatible route explicitly. Both retain Codex for protected checks. OpenRouter API usage is billed separately from ChatGPT/Claude subscriptions. See [Claude profile setup and limitations](browser-self-service.md#select-claude-code).

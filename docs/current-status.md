@@ -1,5 +1,8 @@
 # Software automation: current status
 
+Work-account update, 2026-12-01: native Claude Team execution now runs under an externally enforced macOS boundary that preserves company policy and confines its customizations. The real counter rehearsal completed scope approval, validated engineering, all frozen checks, actual 320px/1440px browser observations and independent Claude QA within the original seven-slot limit. The user subsequently accepted that exact local candidate; no product commit or deployment was performed. See [the actual sequence](claude-organization-pilot.md), [independent QA](claude-organization-qa.md) and [setup](claude-organization.md). Other organization configurations and platforms are not inferred from that trial.
+
+
 Latest update, 2026-12-01: the local dashboard, project setup, task conversations, explicit AI profiles and tester launcher are published on `feat/local-control-room`. Alpha Notes is the real first-app rehearsal and is registered locally with candidate acceptance still pending. The follow-up adds a managed browser toolkit, reviewable candidate-bound declarative checks and bounded Claude Code execution with protected Codex checks. See [current independent QA](browser-self-service-qa.md) and [tester walkthrough](tester-quickstart.md) for verified behavior and remaining live-account/independent-machine limits. Historical entries below retain the claims and evidence from their own dates.
 
 

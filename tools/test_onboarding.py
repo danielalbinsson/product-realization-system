@@ -134,6 +134,28 @@ class OnboardingTests(unittest.TestCase):
         self.assertNotIn('private-policy-details', json.dumps(result))
         self.assertNotIn('private-stub-secret', json.dumps(result))
 
+    def test_team_readiness_uses_injected_confined_probe_and_never_raw_claude(self):
+        settings = ExecutionSettings(provider='claude-login')
+        ready = dict(status='ready', code='ready', account_type='team', auth='ready',
+                     confinement='verified', message='Work account is available in the external sandbox.',
+                     remediation='', model_verified=False, private_policy='must-not-be-published')
+        boundary = mock.Mock(return_value=ready)
+        original_which = shutil.which
+        with mock.patch('delivery.onboarding.shutil.which', side_effect=lambda name: '/fixture/claude' if name == 'claude' else original_which(name)):
+            result = doctor(settings, self.workspace, port=0, binary=str(self.binary), runtime_preflight=boundary)
+        self.assertTrue(result['ready'])
+        boundary.assert_called_once_with('/fixture/claude', settings)
+        self.assertEqual(result['execution']['runtime']['account_type'], 'team')
+        self.assertFalse(result['model_called'])
+        self.assertNotIn('private_policy', result['execution']['runtime'])
+        self.assertNotIn('must-not-be-published', json.dumps(result))
+        self.assertFalse(any(call['args'] == ['auth', 'status', '--json'] for call in self.calls()))
+        ready['confinement'] = 'unavailable'
+        with mock.patch('delivery.onboarding.shutil.which', side_effect=lambda name: '/fixture/claude' if name == 'claude' else original_which(name)):
+            refused = doctor(settings, self.workspace, port=0, binary=str(self.binary), runtime_preflight=boundary)
+        self.assertFalse(refused['ready'])
+        self.assertEqual(refused['execution']['runtime']['code'], 'runtime_unverified')
+
     def test_optional_sandbox_uses_checked_guest_marker_and_is_model_free(self):
         result = self.check(check_sandbox=True)
         self.assertTrue(result['ready'])

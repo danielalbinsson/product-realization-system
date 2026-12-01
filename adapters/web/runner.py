@@ -25,6 +25,64 @@ import uuid
 
 ENV_KEYS = {'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR', 'TMP', 'TEMP', 'CODEX_HOME'}
 
+# Trusted observer code, never supplied by a model or the reviewed plan. These
+# measurements describe the page; they do not add acceptance assertions.
+DOM_OBSERVATION = """() => {
+  const name = element => {
+    const ids = (element.getAttribute('aria-labelledby') || '').split(/\\s+/).slice(0, 8);
+    const labelled = ids.map(id => document.getElementById(id)?.textContent || '').join(' ').trim();
+    return (labelled || element.getAttribute('aria-label') || element.innerText || element.title || '').trim().slice(0, 80);
+  };
+  const dimension = value => Number.isFinite(value) ? Math.round(value * 100) / 100 : null;
+  const active = document.activeElement;
+  const isButton = active instanceof HTMLButtonElement;
+  const style = isButton ? getComputedStyle(active) : null;
+  const scrollWidth = Math.max(document.documentElement.scrollWidth, document.body?.scrollWidth || 0);
+  return {
+    viewport_width: dimension(window.innerWidth), viewport_height: dimension(window.innerHeight),
+    document_width: dimension(scrollWidth),
+    no_horizontal_overflow: Number.isFinite(scrollWidth) && Number.isFinite(window.innerWidth) ? scrollWidth <= window.innerWidth : null,
+    buttons: Array.from(document.querySelectorAll('button')).slice(0, 16).map(button => {
+      const rect = button.getBoundingClientRect();
+      return {name: name(button), width: dimension(rect.width), height: dimension(rect.height)};
+    }),
+    active_button: isButton ? {name: name(active), focus_visible: active.matches(':focus-visible'),
+      outline_width: style.outlineWidth.slice(0, 40), outline_style: style.outlineStyle.slice(0, 40),
+      outline_color: style.outlineColor.slice(0, 80), box_shadow: style.boxShadow.slice(0, 160)} : null
+  };
+}"""
+
+
+def observe_dom(page):
+    try:
+        return page.evaluate(DOM_OBSERVATION)
+    except Exception:
+        return {'viewport_width': None, 'viewport_height': None, 'document_width': None,
+                'no_horizontal_overflow': None, 'buttons': None, 'active_button': None,
+                'error': 'DOM measurements unavailable.'}
+
+
+def case_evidence(case_id, viewports, passed):
+    """Compact actual measurements for the coordinator's 500-character context."""
+    parts = ['semantic=' + ('passed' if passed else 'failed')]
+    for name in ('narrow', 'desktop'):
+        view = next((view for view in viewports if view['name'] == name), {'name': name})
+        metrics = view.get('metrics', {}).get(case_id)
+        if not metrics:
+            parts.append(view['name'] + ': metrics=null')
+            continue
+        buttons = metrics.get('buttons')
+        buttons = 'null' if buttons is None else ','.join(
+            f"{item['name'][:16]}:{item['width']}x{item['height']}" for item in buttons[:4])
+        focuses = metrics.get('keyboard_focus')
+        focus = next((item['active_button'] for item in reversed(focuses or []) if item.get('active_button')), None)
+        focus_text = 'null' if focus is None else (f"{focus['name'][:16]}:fv={focus['focus_visible']} "
+                     f"outline={focus['outline_width']}/{focus['outline_style']}/{focus.get('outline_color', 'null')[:32]}")
+        parts.append(f"{view['name']}:{metrics.get('viewport_width')}x{metrics.get('viewport_height')} "
+                     f"doc={metrics.get('document_width')} noOverflow={metrics.get('no_horizontal_overflow')} "
+                     f"buttons=[{buttons}] keyFocus={focus_text}")
+    return '; '.join(parts)[:500]
+
 
 def write(path, value):
     temporary = path.with_suffix(path.suffix + '.new')
@@ -238,13 +296,15 @@ def worker(config_path):
                 page = context.new_page()
                 page.on('pageerror', lambda error: errors.append(str(error)[:1000]))
                 page.goto(origin + '/', wait_until='domcontentloaded', timeout=10_000)
-                steps, failure = [], None
+                steps, failure, keyboard_focus = [], None, []
                 try:
                     for step_index, step in enumerate(case['steps']):
                         if time.monotonic() > config['deadline']:
                             raise ValueError('The bounded browser-check deadline was reached.')
                         action = step['action']
                         item = locator(page, step['target']) if step['target'] else None
+                        if item is None and action in {'assert_text', 'assert_contains'}:
+                            item = page.locator('body')
                         value = None
                         if action == 'visit':
                             page.goto(origin + step['path'], wait_until='domcontentloaded', timeout=10_000)
@@ -280,6 +340,10 @@ def worker(config_path):
                             page.goto(origin + path, wait_until='domcontentloaded', timeout=10_000)
                         elif action == 'storage_readonly':
                             control(case_index, step_index, 'storage_' + step['value'])
+                        if action == 'press':
+                            focus = observe_dom(page)
+                            keyboard_focus.append({'step': step_index, 'active_button': focus.get('active_button'),
+                                                   'error': focus.get('error')})
                         steps.append({'action': action, 'status': 'passed', 'observed': value})
                 except Exception as error:
                     failure = str(error)[:2000]
@@ -290,8 +354,11 @@ def worker(config_path):
                         name = f'case-{case_index + 1}.png'
                         page.screenshot(path=str(workspace / name), full_page=True, timeout=5000)
                         screenshots.append(name)
+                    metrics = observe_dom(page)
+                    metrics['keyboard_focus'] = keyboard_focus
                     page.close()
-                observed.append({'id': case['id'], 'status': 'failed' if failure else 'passed', 'steps': steps, 'error': failure})
+                observed.append({'id': case['id'], 'status': 'failed' if failure else 'passed', 'steps': steps, 'error': failure,
+                                 'metrics': metrics})
                 write(workspace / 'browser-observations.json', {'cases': observed, 'screenshots': screenshots,
                                                               'page_errors': errors, 'external_requests_blocked': rejected})
                 if failure:
@@ -354,7 +421,7 @@ def run(args):
     try:
         with tempfile.TemporaryDirectory(prefix='delivery-browser-') as name:
             base = Path(name).resolve()
-            for viewport_name, width, height in [('desktop', 1440, 960), ('narrow', 390, 844)]:
+            for viewport_name, width, height in [('desktop', 1440, 960), ('narrow', 320, 844)]:
                 app, browser = base / (viewport_name + '-app'), base / (viewport_name + '-browser')
                 init_workspace(app)
                 init_workspace(browser)
@@ -448,7 +515,9 @@ def run(args):
                         destination = f'{viewport_name}-{screenshot}'
                         shutil.copyfile(browser / screenshot, output / destination)
                         artifacts.append({'path': destination, 'description': 'Observed candidate-copy browser state.'})
-                    host['viewports'].append({'name': viewport_name, 'cases': [case['id'] for case in result['cases']], 'worker_pid': worker_process.pid})
+                    host['viewports'].append({'name': viewport_name, 'cases': [case['id'] for case in result['cases']],
+                                              'metrics': {case['id']: case.get('metrics') for case in result['cases']},
+                                              'worker_pid': worker_process.pid})
                     if (worker_process.returncode != 0 or len(result['cases']) != len(plan['cases'])
                             or any(case['status'] != 'passed' for case in result['cases'])
                             or result['page_errors'] or result['external_requests_blocked']):
@@ -482,7 +551,7 @@ def run(args):
         for case in plan['cases']:
             passed = not failure and all(case['id'] in view['cases'] for view in host['viewports']) and len(host['viewports']) == 2
             observations.append({'id': case['id'], 'status': 'passed' if passed else 'failed',
-                                 'evidence': 'Actual desktop/narrow semantic assertions passed in isolated, local-only candidate copies.' if passed else 'Required evidence did not pass; inspect immutable machine diagnostics.'})
+                                 'evidence': case_evidence(case['id'], host['viewports'], passed)})
         write(output / 'report.json', {'status': 'failed' if failure else 'passed',
             'summary': 'Local-only browser observations failed; original source/data were not used as runtime storage.' if failure else 'All reviewed browser checks passed on desktop/narrow isolated candidate copies; original source/data unchanged and owned children reaped.',
             'observations': observations, 'artifacts': artifacts[:24]})

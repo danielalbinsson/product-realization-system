@@ -507,13 +507,38 @@ class Coordinator:
             self.save(state, "handoff.accepted", {"actor": actor, "candidate": candidate})
             return state
 
+    def _completed_lead_failure(self, state: dict) -> bool:
+        """Allow explicit pre-scope bootstrap recovery without inventing drift."""
+        if (state['status'] != 'blocked' or state.get('blocked_kind') != 'execution'
+                or state['phase'] != 'lead' or state.get('proposal') or state.get('approval')
+                or state.get('inflight') or not state.get('attempts')):
+            return False
+        attempt = state['attempts'][-1]
+        if (attempt.get('role') != 'product_lead' or attempt.get('status') not in {'blocked', 'failed', 'timed_out'}
+                or attempt.get('source_before') != state['expected_fingerprint']
+                or attempt.get('source_after') != state['expected_fingerprint']
+                or attempt.get('directory') != f"attempts/{len(state['attempts']):02d}-product_lead"):
+            return False
+        process_path = self.directory / attempt['directory'] / 'process.json'
+        if process_path.is_symlink() or not process_path.is_file():
+            raise WorkError('Inspect the completed lead process before retrying; completion evidence is missing.')
+        process = json.loads(process_path.read_text())
+        if process.get('completed') is not True or type(process.get('pid')) is not int or process['pid'] <= 0:
+            raise WorkError('Inspect and stop the lead process before retrying; completion is unverified.')
+        try:
+            os.kill(process['pid'], 0)
+        except ProcessLookupError:
+            return True
+        raise WorkError('The recorded lead process is still alive; recovery refused.')
+
     def recover(self, reason: str, confirm_stopped: bool) -> dict:
         with self.locked():
             state = self.load()
             if not reason.strip() or not confirm_stopped:
                 raise WorkError("Recovery requires --reason and --confirm-stopped after inspecting old processes and partial changes.")
-            if not state["inflight"] and source_fingerprint(self.target) == state["expected_fingerprint"]:
-                raise WorkError("No interrupted attempt or source drift to recover.")
+            if (not state["inflight"] and source_fingerprint(self.target) == state["expected_fingerprint"]
+                    and not self._completed_lead_failure(state)):
+                raise WorkError("No interrupted attempt, completed pre-scope execution failure or source drift to recover.")
             if state["inflight"]:
                 process = self.directory / state["inflight"]["directory"] / "process.json"
                 if process.is_file():

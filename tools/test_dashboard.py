@@ -372,6 +372,21 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
         self.assertNotIn("Access-Control-Allow-Origin", headers)
 
+    def test_startup_runtime_snapshot_is_read_only_and_blocks_unready_execution(self):
+        self.server.dashboard.execution_info = dict(provider='claude-login', harness='claude-code', runtime=dict(
+            status='blocked', account_type='team', auth='ready', confinement='failed', code='admin_incompatible',
+            message='A required organization integration is incompatible with confinement.',
+            remediation='Ask your administrator to review the factory boundary; restart after setup changes.', model_verified=False))
+        for _ in range(3):
+            status, view, _ = self.request('/api/factory')
+            self.assertEqual(status, 200)
+            self.assertEqual(view['execution']['runtime']['account_type'], 'team')
+        self.assertEqual(self.executor.calls, [])
+        with self.assertRaisesRegex(WorkError, 'administrator'):
+            self.server.dashboard.coordinator('project-1', 'feature-1', execute=True)
+        self.assertEqual(self.executor.calls, [])
+        self.assertFalse((self.target / '.git' / 'delivery-work' / 'feature-1').exists())
+
     def test_curated_scope_projection_excludes_raw_private_data(self):
         state = self.start()
         state["events"].append({"event": "fixture.private", "detail": {"raw": "PRIVATE-OPERATIONAL-SENTINEL"}})

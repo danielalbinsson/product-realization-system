@@ -371,12 +371,12 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     from adapters.codex.executor import CodexExecutor
     from delivery.execution.settings import load_settings
     from delivery.onboarding import doctor
-    from adapters.claude.executor import runtime_preflight
+    from adapters.claude.executor import runtime_status
     from delivery.work import WorkError
     try:
         settings = load_settings(args.execution_config)
         report = doctor(settings, args.workspace, args.check_sandbox, port=args.port,
-                        check_executor=CodexExecutor() if args.check_sandbox else None, check_browser=args.check_browser, runtime_preflight=runtime_preflight)
+                        check_executor=CodexExecutor() if args.check_sandbox else None, check_browser=args.check_browser, runtime_preflight=runtime_status)
     except (WorkError, OSError, ValueError):
         print('doctor: execution settings or workspace are invalid or unavailable.', file=sys.stderr)
         return 3
@@ -403,9 +403,15 @@ def cmd_dashboard(args: argparse.Namespace) -> int:
         settings = load_settings(getattr(args, 'execution_config', None))
         state_dir = args.state_dir or Path(git(CORE_ROOT, "rev-parse", "--path-format=absolute", "--git-dir")) / "control-room"
         factory_store = FactoryStore(state_dir, workspace=args.workspace)
+        execution_info = settings.public_view()
+        if settings.harness == 'claude-code':
+            import shutil
+            from adapters.claude.executor import runtime_status
+            from delivery.execution.readiness import runtime_diagnostic
+            execution_info['runtime'] = runtime_diagnostic(shutil.which(settings.model_binary), settings, runtime_status)
         server = DashboardServer(parse_projects(args.project), port=args.port,
                                  executor_factory=lambda target: make_executor(settings), factory_store=factory_store,
-                                 execution_info=settings.public_view(), browser_recipe_factory=lambda record: browser_recipe(record, python=sys.executable))
+                                 execution_info=execution_info, browser_recipe_factory=lambda record: browser_recipe(record, python=sys.executable))
     except (WorkError, OSError, ValueError) as exc:
         print(f"dashboard: refused — {exc}", file=sys.stderr)
         return 3

@@ -65,8 +65,13 @@ class Dashboard:
             roots.add(target)
             project = Project(f"project-{index}", label, target)
             self.projects[project.id] = project
-        self.executor_factory = executor_factory
         self.execution_info = dict(execution_info) if execution_info else None
+        def checked_executor(target):
+            runtime = (self.execution_info or {}).get('runtime')
+            if runtime and runtime.get('status') != 'ready':
+                raise WorkError('Claude setup needs attention. ' + runtime.get('remediation', 'Run delivery doctor, then restart the dashboard.'))
+            return executor_factory(target)
+        self.executor_factory = checked_executor if executor_factory else None
         self.browser_recipe_factory = browser_recipe_factory
         self.factory_store = factory_store
         if factory_store is not None:

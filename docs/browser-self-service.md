@@ -26,7 +26,7 @@ Copy the [login example](../examples/execution/claude-login.example.json) or [Op
 
 The model identifiers above are examples; choose an available model supporting structured output for your account. Pass the operator-owned file with `./start --execution-config /absolute/path/to/execution.json`. Keep credential values in your terminal environment, never in the JSON file or repository. The Claude OpenRouter route uses the Anthropic-compatible endpoint; the existing `openrouter` profile uses the Codex Responses route.
 
-Native login is restricted to verifiable personal Pro/Max accounts. Team, Enterprise, unknown subscriptions and detected managed policies are refused because managed policy can override local hook/tool restrictions. OpenRouter requires the separately isolated adapter environment and no detected OS policy. No support for enterprise policy bypass is implied. Missing keys or a successful readiness check do not prove account/model compatibility. Actual supported-account and OpenRouter trials must be recorded separately from adapter fixtures.
+The native macOS runtime now supports work accounts through whole-process confinement; subscription category alone is no longer a rejection. It preserves company policy and limits the CLI and managed hooks together. Unsupported authentication, unavailable confinement and incompatible mandatory company integrations remain explicit stops. See [Claude work accounts](claude-organization.md) and its independent QA for the credential, platform and administrator boundaries. Missing keys or a successful readiness check do not prove model compatibility; live account observations remain separate from fixture tests.
 
 ## Alpha Notes
 

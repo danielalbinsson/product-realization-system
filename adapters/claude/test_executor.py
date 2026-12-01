@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -61,10 +62,23 @@ class ClaudeContractTests(unittest.TestCase):
         self.binary.write_text('#!/bin/sh\n\'\'\'exec\' ' + shlex.quote(sys.executable) + ' "$0" "$@"\n\' \'\'\'\n' + stub)
         self.binary.chmod(0o755)
         self.number = 0
-        self.platform = mock.patch.object(implementation, '_PLATFORM', 'linux')
-        self.platform.start(); self.addCleanup(self.platform.stop)
-        self.managed = mock.patch.object(implementation, '_MANAGED_POLICIES', ())
-        self.managed.start(); self.addCleanup(self.managed.stop)
+        @contextlib.contextmanager
+        def fixture_session(settings, environment, **kwargs):
+            with tempfile.TemporaryDirectory(prefix='fixture-contained-') as name:
+                env = dict(environment)
+                if settings.provider == 'claude-openrouter':
+                    env['HOME'] = name
+                    env['CLAUDE_CONFIG_DIR'] = str(Path(name) / 'config')
+                copies = {}
+                for filename, content in kwargs.get('config_files', {}).items():
+                    destination = Path(name) / filename
+                    destination.write_text(content)
+                    copies[filename] = destination
+                yield {'prefix': [], 'cwd': name, 'environment': env, 'account_type': 'team', 'config_files': copies}
+        self.runtime = mock.patch.object(implementation, 'confined_session', fixture_session)
+        self.runtime.start(); self.addCleanup(self.runtime.stop)
+        self.proof = mock.patch.object(implementation, 'verify_confinement', return_value=None)
+        self.proof.start(); self.addCleanup(self.proof.stop)
         self.executor = ClaudeExecutor(binary=str(self.binary))
 
     def envelope(self, report=None, edits=None, **extra):
@@ -87,42 +101,8 @@ class ClaudeContractTests(unittest.TestCase):
         return {'status': status, 'summary': 'Fixture text changes',
                 'changed_files': [edit['path'] for edit in edits], 'blockers': []}
 
-    def test_runtime_rejects_managed_account_unknown_and_allows_only_personal(self):
-        environment = implementation._environment(ExecutionSettings(provider='claude-login'))
-        for subscription in ['team', 'enterprise', None, 'future-plan', 'pro', 'max']:
-            with self.subTest(subscription=subscription):
-                auth = subprocess.CompletedProcess([], 0, json.dumps({'loggedIn': True,
-                    'authMethod': 'claude.ai', 'apiProvider': 'firstParty',
-                    'subscriptionType': subscription}).encode(), b'')
-                with mock.patch.object(implementation.subprocess, 'run', return_value=auth):
-                    if subscription in ('pro', 'max'):
-                        implementation._runtime_boundary('fixture', self.executor.settings, environment)
-                    else:
-                        with self.assertRaisesRegex(ValueError, 'personal Pro/Max'):
-                            implementation._runtime_boundary('fixture', self.executor.settings, environment)
 
-    def test_managed_dropin_and_broken_symlink_are_refused(self):
-        policy = self.root / 'management'; policy.mkdir()
-        for name in ['managed-settings.d', 'managed-settings.json', 'managed-mcp.json', 'CLAUDE.md']:
-            path = policy / name
-            path.symlink_to(policy / 'missing')
-            with mock.patch.object(implementation, '_MANAGED_POLICIES', (policy,)):
-                with self.assertRaisesRegex(ValueError, 'Managed Claude policy'):
-                    implementation._runtime_boundary('fixture', self.executor.settings, {})
-            path.unlink()
 
-    def test_macos_effective_mdm_domain_must_be_absent(self):
-        openrouter = ExecutionSettings(provider='claude-openrouter', model='test/model')
-        with mock.patch.object(implementation, '_PLATFORM', 'darwin'):
-            for code, stderr, allowed in [(0, b'', False), (1, b'other error', False),
-                                          (1, b'Domain com.anthropic.claudecode does not exist', True)]:
-                with mock.patch.object(implementation.subprocess, 'run', return_value=
-                        subprocess.CompletedProcess([], code, b'PRIVATE-POLICY', stderr)):
-                    if allowed:
-                        implementation._runtime_boundary('fixture', openrouter, {})
-                    else:
-                        with self.assertRaisesRegex(ValueError, 'macOS management'):
-                            implementation._runtime_boundary('fixture', openrouter, {})
 
     def test_read_only_request_is_isolated_and_never_uses_tools(self):
         before = source_fingerprint(self.target)
@@ -138,11 +118,11 @@ class ClaudeContractTests(unittest.TestCase):
         self.assertNotIn('--bare', argv)
         self.assertNotEqual(capture['cwd'], str(self.target))
         self.assertFalse(Path(capture['cwd']).exists())
-        settings = json.loads(Path(argv[argv.index('--settings') + 1]).read_text())
+        settings = json.loads((request.output_dir / 'claude-settings.json').read_text())
         self.assertTrue(settings['disableAllHooks'])
         self.assertFalse(settings['autoMemoryEnabled'])
         self.assertIn('/**', settings['claudeMdExcludes'])
-        self.assertEqual(json.loads(Path(argv[argv.index('--mcp-config') + 1]).read_text()), {'mcpServers': {}})
+        self.assertEqual(json.loads((request.output_dir / 'claude-mcp.json').read_text()), {'mcpServers': {}})
         self.assertIn('Original source', capture['prompt'])
         self.assertEqual(request.output_dir.stat().st_mode & 0o777, 0o700)
         self.assertEqual(result.stdout_path.stat().st_mode & 0o777, 0o600)
@@ -255,13 +235,6 @@ class ClaudeContractTests(unittest.TestCase):
                 self.assertFalse(self.capture.exists())
                 path.unlink()
 
-    def test_managed_policy_refused_without_loading_it(self):
-        policy = self.root / 'managed'; policy.mkdir(); (policy / 'managed-settings.json').write_text('PRIVATE-POLICY')
-        with mock.patch.object(implementation, '_MANAGED_POLICIES', (policy,)):
-            result, request = self.run_response()
-        self.assertEqual(result.status, 'blocked')
-        self.assertFalse(request.output_dir.exists())
-        self.assertNotIn('PRIVATE-POLICY', result.error)
 
     def test_selected_router_key_only_native_mapping_and_no_public_leak(self):
         settings = ExecutionSettings(provider='claude-openrouter', model='example/model', api_key_env='TEAM_ROUTER_TOKEN')
@@ -296,8 +269,11 @@ class ClaudeContractTests(unittest.TestCase):
         result, _ = self.run_response(self.envelope(_fixture='timeout'), timeout=.3)
         self.assertEqual(result.status, 'timed_out')
         time.sleep(1.1)
+        bad, _ = self.run_response(self.envelope(_fixture='bad-exit'), 'engineer', ENGINEER_SCHEMA)
+        self.assertEqual(bad.status, 'blocked')
+        self.assertIn('company policy', bad.error)
         self.assertFalse((self.root / 'child-survived').exists())
-        for value in [self.envelope(is_error=True), self.envelope(subtype='error'), self.envelope(_fixture='bad-exit'),
+        for value in [self.envelope(is_error=True), self.envelope(subtype='error'),
                       self.envelope(structured_output={'report': {'summary': 'No edits'}, 'edits': [], 'unexpected': True})]:
             with self.subTest(value=value):
                 result, _ = self.run_response(value)

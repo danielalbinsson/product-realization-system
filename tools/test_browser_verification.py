@@ -82,6 +82,18 @@ raise SystemExit(1)
         with self.assertRaises(WorkError):
             validate_plan(plan)
 
+    def test_null_text_target_means_body_but_element_actions_need_targets(self):
+        for action in ('assert_text', 'assert_contains'):
+            plan = copy.deepcopy(PLAN)
+            plan['cases'][0]['steps'] = [step('visit', path='/health'), step(action, value='status')]
+            self.assertEqual(validate_plan(plan), plan)
+        for invalid in [step('click'), step('fill', value='value'), step('assert_visible'),
+                        step('assert_value', value='value'), step('assert_count', count=1)]:
+            plan = copy.deepcopy(PLAN)
+            plan['cases'][0]['steps'].append(invalid)
+            with self.subTest(action=invalid['action']), self.assertRaises(WorkError):
+                validate_plan(plan)
+
     def test_assertion_is_required_and_invalid_plan_consumes_call(self):
         plan = copy.deepcopy(PLAN)
         plan['cases'][0]['steps'] = [step('visit', path='/')]

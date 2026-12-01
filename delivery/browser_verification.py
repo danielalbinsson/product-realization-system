@@ -78,7 +78,7 @@ def validate_plan(plan):
                 if isinstance(value, str) and ('\0' in value or any(ord(char) < 32 for char in value if char not in '\n\r\t')):
                     raise WorkError('Browser plan text contains control characters.')
             wants_target = action in {'fill', 'click', 'assert_text', 'assert_contains', 'assert_count', 'assert_value', 'assert_visible'}
-            if wants_target != bool(target) and action != 'press':
+            if wants_target != bool(target) and action not in {'press', 'assert_text', 'assert_contains'}:
                 raise WorkError('Browser action has an unexpected or missing semantic target.')
             if target and ((target['by'] == 'role') != bool(target['role']) or
                            (target['by'] != 'role' and not target['name'])):
@@ -324,6 +324,8 @@ class BrowserVerification:
                       'never edit files, run commands, call tools, request secrets or invent passing observations. '
                       'All cases execute sequentially against a fresh copied app per desktop/narrow viewport. '
                       'Each case opens a fresh page at /. Data persists between cases. Use semantic label/role/text targets. '
+                      'For assert_text/assert_contains only, target=null asserts the fixed document body text, including plaintext/JSON endpoints. '
+                      'Other element actions still require semantic targets; press may use null for page keyboard. '
                       'For role targets an empty name selects all elements of that role. Inactive step fields are null. '
                       'Only visit uses path; fill/press/assert_text/assert_contains/assert_value use value; assert_count uses count. '
                       'press may target null for page keyboard. restart stops the owned app and opens the same page path on a new port. '
