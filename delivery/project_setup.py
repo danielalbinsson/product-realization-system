@@ -16,6 +16,7 @@ import subprocess
 import sys
 
 from delivery.work import Coordinator, WorkError, atomic_json, digest, git, now, target_root
+from delivery.project_starters import STARTERS, catalog, chosen, recommend, dependency_effects
 
 STARTER = Path(__file__).resolve().parent.parent / "starters" / "local-web"
 INTAKE_ID = re.compile(r"[a-f0-9]{24}\Z")
@@ -165,10 +166,12 @@ class FactoryStore:
 
     @staticmethod
     def validate_fields(fields: dict) -> dict:
-        if not isinstance(fields, dict) or set(fields) != FIELDS:
+        if not isinstance(fields, dict) or not FIELDS.issubset(fields) or set(fields) - FIELDS - {"starter_id"}:
             raise WorkError("Supply name, slug, problem, users and first feature only.")
-        if any(not isinstance(value, str) or not value.strip() for value in fields.values()):
+        if any(not isinstance(fields[key], str) or not fields[key].strip() for key in FIELDS):
             raise WorkError("Every intake field must contain text.")
+        if "starter_id" in fields and (not isinstance(fields["starter_id"], str) or fields["starter_id"] not in {"", *STARTERS}):
+            raise WorkError("Choose a known starter profile or automatic recommendation.")
         if len(fields["name"]) > 80 or not SLUG.fullmatch(fields["slug"]):
             raise WorkError("Use a name of at most 80 characters and a 1–48 character lowercase folder slug.")
         for field, maximum in (("problem", 4000), ("users", 2000), ("feature", 6000)):
@@ -196,12 +199,14 @@ class FactoryStore:
         result = {key: value.get(key) for key in ("id", "fields", "status", "setup_hash", "plan", "progress",
                                                  "project_id", "run_id", "error", "created_at", "updated_at")}
         result["can_retry"] = bool(value.get("approval") and value["status"] in {"blocked", "approved", "setting_up", "planning"})
+        result.update(recommendation=recommend(value["fields"]), chosen_starter=chosen(value["fields"]),
+                      prerequisites=value.get("prerequisites"))
         return result
 
     def configuration(self) -> dict:
         meta, _, _ = self._starter({"name": "New project"})
         return {"enabled": bool(self.workspace), "workspace": self.workspace["path"] if self.workspace else None,
-                "starter": {key: meta[key] for key in ("id", "name", "description")}, "defaults": LIMITS.copy()}
+                "starter": {key: meta[key] for key in ("id", "name", "description")}, "starters": catalog(), "defaults": LIMITS.copy()}
 
     def get(self, intake_id: str) -> dict:
         return self._view(self._load(intake_id))
@@ -224,15 +229,19 @@ class FactoryStore:
                     raise WorkError("This control room has reached its 128-intake limit.")
                 value = {"schema_version": 1, "id": secrets.token_hex(12), "created_at": now(),
                          "progress": [], "project_id": None, "run_id": None, "approval": None}
+            if chosen(value.get("fields", {}))["id"] != chosen(fields)["id"]:
+                value.pop("prerequisites", None)
             value.update(fields=fields, status="draft", setup_hash=None, plan=None, snapshot=None, error=None)
             self._save(value)
             return self._view(value)
 
     @staticmethod
     def _starter(fields: dict) -> tuple[dict, dict[str, bytes], bytes]:
-        _directory(STARTER)
-        meta = _json(STARTER / "starter.json")
-        if meta.get("id") != "local-web-v1":
+        starter_id = chosen(fields)["id"]
+        directory = STARTER if starter_id == "local-web-v1" else STARTER.parent / STARTERS[starter_id]["directory"]
+        _directory(directory)
+        meta = _json(directory / "starter.json")
+        if meta.get("id") != starter_id:
             raise WorkError("Unknown starter profile.")
         files = {}
         for relative in meta["files"]:
@@ -240,14 +249,15 @@ class FactoryStore:
             if (not parts or Path(relative).is_absolute() or ".." in parts or ".git" in parts
                     or relative == OWNER_FILE or any(part.startswith(".") for part in parts if part != ".gitignore")):
                 raise WorkError("Unsafe starter manifest.")
-            source = STARTER / "files" / relative
+            source = directory / "files" / relative
             _directory(source.parent)
             text = _read(source).decode("utf-8")
             text = text.replace("__PROJECT_NAME_PY__", json.dumps(fields["name"], ensure_ascii=True))
             text = text.replace("__PROJECT_NAME_HTML__", html.escape(fields["name"]))
             text = text.replace("__PROJECT_NAME_TEXT__", fields["name"])
+            text = text.replace("__PROJECT_NAME_JSON__", json.dumps(fields["name"], ensure_ascii=False))
             files[relative] = text.encode()
-        recipe = _read(STARTER / "recipe.py")
+        recipe = _read(directory / "recipe.py")
         return meta, files, recipe
 
     def _plan(self, value: dict) -> dict:
@@ -258,11 +268,47 @@ class FactoryStore:
         manifest = [{"path": name, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
                     for name, data in sorted(files.items())]
         recipe_hash = hashlib.sha256(recipe).hexdigest()
+        extra = self._runtime_plan(value, meta, files) if meta["id"] != "local-web-v1" else {}
         return {"destination": str(destination), "workspace": workspace,
                 "files": manifest, "starter_id": meta["id"], "recipe_hash": recipe_hash,
                 "starter_hash": digest({"profile": meta, "files": manifest, "recipe": recipe_hash}),
                 "checks": [[sys.executable, str(recipe_path), phase] for phase in ("compile", "unit", "smoke")],
-                "network": "loopback", "limits": LIMITS.copy(), "request_hash": digest(self._request(value))}
+                "network": "loopback", "limits": LIMITS.copy(), "request_hash": digest(self._request(value)), **extra}
+
+    @staticmethod
+    def _toolchain(result):
+        from delivery.project_prerequisites import normalized_tool_path, resolved_tools
+        return {"tools": resolved_tools(result), "path": normalized_tool_path(result),
+                "versions": {item["id"]: item.get("found_version") for item in result["requirements"]}}
+
+    def _runtime_plan(self, value, meta, files):
+        from delivery.project_prerequisites import check_prerequisites, requirement_specs
+        result = check_prerequisites(meta["id"])
+        value["prerequisites"] = result
+        names = ("Cargo.toml", "Cargo.lock") if meta["runtime"] == "rust" else ("package.json", "package-lock.json")
+        return {"requirements": requirement_specs(meta["id"]), "toolchain": self._toolchain(result),
+                "dependency_effects": dependency_effects(meta["id"]),
+                "dependency_hashes": {name: hashlib.sha256(files[name]).hexdigest() for name in names}}
+
+    def check_prerequisites(self, intake_id):
+        from delivery.project_prerequisites import check_prerequisites
+        with self.locked():
+            value = self._load(intake_id)
+            value["prerequisites"] = check_prerequisites(chosen(value["fields"])["id"])
+            self._save(value)
+            return self._view(value)
+
+    def _assert_prerequisites(self, value):
+        from delivery.project_prerequisites import check_prerequisites
+        starter_id = value["plan"]["starter_id"]
+        if starter_id == "local-web-v1":
+            return
+        value["prerequisites"] = check_prerequisites(starter_id)
+        self._save(value)
+        if not value["prerequisites"]["ready"]:
+            raise WorkError("Required development tools are missing or incompatible. Use Check prerequisites and its installation guidance; no installer was run.")
+        if self._toolchain(value["prerequisites"]) != value["plan"]["toolchain"]:
+            raise WorkError("The reviewed development toolchain changed. Review a new exact setup before approval.")
 
     def _snapshot(self, value: dict) -> tuple[dict[str, bytes], bytes, str]:
         snapshot = value.get("snapshot") or {}
@@ -320,6 +366,7 @@ class FactoryStore:
             plan = self._plan(value)
             if setup_hash != value["setup_hash"] or setup_hash != self._setup_hash(value, plan) or plan != value["plan"]:
                 raise WorkError("The setup changed. Review a new exact setup hash.")
+            self._assert_prerequisites(value)
             self._snapshot(value)
             target = Path(plan["destination"])
             if target.exists() or target.is_symlink():
@@ -393,11 +440,17 @@ class FactoryStore:
         finally:
             os.close(fd)
 
-    def _verify_scaffold(self, target: Path, files: dict[str, bytes]) -> None:
+    def _verify_scaffold(self, target: Path, files: dict[str, bytes], runtime_dirs=()) -> None:
         expected = set(files) | {OWNER_FILE, ".git"}
         parents = {str(parent) for name in files for parent in Path(name).parents if str(parent) != "."}
+        for name in runtime_dirs:
+            path = target / name
+            if path.is_symlink() or (path.exists() and not path.is_dir()):
+                raise WorkError("Unsafe partial dependency directory.")
         for path in target.rglob("*"):
             relative = str(path.relative_to(target))
+            if any(relative == name or relative.startswith(name + "/") for name in runtime_dirs):
+                continue
             if relative == ".git" or relative.startswith(".git/"):
                 continue
             if path.is_symlink() or (path.is_dir() and relative not in parents) or (path.is_file() and relative not in expected):
@@ -409,6 +462,24 @@ class FactoryStore:
 
     def _request(self, value: dict) -> str:
         fields = value["fields"]
+        starter = chosen(fields)
+        if starter["id"] != "local-web-v1":
+            interface = ("Preserve the Rust command-line interface, --help output and CLI smoke behavior. "
+                         if starter["runtime"] == "rust" else
+                         "Preserve the protected serve --port 0 interface with JSON port and /health nonce echo. ")
+            evidence = ("Record actual CLI observations honestly. " if starter["runtime"] == "rust" else
+                        "Record missing real browser evidence honestly for browser interfaces; API-only work uses HTTP observations. ")
+            return (f"Build the first useful feature for {fields['name']}.\nProblem: {fields['problem']}\n"
+                    f"Intended users: {fields['users']}\nRequested first feature: {fields['feature']}\n\n"
+                    f"Use the existing reviewed {starter['name']} starter. "
+                    "Preserve the frozen package/Cargo manifest and lockfile, toolchain, startup interface and independent tests. "
+                    "Do not add or change dependencies; project dependency installation, where applicable, required exact setup approval. Do not run package lifecycle scripts. "
+                    "Host checks use the protected recipe compile/unit/smoke commands. "
+                    f"{interface}"
+                    "Store local user data under ignored .local. The starter is a foundation, not evidence that the requested feature exists. "
+                    f"Define exact observable criteria. {evidence}"
+                    "No external product networking, credentials, accounts, commits, remotes, push, merge, deployments, OS/global installs or extra agents are authorized. "
+                    "Human scope approval is required before implementation; return a ready proposal rather than treating that future decision as a blocker.")
         return (f"Build the first useful feature for {fields['name']}.\nProblem: {fields['problem']}\n"
                 f"Intended users: {fields['users']}\nRequested first feature: {fields['feature']}\n\n"
                 "Use the existing dependency-free local web starter. Preserve its app.py --port interface and "
@@ -448,6 +519,7 @@ class FactoryStore:
                     if self._setup_hash(value, value["plan"]) != value["setup_hash"]:
                         raise WorkError("The reviewed setup changed. Refusing stale authority.")
                     files, recipe, request = self._snapshot(value)
+                    self._assert_prerequisites(value)
                     value.update(status="setting_up", error=None)
                     self._save(value)
                     if not value.get("ownership"):
@@ -460,7 +532,8 @@ class FactoryStore:
                         marker = json.dumps({"intake_id": value["id"], "nonce": value["ownership"]["nonce"]}).encode()
                         self._write_owned(target, OWNER_FILE, marker, 0o600)
                         self._step(value, "reserved")
-                    self._verify_scaffold(target, files)
+                    runtime_dirs = ("node_modules", ".local") if any(item["step"] == "dependency_install_started" for item in value["progress"]) else ()
+                    self._verify_scaffold(target, files, runtime_dirs)
                     for name, content in files.items():
                         self._write_owned(target, name, content)
                     self._step(value, "scaffolded")
@@ -482,10 +555,27 @@ class FactoryStore:
                     marker = json.dumps({"intake_id": value["id"], "nonce": value["ownership"]["nonce"]}).encode()
                     self._write_owned(target, ".git/delivery-starter/owner.json", marker, 0o600)
                     self._write_owned(target, ".git/delivery-starter/recipe.py", recipe, 0o400)
-                    self._write_owned(target, ".git/delivery-starter/manifest.json", json.dumps({
-                        "setup_hash": value["setup_hash"], "recipe_hash": value["plan"]["recipe_hash"],
-                        "starter_hash": value["plan"]["starter_hash"]}, sort_keys=True).encode(), 0o400)
+                    starter_metadata = {"setup_hash": value["setup_hash"], "recipe_hash": value["plan"]["recipe_hash"],
+                                        "starter_hash": value["plan"]["starter_hash"]}
+                    if value["plan"]["starter_id"] != "local-web-v1":
+                        starter_metadata.update({key: value["plan"][key] for key in ("starter_id", "toolchain", "dependency_hashes", "requirements", "dependency_effects")})
+                    self._write_owned(target, ".git/delivery-starter/manifest.json", json.dumps(starter_metadata, sort_keys=True).encode(), 0o400)
                     self._step(value, "recipe_installed")
+                    if chosen(value["fields"])["runtime"] == "node":
+                        completed = any(item["step"] == "dependencies_installed" for item in value["progress"])
+                        self._step(value, "dependency_install_started")
+                        phase = "verify-dependencies" if completed else "install"
+                        logs = target / ".git" / "delivery-starter"
+                        log_flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_NONBLOCK
+                        with os.fdopen(os.open(logs / "install-stdout.txt", log_flags, 0o600), "wb") as stdout, os.fdopen(os.open(logs / "install-stderr.txt", log_flags, 0o600), "wb") as stderr:
+                            if not stat.S_ISREG(os.fstat(stdout.fileno()).st_mode) or not stat.S_ISREG(os.fstat(stderr.fileno()).st_mode):
+                                raise WorkError("Unsafe dependency install logs.")
+                            result = subprocess.run([sys.executable, str(logs / "recipe.py"), phase], cwd=target,
+                                env={key: item for key, item in os.environ.items() if key in {"PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "TMP", "TEMP", "SYSTEMROOT"}},
+                                stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr, timeout=240)
+                        if result.returncode:
+                            raise WorkError("Reviewed project dependency installation/verification failed. Inspect protected install logs; no model was started.")
+                        self._step(value, "dependencies_installed")
                     old_marker = target / OWNER_FILE
                     if old_marker.exists() or old_marker.is_symlink():
                         if _json(old_marker) != json.loads(marker):

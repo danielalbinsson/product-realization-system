@@ -18,7 +18,7 @@ Start with [the colleague guide: from clone to a working local app](docs/tester-
 
 Choose an existing CLI account without finding a config file: `./start --ai codex` or `./start --ai claude`. Stop the previous dashboard after its active work finishes, then relaunch; the running connection is shown under **AI connection**. `./start --ai openai-api` selects separately billed API usage and requires `OPENAI_API_KEY` in the terminal. See [switching connections and locating profiles](docs/tester-quickstart.md#switch-between-existing-cli-accounts).
 
-Explicit OpenAI API, OpenRouter and bounded Claude Code profiles are available through `--execution-config`. Codex remains required for protected local checks. Claude profiles use bounded source snapshots, validated edits and disabled model tools. The macOS organization runtime supports work accounts while externally confining the CLI and its managed customizations; see [Claude work accounts](docs/claude-organization.md) for prerequisites and current evidence. API-key presence is not live account/model compatibility. See [browser verification and Claude support](docs/browser-self-service.md). The tester branch is `feat/local-control-room`; see [alpha release review](docs/alpha-release-checklist.md) for its evidence and remaining limits.
+Explicit OpenAI API, OpenRouter and bounded Claude Code profiles are available through `--execution-config`. Codex remains required for protected local checks. Claude profiles use bounded source snapshots, validated edits and disabled model tools. The macOS organization runtime supports work accounts while externally confining the CLI and its managed customizations; see [Claude work accounts](docs/claude-organization.md) for prerequisites and current evidence. API-key presence is not live account/model compatibility. See [browser verification and Claude support](docs/browser-self-service.md). The tester branch is `main`; see [alpha release review](docs/alpha-release-checklist.md) for its evidence and remaining limits.
 
 ## Requirements
 
@@ -194,7 +194,7 @@ Configure an existing workspace, then use **New project** to save an idea, revie
 .venv/bin/python bin/delivery dashboard --workspace '/path/to/projects' --port 8765
 ```
 
-The first starter is a dependency-free Python web app with an automatically protected, frozen compile/unit/HTTP-smoke recipe. Saved ideas, setup progress and registered projects survive restart; startup does not replay work. Existing destinations are never overwritten. See [the flow and configuration](docs/project-intake.md) and [verification/live-pilot status](docs/project-intake-qa.md).
+The wizard recommends a setup from your saved idea and explains its choice. You can override it with Python web, Rust CLI, React/TypeScript with Vite, Next.js/TypeScript, or a Node.js/TypeScript API. **Check requirements** shows installed tools, missing versions and official installation guidance; missing requirements block creation. The factory installs only the reviewed project dependencies after exact setup approval. Each starter has a protected build/unit/smoke recipe. See [choosing a setup and prerequisites](docs/project-profiles.md). Saved ideas, setup progress and registered projects survive restart; startup does not replay work. Existing destinations are never overwritten. See [the flow and configuration](docs/project-intake.md) and [verification/live-pilot status](docs/project-intake-qa.md).
 
 ## Running the lifecycle: `delivery run`
 
@@ -318,7 +318,7 @@ or CI) — wiring a real adapter is a later slice's job, not this command's.
 
 ## Remaining validation
 
-The lifecycle runners and local `delivery work` coordinator are implemented. An accepted local CLI-feature pilot is recorded. Configuration-driven second-product reuse, full live-source product integration and release readiness remain to be demonstrated. See [current status](docs/current-status.md) and [independent coordinator QA](docs/local-coordinator-qa.md).
+The local coordinator has delivered accepted product changes, reused the flow across product types, and completed a Claude Team first-app rehearsal with actual browser evidence. Another machine, live OpenRouter/model compatibility, additional platforms and deployment readiness still need their own verification. New starter build checks are distinct from live-model product delivery. See [current status](docs/current-status.md) and [independent coordinator QA](docs/local-coordinator-qa.md).
 
 ## Feedback from real products
 

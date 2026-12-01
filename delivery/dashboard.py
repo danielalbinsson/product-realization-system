@@ -159,7 +159,7 @@ class Dashboard:
 
     def intake_action(self, intake_id: str, body: dict) -> tuple[int, dict]:
         action = body.get("action")
-        expected = {"save": {"action", "fields"}, "review": {"action"},
+        expected = {"save": {"action", "fields"}, "review": {"action"}, "check-prerequisites": {"action"},
                     "approve": {"action", "setup_hash", "actor"}, "retry": {"action", "setup_hash", "actor"}}
         if action not in expected or set(body) != expected[action]:
             raise WorkError("Unknown setup action or unsupported fields.")
@@ -168,6 +168,17 @@ class Dashboard:
             return 200, {"intake": store.save(body["fields"], intake_id)}
         if action == "review":
             return 200, {"intake": store.review(intake_id)}
+        if action == "check-prerequisites":
+            store.get(intake_id)
+            with self._lock:
+                if self._future is not None and not self._future.done():
+                    raise WorkError("Another dashboard action is still running. Wait for it to finish.")
+                self._job = {"id": secrets.token_hex(8), "intake_id": intake_id,
+                             "project_id": None, "run_id": None, "action": action,
+                             "status": "running", "started_at": now(), "error": None}
+                job = self._job.copy()
+                self._future = self._pool.submit(self._perform_prerequisites, intake_id, job['id'])
+                return 202, {"job": job}
         if not isinstance(body["setup_hash"], str) or not isinstance(body["actor"], str):
             raise WorkError("Setup decisions require an exact hash and an actor.")
         if self.executor_factory is None:
@@ -183,6 +194,18 @@ class Dashboard:
             job = self._job.copy()
             self._future = self._pool.submit(self._perform_intake, intake_id, job["id"])
             return 202, {"job": job}
+
+    def _perform_prerequisites(self, intake_id: str, job_id: str) -> None:
+        error = None
+        try:
+            self._factory().check_prerequisites(intake_id)
+        except (WorkError, OSError, ValueError, TypeError) as exc:
+            error = str(exc) if isinstance(exc, WorkError) else "Tool checks stopped. Save the current idea and try Check again."
+        except Exception:
+            error = "Tool checks stopped unexpectedly. No software was installed."
+        with self._lock:
+            if self._job and self._job['id'] == job_id:
+                self._job.update(status='failed' if error else 'completed', error=error, finished_at=now())
 
     def _perform_intake(self, intake_id: str, job_id: str) -> None:
         error = None
@@ -787,7 +810,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
         assets = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
                   "/discussions.js": ("discussions.js", "text/javascript"),
-                  "/browser_checks.js": ("browser_checks.js", "text/javascript"), "/style.css": ("style.css", "text/css")}
+                  "/browser_checks.js": ("browser_checks.js", "text/javascript"),
+                  "/project_setups.js": ("project_setups.js", "text/javascript"), "/style.css": ("style.css", "text/css")}
         if self.path in assets:
             filename, content_type = assets[self.path]
             self._reply(200, (ASSETS / filename).read_bytes(), content_type)

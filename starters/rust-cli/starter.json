@@ -1,0 +1,15 @@
+{
+  "id": "rust-cli-v1",
+  "name": "Rust CLI",
+  "description": "Portable dependency-free terminal tool with formatting, Clippy, tests and CLI smoke checks.",
+  "kind": "cli",
+  "runtime": "rust",
+  "files": [
+    ".gitignore",
+    "Cargo.toml",
+    "Cargo.lock",
+    "src/lib.rs",
+    "src/main.rs",
+    "README.md"
+  ]
+}

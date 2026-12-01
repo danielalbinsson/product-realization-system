@@ -1,6 +1,6 @@
 # Colleague alpha release review
 
-The tester branch is `feat/local-control-room` in `noshitsherlock/product-realization-system`. The user authorized committing and pushing this work on 2026-12-01, followed by building and publishing the browser-verification improvement. Merge, tag, visibility changes and deployment remain separate actions. Dated pre-publication evidence below records what was verified before publication; a source commit is not a claim that the remaining self-service gap is solved.
+The tester branch is `main` in `noshitsherlock/product-realization-system`. The user authorized committing and pushing this work on 2026-12-01, followed by building and publishing the browser-verification improvement. The user also authorized updating main with the completed core changes. Tags, visibility changes and deployment remain separate actions. Dated pre-publication evidence below records what was verified before publication; a source commit is not a claim that the remaining self-service gap is solved.
 
 ## Included experience
 
@@ -9,7 +9,7 @@ The tester branch is `feat/local-control-room` in `noshitsherlock/product-realiz
 - New project through supported Python-web scaffold, exact setup/scope decisions, engineering, frozen checks, independent QA and candidate acceptance.
 - Task backlog, readable guidance, activity, guided host verification and project discovery chat.
 - Explicit Codex-login/OpenAI-API/OpenRouter settings and bounded Claude Code profiles; protected checks remain on Codex and provider/account limits stay visible.
-- Managed Chromium installation and explicitly reviewed declarative browser checks for the supported Python starter.
+- Managed Chromium installation and explicitly reviewed declarative browser checks for supported Python, React/Vite and Next.js starters.
 - MIT license selected by the user on 2026-12-01; historical third-party dependencies keep their own licenses.
 
 ## Evidence to review
@@ -32,4 +32,4 @@ macOS is the first runtime target. OpenRouter still needs a live account/model t
 5. Present the concrete final diff/file manifest, license, checks and known limits for commit/push/tag approval. After publication, rehearse the documented commands against that exact remote revision.
 6. Ask the colleague to build one small local app from a fresh workspace and record their actual onboarding/model/build/handoff result. Use normal exact setup, scope and candidate gates. Capture failed steps rather than resetting budgets or reporting an unattended success.
 
-Persistent previews, arbitrary framework recipes, another harness, verified Linux support and deployment automation are later slices. The first alpha promises a bounded local Python-web path with explicit reviews.
+Persistent previews, arbitrary framework recipes, another harness, verified Linux support and deployment automation are later slices. The alpha offers five bounded local setup profiles with explicit reviews; real model-delivery evidence is recorded separately from starter build and fixture checks. See [project profile boundaries](project-profiles.md).

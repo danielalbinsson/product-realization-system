@@ -131,6 +131,19 @@ def source_bytes(target, relative):
         os.close(descriptor)
 
 
+def copy_starter_dependencies(python, starter_root, target, destination, env):
+    # The bundle is outside the product's .git/delivery-starter layout. Bind
+    # source explicitly while retaining the frozen metadata as authority.
+    # Isolated Python excludes product-local import hooks from this host step.
+    program = ("import runpy,sys; from pathlib import Path; "
+               "ns=runpy.run_path(sys.argv[1]); fn=ns['copy_dependencies']; "
+               "fn.__globals__.update(ROOT=Path(sys.argv[2]),META=Path(sys.argv[1]).parent); "
+               "fn(sys.argv[3])")
+    return subprocess.run([python, '-I', '-c', program, str(starter_root / 'recipe.py'),
+                           str(target), str(destination)], cwd=target, env=env,
+                          stdin=subprocess.DEVNULL, capture_output=True, timeout=180)
+
+
 def sandbox(argv, workspace, marker, protected):
     from adapters.codex.executor import CodexExecutor
     command = CodexExecutor().check_command(argv, workspace, marker, network_mode='loopback')
@@ -154,6 +167,8 @@ def sandbox(argv, workspace, marker, protected):
     filesystem[str(Path(sys.prefix).resolve())] = 'read'
     filesystem[str(workspace)] = 'write'
     filesystem[str(workspace / '.git')] = 'read'
+    if (workspace / 'node_modules').is_dir():
+        filesystem[str(workspace / 'node_modules')] = 'read'
     table = ','.join(json.dumps(path) + '=' + json.dumps(mode) for path, mode in sorted(filesystem.items()))
     profile = ('permissions.delivery-checks={extends=":workspace",network={enabled=true,'
                'allow_local_binding=true,allowed_domains=[]},filesystem={' + table + '}}')
@@ -386,7 +401,18 @@ def run(args):
     host = {'candidate': spec['candidate'], 'plan_hash': spec['plan_hash'], 'viewports': [], 'children': [], 'cleanup_verified': True}
     artifacts, observations, failure = [], [], None
     children = []
-    deadline = time.monotonic() + 150
+    starter = spec.get('starter_runtime')
+    if starter and starter.get('id') not in {'react-ts-v1', 'next-ts-v1'}:
+        raise ValueError('Unsupported reviewed browser starter.')
+    starter_root = Path(args.spec).parent / 'starter'
+    if starter:
+        for item in starter['files']:
+            if item['path'] not in {'recipe.py', 'manifest.json', 'dependencies.json'}:
+                raise ValueError('Unexpected protected starter helper.')
+            path = starter_root / item['path']
+            if path.is_symlink() or hashlib.sha256(path.read_bytes()).hexdigest() != item['sha256']:
+                raise ValueError('The reviewed starter runtime changed.')
+    deadline = time.monotonic() + (540 if starter else 150)
     def launch_app(app, protected, label):
         marker = app / f'.guest-{uuid.uuid4().hex}'
         stdout, stderr = app / f'.stdout-{label}', app / f'.stderr-{label}'
@@ -394,11 +420,16 @@ def run(args):
         env = environment(app)
         env['DELIVERY_SMOKE_TOKEN'] = nonce
         with stdout.open('wb') as out, stderr.open('wb') as err:
-            process = subprocess.Popen(sandbox([args.python, '-c', "import os,runpy,sys; os.environ['DELIVERY_SMOKE_TOKEN']=sys.argv.pop(1); p=sys.argv[1]; sys.argv=sys.argv[1:]; runpy.run_path(p,run_name='__main__')", nonce, str(app / 'app.py'), '--port', '0'], app, marker, protected),
+            entry = app / '.git' / 'delivery-starter' / 'recipe.py' if starter else app / 'app.py'
+            command = [args.python, '-c', "import os,runpy,sys; os.environ['DELIVERY_SMOKE_TOKEN']=sys.argv.pop(1); p=sys.argv[1]; sys.argv=sys.argv[1:]; runpy.run_path(p,run_name='__main__')", nonce, str(entry)]
+            if starter:
+                command.append('serve')
+            command.extend(['--port', '0'])
+            process = subprocess.Popen(sandbox(command, app, marker, protected),
                                        cwd=app, stdout=out, stderr=err, stdin=subprocess.DEVNULL,
                                        env=env, start_new_session=True)
         children.append((process, None))
-        limit = min(deadline, time.monotonic() + 15)
+        limit = min(deadline, time.monotonic() + (45 if starter else 15))
         while time.monotonic() < limit:
             for line in stdout.read_text(errors='replace').splitlines():
                 try:
@@ -449,6 +480,42 @@ def run(args):
                                        if path.resolve() != runtime_root]
                 private_roots = [target, target / '.git', Path(original_git), Path(original_common), *controller_children, Path(core_git)]
                 protected = [*private_roots, browser]
+                if starter:
+                    frozen = app / '.git' / 'delivery-starter'
+                    frozen.mkdir()
+                    for item in starter['files']:
+                        shutil.copyfile(starter_root / item['path'], frozen / item['path'])
+                    # Only the reviewed, hash-bound helper runs on the host. This
+                    # operation verifies/copies dependency bytes; it imports no
+                    # application modules and performs no network/install.
+                    copied = copy_starter_dependencies(args.python, starter_root, target, app / 'node_modules', environment(app))
+                    if copied.returncode:
+                        raise ValueError('Reviewed dependency bytes could not be copied; restore the approved installation before verification.')
+                    command = sandbox([args.python, str(frozen / 'recipe.py'), 'compile'], app, app / '.compile-started', protected)
+                    log = output / f'{viewport_name}-compile.txt'
+                    # Node inspects inherited stdio metadata during startup. The
+                    # immutable output is below the denied original target, so
+                    # keep its live log in the owned copy and publish afterwards.
+                    guest_log = app / ('.compile-' + uuid.uuid4().hex + '.log')
+                    descriptor = os.open(guest_log, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+                    with os.fdopen(descriptor, 'w+b') as stream:
+                        compiler = subprocess.Popen(command, cwd=app, env=environment(app), stdin=subprocess.DEVNULL,
+                            stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
+                        children.append((compiler, None))
+                        host['children'].append({'pid': compiler.pid, 'kind': 'compile'})
+                        try:
+                            compiler.wait(timeout=min(180, max(1, deadline - time.monotonic())))
+                        finally:
+                            try:
+                                stop(compiler)
+                            finally:
+                                # Retain this host-owned descriptor: candidate
+                                # build code may replace its workspace pathname.
+                                stream.seek(0)
+                                log.write_bytes(stream.read(64_000))
+                                artifacts.append({'path': log.name, 'description': 'Protected compile of the isolated JavaScript candidate copy.'})
+                    if compiler.returncode or not (app / '.compile-started').is_file():
+                        raise ValueError('The isolated JavaScript build did not complete successfully.')
                 process, port = launch_app(app, protected, 'initial')
                 origin = f'http://127.0.0.1:{port}'
                 config = {'plan': plan, 'origin': origin, 'viewport': {'width': width, 'height': height}, 'deadline': deadline}

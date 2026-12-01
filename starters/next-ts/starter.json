@@ -1,0 +1,20 @@
+{
+  "id": "next-ts-v1",
+  "name": "Next.js + TypeScript",
+  "description": "React app with server rendering and App Router.",
+  "kind": "web",
+  "runtime": "node",
+  "files": [
+    "src/domain.ts",
+    "tests/domain.test.ts",
+    "tsconfig.tests.json",
+    ".gitignore",
+    "package.json",
+    "app/layout.tsx",
+    "app/page.tsx",
+    "app/globals.css",
+    "tsconfig.json",
+    "README.md",
+    "package-lock.json"
+  ]
+}

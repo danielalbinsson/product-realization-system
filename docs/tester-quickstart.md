@@ -1,8 +1,8 @@
 # Colleague guide: from clone to a working local app
 
-Follow this guide on macOS to build a first small Python web app with the factory. Choose either your existing Codex/OpenAI CLI login or your existing Claude Code login. No factory account or execution-config file is needed for either choice.
+Follow this guide on macOS to build a first small local app with the factory. Choose either your existing Codex/OpenAI CLI login or your existing Claude Code login. No factory account or execution-config file is needed for either choice.
 
-This is the local tester alpha on branch `feat/local-control-room`. Completing this guide means a working, locally tested and accepted app; publishing or deployment is a separate step. The first-project wizard currently creates dependency-free Python web apps. Other languages and platforms do not inherit that verification.
+This is the local tester alpha on branch `main`. Completing this guide means a working, locally tested and accepted app; publishing or deployment is a separate step. The first-project wizard supports Python web, Rust CLI, React/TypeScript/Vite, Next.js/TypeScript, and Node.js/TypeScript API projects. It recommends a setup from your idea, lets you override it, and checks the tools needed for that choice. Other platforms and frameworks do not inherit verification.
 
 ## 1. Install the prerequisites
 
@@ -30,6 +30,8 @@ brew install --cask claude-code
 Use your company's approved installation method when applicable. Open a new terminal after installation if commands are not found. The factory launcher installs its own Python environment and browser toolkit later; it does not install or sign in to these AI CLIs for you.
 
 The development-machine verification used Codex 0.172.0 and Claude Code 2.1.316. Those observations are not a promise that every CLI version is compatible; the launcher checks the required runtime capabilities.
+
+Project-specific tools are separate from these factory requirements. Python web needs no extra tools; Rust CLI needs Rust/Cargo 1.85+, rustfmt, Clippy and a working native linker/SDK; JavaScript profiles need Node.js 22.12+ and npm 10+. You can choose a setup first and follow its **Required tools** checklist in the dashboard. The factory does not install global tools. See [setup choices and installation guidance](project-profiles.md).
 
 ## 2. Choose your AI connection and sign in
 
@@ -68,7 +70,7 @@ Both routes use your existing CLI account and its usage allowance. Model work ca
 In a terminal folder where you keep source repositories:
 
 ```sh
-git clone --branch feat/local-control-room https://github.com/noshitsherlock/product-realization-system.git
+git clone --branch main https://github.com/noshitsherlock/product-realization-system.git
 cd product-realization-system
 ```
 
@@ -112,7 +114,11 @@ Choose **New project**. A good first trial is the same kind of small counter use
 - **Users:** One person using a browser on their own computer.
 - **First feature:** Start at 0, provide Increment and Reset buttons, and return to 0 on reload. Support keyboard use and a 320px-wide screen. Keep it local, dependency-free and without accounts, persistence or external integrations.
 
-Choose **Save idea**, then **Review setup**. Read the proposed folder, files, frozen compile/unit/HTTP checks and finite limits. Enter your reviewer name and approve **Create project and plan first feature** when the setup is correct.
+For this first counter trial, choose **Local web app** (Python) in **Setup for this idea** to keep it dependency-free. For your own idea, leave **Recommend from my idea**, save, and read the suggested setup and reason. Suggestions use rules, without an AI call. Your explicit selection takes priority; you can edit it before approval.
+
+Choose **Save idea**, then **Check requirements**. Expand **Installation guidance** for any missing or incompatible tool, install it yourself using the official instructions, and choose **Check again**. Saving or refreshing does not run probes or install tools. If your terminal environment changed, stop the idle dashboard and relaunch it with the same workspace and AI choice.
+
+Choose **Review setup**. Read the proposed folder, files, selected setup, frozen build/unit/smoke checks, dependency-installation effects and finite limits. JavaScript profiles install pinned dependencies into the new project from the npm registry after approval, with lifecycle scripts disabled. Enter your reviewer name and approve **Create project and plan first feature** when the setup is correct. Missing requirements block creation, and tool facts are rechecked before setup proceeds. A changed setup requires a fresh review.
 
 That action creates a separate local project Git repository and asks the product lead for a proposal. It creates no project commit, remote or deployment. The first model call occurs during planning, after this explicit approval.
 
@@ -128,7 +134,7 @@ The factory does not silently increase role/fix limits. If a capacity review app
 
 ## 7. Supply browser evidence when QA asks
 
-For the supported local Python web app, QA may stop because keyboard or layout behavior has not been observed. That is a request for evidence, not proof the app failed.
+For a supported Python, React/Vite or Next.js web app, QA may stop because keyboard or layout behavior has not been observed. That is a request for evidence, not proof the app failed.
 
 1. Choose **Prepare browser check**. This explicitly spends one role call from the approved run limit.
 2. Review the proposed cases, candidate and local effects. Enter your reviewer name and choose **Run reviewed browser check**.
@@ -155,6 +161,8 @@ Stop that preview with Ctrl-C when finished. Acceptance does not leave a preview
 
 Back in the factory, review the exact handoff and choose **Record acceptance** when satisfied. This records your decision for that source candidate. It does not commit, push, merge, publish or deploy the app. A working local first version is the finish line for this guide; source publication and deployment need their own reviewed work.
 
+For another setup, use the generated project's README. Rust CLI uses `cargo run --locked --offline -- --help`. JavaScript starters have manual `npm run build`, `npm test` and `npm run dev` commands. Their reviewed serving interface is `python3 .git/delivery-starter/recipe.py serve --port 0` after a successful build; it prints the actual loopback port. Node API uses HTTP checks rather than browser layout checks. These commands start your app separately from the factory; stop previews with Ctrl-C. See [the profile guide](project-profiles.md#run-and-check-the-generated-project).
+
 ## 9. Add the next feature
 
 Return to the project's **Recommended next step** or work queue. Choose **Add task** to discuss an idea or ask what could be built next. You can also choose **Write task myself**.
@@ -171,10 +179,12 @@ Your saved projects and decisions remain in their local state; restart makes no 
 
 ### Update the factory source
 
-Stop the idle dashboard first. In a clean factory checkout on `feat/local-control-room`:
+Stop the idle dashboard first. In a clean factory checkout, switch to `main` (including if an older guide had you use the feature branch):
 
 ```sh
-git pull --ff-only origin feat/local-control-room
+git fetch origin
+git switch main
+git pull --ff-only origin main
 ```
 
 Then rerun the same launch command. The launcher checks the existing environment and updates declared dependencies/browser tooling as needed. Keep this clone's local state and project folders in place; a second fresh clone has its own registry.
@@ -219,6 +229,9 @@ OpenRouter API usage is billed separately from ChatGPT/Claude subscriptions. Ope
 | Address already in use | Use the existing dashboard's valid launch session, or stop your owned idle server before switching. `--port 0` is for an intentionally separate session, not automatic cleanup. |
 | Launch session required or Connecting does not resolve | Open the private launch link from that running terminal. A bare localhost URL or another launch's saved browser session is insufficient. |
 | Workspace changed | Relaunch with the original `--workspace` and state directory. A different workspace needs separate operator state; existing projects are not silently moved. |
+| Missing or incompatible project tools | Save the setup choice, choose **Check requirements**, follow official installation guidance and choose **Check again**. The factory does not install system tools. |
+| Dependency installation failed | Inspect the saved setup error and network access to the npm registry. Retry only the owned setup offered by the dashboard; do not delete or adopt an unrelated folder. |
+| Setup changed or approval is stale | Review the current setup and exact hash again. Do not reuse an old approval. |
 | Save changes before planning | Save the current task edits, wait for the save acknowledgement, then choose Plan task. |
 | Blocked/interrupted run | Read its recorded next action. No restart resets limits or replays work. Ask the coordinating operator to inspect uncertain execution before using recovery. |
 | Your app is not running after acceptance | Start it from its own README, as in step 8. The dashboard and app are separate processes. |

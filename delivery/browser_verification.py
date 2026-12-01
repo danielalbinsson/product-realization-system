@@ -51,8 +51,8 @@ PLAN_SCHEMA = {'type': 'object', 'additionalProperties': False,
                 'title': {'type': 'string', 'minLength': 1, 'maxLength': 300},
                 'steps': {'type': 'array', 'minItems': 1, 'maxItems': MAX_ACTIONS, 'items': STEP_SCHEMA}}}}}}
 EFFECTS = [
-    'Copy bounded candidate source into disposable runtimes; never copy original notes, credentials, Git metadata or agent configuration.',
-    'Run the copied app.py on owned loopback ports and Chromium in separate protected local-only sandboxes.',
+    'Copy bounded candidate source and, when needed, reviewed starter recipes and verified dependencies into disposable runtimes; never copy original user data, credentials, agent configuration or other Git state.',
+    'Build only copied JavaScript sources when required, then run the copied app on owned loopback ports and Chromium in separate protected local-only sandboxes. No dependency downloads occur during verification.',
     'Perform only the reviewed semantic browser actions and assertions at desktop and narrow widths.',
     'Restart only owned children or make only copied .local test storage read-only when explicitly listed in the plan.',
     'Record immutable screenshots and machine observations, reap owned children, and leave the original source/data unchanged.']
@@ -184,8 +184,16 @@ class BrowserVerification:
             checks = state['definition']['checks']
             recipe = str(self.work.root.parent / 'delivery-starter' / 'recipe.py')
             phases = {argv[2] for argv in checks if len(argv) == 3 and argv[1] == recipe}
-            return bool(phases == {'compile', 'unit', 'smoke'} and (self.work.target / 'app.py').is_file()
-                        and not (self.work.target / 'app.py').is_symlink())
+            if phases != {'compile', 'unit', 'smoke'}:
+                return False
+            metadata = self.work.root.parent / 'delivery-starter' / 'manifest.json'
+            if metadata.is_file() and not metadata.is_symlink():
+                starter_id = _json(metadata).get('starter_id')
+                if starter_id in {'react-ts-v1', 'next-ts-v1'}:
+                    return True
+                if starter_id and starter_id != 'local-web-v1':
+                    return False
+            return bool((self.work.target / 'app.py').is_file() and not (self.work.target / 'app.py').is_symlink())
         except (WorkError, OSError, KeyError, TypeError):
             return False
 
@@ -320,7 +328,7 @@ class BrowserVerification:
             state['inflight'] = attempt
             self.work.save(state, 'execution.started', {'role': 'product_lead', 'purpose': 'browser_plan', 'attempt': number})
             atomic_json(self.path, {'status': 'preparing', 'candidate': state['expected_fingerprint'], 'error': None})
-            prompt = ('Prepare browser evidence for the approved local Python web app. Use only a bounded DECLARATIVE plan; '
+            prompt = ('Prepare browser evidence for the approved local web app. The trusted runtime handles the selected starter and verifies at desktop1440px and narrow320px. Use only a bounded DECLARATIVE plan; '
                       'never edit files, run commands, call tools, request secrets or invent passing observations. '
                       'All cases execute sequentially against a fresh copied app per desktop/narrow viewport. '
                       'Each case opens a fresh page at /. Data persists between cases. Use semantic label/role/text targets. '
@@ -388,6 +396,19 @@ class BrowserVerification:
             if record['plan_hash'] != plan_hash or record['binding']['candidate'] != candidate or candidate != state['expected_fingerprint']:
                 raise WorkError('Review the exact current browser plan and candidate.')
             spec = dict(record['binding'], plan_hash=plan_hash, files=source_files(self.work.target))
+            metadata = self.work.root.parent / 'delivery-starter' / 'manifest.json'
+            if metadata.is_file() and not metadata.is_symlink():
+                starter_id = _json(metadata).get('starter_id')
+                if starter_id in {'react-ts-v1', 'next-ts-v1'}:
+                    directory = metadata.parent
+                    files = []
+                    for name in ('recipe.py', 'manifest.json', 'dependencies.json'):
+                        path = directory / name
+                        _directory(path.parent)
+                        data = _read(path, 20 * 1024 * 1024)
+                        files.append({'path': name, 'sha256': hashlib.sha256(data).hexdigest()})
+                    spec['starter_runtime'] = {'id': starter_id, 'files': files}
+                    record['starter_files'] = [{'source': str(directory / item['path']), 'path': 'starter/' + item['path']} for item in files]
             spec_path = self.directory / f'spec-{plan_hash}.json'
             atomic_json(spec_path, spec)
             record['spec_path'] = str(spec_path)

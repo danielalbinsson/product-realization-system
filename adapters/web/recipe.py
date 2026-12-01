@@ -18,5 +18,5 @@ def recipe(record, *, python=None):
             'argv': [python, '{recipe_root}/runner.py', '--target', '{target}', '--output', '{output}',
                      '--spec', '{recipe_root}/spec.json', '--core', str(root.parent.parent), '--python', python],
             'files': [{'source': str(root / 'runner.py'), 'path': 'runner.py'},
-                      {'source': record['spec_path'], 'path': 'spec.json'}],
-            'timeout_seconds': 180}
+                      {'source': record['spec_path'], 'path': 'spec.json'}, *record.get('starter_files', [])],
+            'timeout_seconds': 600 if record.get('starter_files') else 180}

@@ -469,6 +469,10 @@ function renderJob() {
     return;
   }
   const setup = Boolean(job.intake_id);
+  if (job.action === "check-prerequisites") {
+    setNotice("job-notice", job.error || (job.status === "running" ? "Checking the saved setup's local tool versions. No software is being installed." : "Tool checks finished. Open the saved idea or setup review to see required actions."), job.error ? "error" : "");
+    return;
+  }
   const jobProject = state.projects.find((project) => project.id === job.project_id)?.label;
   const knownTitle = state.project === job.project_id ? state.tasks.find((task) => task.run_ids?.includes(job.run_id))?.fields.title || state.runs.find((run) => run.id === job.run_id)?.title : null;
   const subject = setup ? intakeName(state.intakes.find((item) => item.id === job.intake_id)) : knownTitle || (jobProject ? `a task in ${jobProject}` : "this task");
@@ -587,7 +591,7 @@ function showIntakeView() {
   projectNav(); intakeNav(); setNotice("intake-notice", "");
 }
 function newIntake() {
-  rememberIntakeFields(); state.intakeId = null; state.intake = { id: null, fields: { name: "", slug: "", problem: "", users: "", feature: "" }, status: "draft", plan: null, progress: [] };
+  rememberIntakeFields(); state.intakeId = null; state.intake = { id: null, fields: { name: "", slug: "", problem: "", users: "", feature: "", starter_id: "" }, status: "draft", plan: null, progress: [] };
   state.intakeMode = "edit"; state.intakeRefs = null; showIntakeView(); renderIntake(state.intake);
   $("intake-view").focus({ preventScroll: true });
 }
@@ -624,7 +628,10 @@ function intakeField(form, name, label, description, { multiline = false, maximu
 }
 function updateIntakeButtons() {
   for (const button of document.querySelectorAll(".intake-sync")) button.disabled = state.intakeRequest || state.busy;
-  for (const button of document.querySelectorAll(".intake-execute")) button.disabled = state.intakeRequest || state.busy || state.job?.status === "running";
+  for (const button of document.querySelectorAll(".intake-requirements")) button.disabled = state.intakeRequest || state.busy || state.job?.status === "running" || button.dataset.unavailable === "true";
+  if (state.intakeRefs?.requirementsWarning) state.intakeRefs.requirementsWarning.hidden = state.intake?.prerequisites?.ready === true;
+  const prerequisitesMissing = Boolean(state.intake?.chosen_starter?.prerequisites?.length && state.intake?.prerequisites?.ready !== true);
+  for (const button of document.querySelectorAll(".intake-execute")) button.disabled = state.intakeRequest || state.busy || state.job?.status === "running" || prerequisitesMissing;
 }
 function renderIntake(intake) {
   state.intake = intake; state.intakeId = intake.id || null;
@@ -642,6 +649,8 @@ function renderIntake(intake) {
     else buildSetupProgress(intake, surface);
   }
   if (state.intakeRefs.progress) updateSetupProgress(intake);
+  if (typeof updateProjectSetupChoice === "function") updateProjectSetupChoice(state.intakeRefs.setupChoice, intake);
+  if (typeof updateProjectRequirements === "function") updateProjectRequirements(state.intakeRefs.reviewRequirements, intake);
   if (intake.error) setNotice("intake-notice", intake.error, "error");
   intakeNav(); updateIntakeButtons();
 }
@@ -657,6 +666,8 @@ function buildIntakeEditor(intake, surface) {
   intakeField(form, "users", "Who is it for?", "Name the intended users and where they will use it.", { multiline: true, maximum: 2000 });
   intakeField(form, "feature", "What should the first version do?", "Keep this first piece small enough to build and verify. The product lead will turn it into a scope for your review.", { multiline: true, maximum: 6000 });
   for (const input of form.querySelectorAll("input, textarea")) input.value = values?.[input.name] || "";
+  const setupChoice = typeof buildProjectSetupChoice === "function" ? buildProjectSetupChoice(form, intake, values) : null;
+  state.intakeRefs.setupChoice = setupChoice;
   let slugEdited = Boolean(intake.id || values?.slug);
   slug.addEventListener("input", () => { slugEdited = true; });
   name.addEventListener("input", () => {
@@ -669,8 +680,9 @@ function buildIntakeEditor(intake, surface) {
   state.intakeRefs.saveNote = note; form.append(actions, note);
   form.addEventListener("submit", (event) => { event.preventDefault(); saveIntake(true); });
   primary.append(form);
-  const aside = node("aside", "intake-aside"); aside.append(node("h3", "", "A small, runnable starting point."), node("p", "", state.factory?.starter?.description || "A local web app using Python and static assets, without dependency installation."));
-  const details = node("dl", "setup-facts"); details.append(node("dt", "", "Starter"), node("dd", "", state.factory?.starter?.name || "Local web app"), node("dt", "", "Workspace")); const path = node("dd"); path.append(node("code", "", state.factory?.workspace || "Not configured")); details.append(path);
+  const aside = node("aside", "intake-aside"); aside.append(node("h3", "", "A setup you can steer."), node("p", "", "Choose the starting point that fits the idea. Review required tools and local effects before creating the project."));
+  const details = node("dl", "setup-facts"); details.append(node("dt", "", "Workspace")); const path = node("dd"); path.append(node("code", "", state.factory?.workspace || "Not configured")); details.append(path);
+  if (setupChoice) { setupChoice.requirements = buildProjectRequirements(intake, aside, setupChoice); updateProjectSetupChoice(setupChoice, intake); }
   aside.append(details, node("p", "small muted", "Setup approval starts the product lead. Engineering waits for your separate review of the generated feature scope."));
   grid.append(primary, aside); surface.append(grid);
 }
@@ -704,6 +716,7 @@ async function refreshIntakes() {
 }
 function setupPlan(intake, surface) {
   const plan = intake.plan; if (!plan) return;
+  if (typeof renderReviewedProjectSetup === "function") renderReviewedProjectSetup(intake, surface);
   const destination = intakeSection("Local destination"); destination.append(node("code", "identifier", plan.destination)); surface.append(destination);
   const files = intakeSection("Files to create");
   const table = node("table", "setup-files"); const head = node("thead"); const header = node("tr");
@@ -722,6 +735,10 @@ function buildSetupReview(intake, surface) {
   setupPlan(intake, content);
   const approval = intakeSection("Approve this setup"); const hash = node("code", "identifier", intake.setup_hash); hash.id = "setup-hash";
   approval.append(node("p", "", "Your decision is bound to this exact setup hash."), hash);
+  if (intake.chosen_starter?.prerequisites?.length) {
+    const warning = node("p", "form-error", "Resolve the required tools and choose Check again before creating this project.");
+    warning.hidden = intake.prerequisites?.ready === true; state.intakeRefs.requirementsWarning = warning; approval.append(warning);
+  }
   approval.append(setupApprovalForm(intake, "approve"));
   const edit = node("button", "button button-quiet intake-sync", "Edit project idea"); edit.type = "button";
   edit.addEventListener("click", () => { state.intakeMode = "edit"; state.intakeRefs = null; renderIntake(state.intake); $("intake-view").focus({ preventScroll: true }); });
@@ -731,7 +748,7 @@ function setupApprovalForm(intake, action) {
   const form = node("form", "setup-approval-form"); const label = node("label", "field", "Your name (local attribution)");
   const actor = node("input"); actor.type = "text"; actor.name = "actor"; actor.required = true; actor.maxLength = 200; actor.autocomplete = "off"; label.append(actor);
   const confirm = node("label", "setup-confirmation"); const checkbox = node("input"); checkbox.type = "checkbox"; checkbox.required = true;
-  confirm.append(checkbox, node("span", "", action === "retry" ? "Continue only the setup owned by this saved request, without replacing changed or unrelated files." : "Create this local folder and Git repository with the reviewed files."));
+  confirm.append(checkbox, node("span", "", action === "retry" ? "Continue only the setup owned by this saved request, without replacing changed or unrelated files." : intake.plan?.dependency_effects?.length ? "Create this local folder and Git repository, and install the exact project dependencies described above." : "Create this local folder and Git repository with the reviewed files."));
   const submit = node("button", "button intake-execute", action === "retry" ? "Retry owned setup" : "Create project and plan first feature"); submit.type = "submit";
   form.append(label, confirm, submit, node("p", "small muted", action === "retry" ? "An ambiguous or changed partial setup stops for inspection. Retry does not grant a new feature scope." : "The next decision is a separate scope review before engineering starts."));
   form.addEventListener("submit", async (event) => {
@@ -766,7 +783,7 @@ function updateSetupProgress(intake) {
   const signature = JSON.stringify(intake.progress || []);
   if (refs.list.dataset.signature !== signature) {
     refs.list.dataset.signature = signature;
-    const labels = { reserved: "Project folder reserved", reservation: "Project folder reserved", scaffolded: "Starter files created", scaffold: "Starter files created", git_initialized: "Local Git repository initialized", git: "Local Git repository initialized", recipe_snapshotted: "Frozen check recipe saved", recipe: "Frozen check recipe saved", registered: "Project registered", registration: "Project registered", run_requested: "First-feature planning requested", run_created: "First-feature run created", first_run: "First-feature run created", approved: "Exact setup approval recorded" };
+    const labels = { reserved: "Project folder reserved", reservation: "Project folder reserved", scaffolded: "Starter files created", scaffold: "Starter files created", git_initialized: "Local Git repository initialized", git: "Local Git repository initialized", recipe_snapshotted: "Frozen check recipe saved", recipe: "Frozen check recipe saved", registered: "Project registered", registration: "Project registered", run_requested: "First-feature planning requested", run_created: "First-feature run created", first_run: "First-feature run created", dependencies: "Reviewed project dependencies installed", dependencies_installed: "Reviewed project dependencies installed", approved: "Exact setup approval recorded" };
     refs.list.replaceChildren(...(intake.progress || []).map((entry) => { const item = node("li"); item.append(node("span", "", labels[entry.step] || String(entry.step || "Setup record saved").replaceAll("_", " "))); if (entry.at && !Number.isNaN(Date.parse(entry.at))) { const time = node("time", "small muted", new Date(entry.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })); time.dateTime = entry.at; item.append(time); } return item; }));
     if (!refs.list.childElementCount) refs.list.append(node("li", "muted", "Waiting for the approved setup request."));
   }

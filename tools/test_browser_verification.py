@@ -67,6 +67,34 @@ raise SystemExit(1)
                     files=[dict(source=str(helper), path='helper.py'), dict(source=record['spec_path'], path='spec.json')],
                     timeout_seconds=10)
 
+    def test_profile_eligibility_and_frozen_browser_runtime(self):
+        from types import SimpleNamespace
+        directory = self.work.root.parent / 'delivery-starter'
+        directory.mkdir()
+        helper = directory / 'recipe.py'
+        helper.write_text('# trusted fixture helper; not executed\n')
+        manifest = directory / 'manifest.json'
+        dependencies = directory / 'dependencies.json'
+        dependencies.write_text('{}')
+        fake = SimpleNamespace(root=self.work.root, target=self.target, directory=self.work.directory,
+            load=lambda: {'definition': {'checks': [[sys.executable, str(helper), phase] for phase in ('compile', 'unit', 'smoke')]}})
+        for profile, expected in [('local-web-v1', True), ('react-ts-v1', True), ('next-ts-v1', True),
+                                  ('rust-cli-v1', False), ('node-api-ts-v1', False)]:
+            manifest.write_text(json.dumps({'starter_id': profile}))
+            self.assertEqual(BrowserVerification(fake).eligible(), expected, profile)
+        manifest.write_text(json.dumps({'starter_id': 'react-ts-v1'}))
+        def frozen_fixture(record):
+            value = self.recipe(record)
+            return value | {"files": value["files"] + record.get("starter_files", []), "timeout_seconds": 600}
+        self.browser.recipe_factory = frozen_fixture
+        view = self.prepare()
+        registered = self.browser.register(view['plan_hash'], view['candidate'], 'fixture-only')
+        spec = json.loads((self.browser.directory / f"spec-{view['plan_hash']}.json").read_text())
+        self.assertEqual(spec['starter_runtime']['id'], 'react-ts-v1')
+        self.assertEqual({item['path'] for item in spec['starter_runtime']['files']},
+                         {'recipe.py', 'manifest.json', 'dependencies.json'})
+        self.assertEqual(registered['timeout_seconds'], 600)
+
     def test_strict_declarative_plan(self):
         self.assertEqual(validate_plan(PLAN), PLAN)
         for bad in [step('visit', path='https://example.com/'), step('visit', path='//example.com/'),

@@ -173,6 +173,10 @@ jobs:
         run: python tools/test_dashboard.py
       - name: Check reviewed project setup and starter recipe
         run: python tools/test_project_setup.py
+      - name: Starter prerequisites use bounded local version probes and fixed installation guidance
+        run: python tools/test_project_prerequisites.py
+      - name: Starter catalog preserves recommendations and pinned dependency boundaries
+        run: python tools/test_starter_profiles.py
       - name: Durable project tasks preserve planning and check-profile authority
         run: python tools/test_project_tasks.py
       - name: Project overviews derive progress and verification from observed evidence

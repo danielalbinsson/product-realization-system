@@ -1,0 +1,20 @@
+{
+  "id": "node-api-ts-v1",
+  "name": "Node.js + TypeScript API",
+  "description": "Local JSON API with typed handlers and HTTP tests.",
+  "kind": "api",
+  "runtime": "node",
+  "files": [
+    "src/domain.ts",
+    "tests/domain.test.ts",
+    "tsconfig.tests.json",
+    ".gitignore",
+    "package.json",
+    "tsconfig.json",
+    "src/server.ts",
+    "src/index.ts",
+    "tests/server.test.ts",
+    "README.md",
+    "package-lock.json"
+  ]
+}

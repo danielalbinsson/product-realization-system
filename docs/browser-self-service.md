@@ -4,9 +4,11 @@ The default `./start` installs Playwright and its own Chromium under the checkou
 
 ## Complete a browser-feature review
 
-For the supported dependency-free Python starter (`app.py --port NUMBER`), a task blocked on missing browser observations offers **Prepare browser check**. This explicitly requests one product-lead call from the task's approved role budget. If that budget is exhausted, review the coordinator's extension request before preparing again.
+For supported Python (`app.py --port NUMBER`), React/Vite and Next.js starters, a task blocked on missing browser observations offers **Prepare browser check**. This explicitly requests one product-lead call from the task's approved role budget. If that budget is exhausted, review the coordinator's extension request before preparing again.
 
 Read the proposed cases and effects, enter your name, then choose **Run reviewed browser check**. The trusted runner exercises an isolated copy using declarative browser actions, records observations/screenshots and cleans up its own children. It does not use or change your real app's saved data. Preparation and verification are visible background jobs; opening or refreshing a page never starts them.
+
+React/Vite and Next.js checks use the frozen starter serving interface, verify and copy the approved installed dependencies, then build each isolated candidate copy without installing or fetching packages. Missing or changed dependencies must be repaired through the reviewed setup; browser verification cannot authorize a new installation. Rust CLI and Node API starters use CLI/HTTP checks rather than browser plans. See [project profiles](project-profiles.md).
 
 A successful current receipt allows the normal QA continuation. On a genuine assertion failure, **Send failed check to QA** submits that exact failure for a bounded fix review. A failed result cannot authorize candidate acceptance. After code changes, **Review for this candidate** explicitly rebinds the plan, and a fresh run must produce new passing evidence. **Prepare another plan** makes another explicit model call if the plan needs to change. Native/other project types keep their existing host-verification paths.
 

@@ -56,3 +56,7 @@ Only curated coordinator summaries and bounded activity excerpts are served. Raw
 ## Verification
 
 The approved scope is [local-dashboard-scope.md](local-dashboard-scope.md). Independent HTTP/authority testing and the batched desktop/narrow-window browser pass are recorded in [dashboard QA](local-dashboard-qa.md). Fixture mutations are distinct from read-only inspection of actual product projects. The [current status](current-status.md) records the latest completed work and limitations.
+
+## Project setup choices
+
+**New project** recommends a supported setup from the saved idea and explains its reason. You can override the suggestion before exact setup approval. Choose **Check requirements** to see required tools, observed versions and official manual installation guidance, then **Check again** after installing tools yourself. Python web, Rust CLI, React/TypeScript/Vite, Next.js/TypeScript and Node.js/TypeScript API profiles have their own protected checks. See [choosing a setup](project-profiles.md) and the [complete colleague walkthrough](tester-quickstart.md).

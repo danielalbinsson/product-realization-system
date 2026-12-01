@@ -598,6 +598,41 @@ class IntakeHTTPTests(unittest.TestCase):
         finally:
             connection.close()
 
+    def test_requirements_are_explicit_model_free_and_share_worker(self):
+        from test_starter_profiles import FIELDS, probe
+        status, payload = self.request('/api/intakes', FIELDS | {'starter_id': 'react-ts-v1'})
+        self.assertEqual(status, 201)
+        intake_id = payload['intake']['id']
+        path = f'/api/intakes/{intake_id}/actions'
+        entered, release = threading.Event(), threading.Event()
+        def local_probe(starter_id):
+            self.assertEqual(starter_id, 'react-ts-v1')
+            entered.set()
+            self.assertTrue(release.wait(3))
+            return probe()
+        self.server.dashboard.executor_factory = None
+        with mock.patch('delivery.project_prerequisites.check_prerequisites', side_effect=local_probe) as check:
+            self.request('/api/factory')
+            self.request('/api/intakes')
+            self.request(f'/api/intakes/{intake_id}')
+            check.assert_not_called()
+            self.assertEqual(self.request(path, {'action': 'check-prerequisites', 'command': ['unsafe']})[0], 409)
+            self.assertEqual(self.request(path, {'action': 'check-prerequisites'}, {'Origin': 'http://example.com'})[0], 403)
+            self.assertEqual(self.request(path, {'action': 'check-prerequisites'}, {'X-Delivery-Token': 'wrong'})[0], 401)
+            self.assertEqual(self.request(path, {'action': 'check-prerequisites'})[0], 202)
+            try:
+                self.assertTrue(entered.wait(2))
+                self.assertEqual(self.request(path, {'action': 'check-prerequisites'})[0], 409)
+                self.assertEqual(self.request('/api/job')[1]['job']['action'], 'check-prerequisites')
+            finally:
+                release.set()
+            self.assertEqual(self.wait_job()['status'], 'completed')
+            check.assert_called_once()
+        value = self.request(f'/api/intakes/{intake_id}')[1]['intake']
+        self.assertTrue(value['prerequisites']['ready'])
+        self.assertEqual(list(self.workspace.iterdir()), [])
+        self.assertEqual(self.executors, {})
+
     def saved_review(self):
         fields = {"name": "Browser fixture", "slug": "browser-fixture", "problem": "Synthetic testing problem",
                   "users": "Fixture users", "feature": "A bounded test feature"}

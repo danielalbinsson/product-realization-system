@@ -1,0 +1,21 @@
+{
+  "id": "react-ts-v1",
+  "name": "React + TypeScript",
+  "description": "Interactive browser app built with React and Vite.",
+  "kind": "web",
+  "runtime": "node",
+  "files": [
+    "src/domain.ts",
+    "tests/domain.test.ts",
+    "tsconfig.tests.json",
+    ".gitignore",
+    "package.json",
+    "index.html",
+    "src/main.tsx",
+    "src/App.tsx",
+    "src/style.css",
+    "tsconfig.json",
+    "README.md",
+    "package-lock.json"
+  ]
+}
