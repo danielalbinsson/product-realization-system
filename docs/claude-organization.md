@@ -6,11 +6,13 @@ The factory's Claude adapter uses bounded source snapshots and validated host-ap
 
 The initial organization-compatible runtime targets macOS and the default native Claude login. Install Claude Code and sign in to your permitted work account with `claude auth login`. The factory does not sign in, create credentials or change organization settings for you.
 
-Select the existing login profile:
+Select the existing login profile; no JSON file is needed:
 
 ```sh
-./start --execution-config examples/execution/claude-login.example.json
+./start --ai claude
 ```
+
+To switch back to your existing OpenAI/Codex login, stop the idle dashboard and run `./start --ai codex`. The advanced Claude profile remains at `examples/execution/claude-login.example.json` if you want to inspect or customize it. [Connection guidance](tester-quickstart.md#switch-between-existing-cli-accounts) explains both routes.
 
 Codex CLI remains installed for the factory's protected compile/test/HTTP checks. Selecting Claude controls model execution; it does not change frozen project checks or their network permissions.
 

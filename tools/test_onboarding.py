@@ -212,6 +212,10 @@ class BootstrapTests(unittest.TestCase):
         self.workspace.mkdir()
         self.caller = self.base / 'caller'
         self.caller.mkdir()
+        profiles = self.root / 'examples/execution'
+        profiles.mkdir(parents=True)
+        for name in ('codex-login.json', 'claude-login.example.json', 'openai-api.json'):
+            shutil.copy2(ROOT / 'examples/execution' / name, profiles / name)
         self.env = dict(os.environ, DELIVERY_PYTHON=sys.executable)
 
     def run_start(self, *args):
@@ -277,6 +281,31 @@ sys.exit(0)
         doctor_index = next(index for index, call in enumerate(calls) if 'doctor' in call['args'])
         self.assertLess(browser_index, doctor_index)
         self.assertIn('--check-browser', calls[doctor_index]['args'])
+
+    def test_builtin_ai_profiles_resolve_from_checkout_not_caller(self):
+        self.virtual_python()
+        for selected, filename in (('codex', 'codex-login.json'), ('claude', 'claude-login.example.json'),
+                                   ('openai-api', 'openai-api.json')):
+            with self.subTest(selected=selected):
+                result = self.run_start('--ai', selected, '--workspace', str(self.workspace), '--port', '0', '--no-browser', '--no-open')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('AI connection: ' + selected, result.stdout)
+                calls = [json.loads(line) for line in (self.root / 'capture.jsonl').read_text().splitlines()]
+                dashboard = [call for call in calls if 'dashboard' in call['args']][-1]
+                self.assertIn(str(self.root / 'examples/execution' / filename), dashboard['args'])
+                doctor = [call for call in calls if 'doctor' in call['args']][-1]
+                self.assertIn(str(self.root / 'examples/execution' / filename), doctor['args'])
+
+    def test_ambiguous_or_missing_profile_fails_before_environment_changes(self):
+        config = self.caller / 'custom.json'
+        config.write_text('{}')
+        for args in (('--ai', 'codex', '--execution-config', str(config)),
+                     ('--ai', 'unknown'), ('--execution-config', str(self.caller / 'missing.json'))):
+            with self.subTest(args=args):
+                result = self.run_start(*args, '--workspace', str(self.workspace))
+                self.assertEqual(result.returncode, 2)
+                self.assertFalse((self.root / '.venv').exists())
+                self.assertFalse((self.root / 'capture.jsonl').exists())
 
     def test_existing_broken_environment_is_preserved(self):
         environment = self.root / '.venv'

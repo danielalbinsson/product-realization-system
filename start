@@ -5,7 +5,7 @@ for argument in "$@"; do
   case "$argument" in
     -h|--help)
       cat <<'HELP'
-Usage: ./start [--workspace PATH] [--port NUMBER] [--execution-config FILE] [--state-dir PATH] [--no-open] [--no-browser]
+Usage: ./start [--workspace PATH] [--port NUMBER] [--ai codex|claude|openai-api | --execution-config FILE] [--state-dir PATH] [--no-open] [--no-browser]
 
 Prepare this checkout's .venv, check the selected local AI credentials and
 protected sandbox, then start the dashboard and open its session launch link.
@@ -13,6 +13,16 @@ Python 3.11+, Git and an installed Codex CLI are required. Codex is not installe
 or logged in automatically. No model is called by setup/readiness checks.
 First launch also installs managed Chromium for browser verification.
 Use --no-browser for CLI/API-only work without browser verification.
+
+AI connection (uses your existing CLI login; no JSON file needed):
+  ./start --ai codex       OpenAI through your existing Codex CLI account (default)
+  ./start --ai claude      Your existing native Claude CLI account
+  ./start --ai openai-api  OpenAI API; requires OPENAI_API_KEY in this terminal
+Custom route: --execution-config /absolute/path/to/profile.json
+Bundled profiles: examples/execution/ beside this launcher.
+Missing login: sign in with the official CLI, then rerun this launcher.
+Wait for active work, stop the old dashboard, then restart to change connection.
+Choose --port 0 only when you intentionally want another dashboard session.
 
 Default workspace: ~/DeliveryProjects (created as a regular directory if absent).
 An explicit --workspace must already exist. --port 0 selects a free local port.
@@ -47,7 +57,9 @@ root = Path(sys.argv[1])
 parser = argparse.ArgumentParser(description='Prepare and launch the local delivery tester alpha.')
 parser.add_argument('--workspace', type=Path)
 parser.add_argument('--port', type=int, default=8765)
-parser.add_argument('--execution-config', type=Path)
+connection = parser.add_mutually_exclusive_group()
+connection.add_argument('--ai', choices=('codex', 'claude', 'openai-api'))
+connection.add_argument('--execution-config', type=Path)
 parser.add_argument('--state-dir', type=Path)
 parser.add_argument('--no-open', action='store_true')
 parser.add_argument('--no-browser', action='store_true')
@@ -55,7 +67,14 @@ args = parser.parse_args(sys.argv[2:])
 if not 0 <= args.port <= 65535:
     parser.error('--port must be between 0 and 65535')
 # Resolve operator paths before changing the working directory.
-config = args.execution_config.expanduser().absolute() if args.execution_config else None
+builtins = {'codex': 'codex-login.json', 'claude': 'claude-login.example.json', 'openai-api': 'openai-api.json'}
+config = (root / 'examples' / 'execution' / builtins[args.ai] if args.ai else
+          args.execution_config.expanduser().absolute() if args.execution_config else None)
+if config and not config.is_file():
+    parser.error('Execution profile not found. Built-in profiles are in examples/execution beside ./start; use --ai codex or --ai claude, or pass an existing --execution-config file.')
+print('AI connection: ' + (args.ai or ('custom profile' if config else 'codex (default existing CLI login)')), flush=True)
+if config:
+    print('Execution profile: ' + str(config), flush=True)
 state_dir = args.state_dir.expanduser().absolute() if args.state_dir else None
 workspace = args.workspace.expanduser().absolute() if args.workspace else Path.home().resolve() / 'DeliveryProjects'
 if args.workspace is None:

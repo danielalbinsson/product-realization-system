@@ -28,6 +28,43 @@ An explicit workspace must already exist and must be a canonical regular directo
 
 ## Choose your AI connection
 
+The factory uses the official CLI for model work. A profile chooses the CLI/provider and model; it does **not** create a separate factory login and never contains a credential value. Codex is an OpenAI tool. Its existing-login route is different from the separately billed OpenAI API-key route.
+
+### Switch between existing CLI accounts
+
+Wait for active work to finish, stop the current dashboard with Ctrl-C in the terminal running it, then start one of these from the repository root:
+
+```sh
+./start --ai codex
+./start --ai claude
+```
+
+Choose one command. With no AI option, `./start` defaults to the existing Codex CLI login. If you have not signed in, run `codex login` or `claude auth login` in your own terminal first, then rerun the launcher. The factory checks your selected setup and uses that existing account; it does not open a new login automatically or ask you to paste CLI credentials into the dashboard.
+
+The dashboard's **AI connection** shows the route in use. Changing connection requires a restart; the running worker does not change just because you edit a file. Keep the same `--workspace` and `--state-dir` options if you supplied custom ones previously. Saved projects, tasks and decisions remain in that state directory; startup does not replay them. If a dashboard was started by an agent in the background, have that agent stop its owned idle server before relaunching. Use `--port 0` only when you intentionally want a separate session.
+
+### API keys and advanced profiles
+
+For OpenAI API usage, make `OPENAI_API_KEY` available in your terminal through your usual credential manager, then run:
+
+```sh
+./start --ai openai-api
+```
+
+This selects separately billed API usage, not your ChatGPT subscription. Never put the key in the command's profile file or paste it into chat.
+
+No JSON file is needed for those three named choices. Their bundled files are under `examples/execution/`, relative to the repository containing `./start`:
+
+| Named choice | Bundled profile |
+| --- | --- |
+| `--ai codex` | `examples/execution/codex-login.json` |
+| `--ai claude` | `examples/execution/claude-login.example.json` |
+| `--ai openai-api` | `examples/execution/openai-api.json` |
+
+The launcher prints the selected profile path without its contents. For a custom model or provider route, use `--execution-config /absolute/path/to/your-profile.json` instead of `--ai`. The two options cannot be combined. OpenRouter still requires an explicitly selected compatible model and its own key; see below.
+
+### Supported routes and evidence
+
 | Profile | Authentication | Current evidence |
 | --- | --- | --- |
 | Codex login (default) | Your existing CLI login | Real feature deliveries, conversation calls and local sandbox checks observed on the development Mac |
