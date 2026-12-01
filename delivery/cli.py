@@ -344,6 +344,15 @@ def cmd_run(args: argparse.Namespace) -> int:
     return exit_code
 
 
+def make_executor(settings):
+    """The composition root alone selects a concrete model harness."""
+    if getattr(settings, 'harness', 'codex') == 'claude-code':
+        from adapters.claude.executor import ClaudeExecutor
+        return ClaudeExecutor(settings=settings)
+    from adapters.codex.executor import CodexExecutor
+    return CodexExecutor(settings=settings)
+
+
 def cmd_work(args: argparse.Namespace) -> int:
     from adapters.codex.executor import CodexExecutor
     from delivery.execution.settings import load_settings
@@ -354,7 +363,7 @@ def cmd_work(args: argparse.Namespace) -> int:
     except (WorkError, OSError, ValueError):
         print('work: execution settings are invalid or unavailable. Check the operator-selected file.', file=sys.stderr)
         return 3
-    return handle_work(args, CodexExecutor(settings=settings))
+    return handle_work(args, make_executor(settings))
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:
@@ -362,11 +371,12 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     from adapters.codex.executor import CodexExecutor
     from delivery.execution.settings import load_settings
     from delivery.onboarding import doctor
+    from adapters.claude.executor import runtime_preflight
     from delivery.work import WorkError
     try:
         settings = load_settings(args.execution_config)
         report = doctor(settings, args.workspace, args.check_sandbox, port=args.port,
-                        check_executor=CodexExecutor(settings=settings) if args.check_sandbox else None)
+                        check_executor=CodexExecutor() if args.check_sandbox else None, check_browser=args.check_browser, runtime_preflight=runtime_preflight)
     except (WorkError, OSError, ValueError):
         print('doctor: execution settings or workspace are invalid or unavailable.', file=sys.stderr)
         return 3
@@ -384,6 +394,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 def cmd_dashboard(args: argparse.Namespace) -> int:
     from adapters.codex.executor import CodexExecutor
+    from adapters.web.recipe import recipe as browser_recipe
     from delivery.execution.settings import load_settings
     from delivery.dashboard import DashboardServer, parse_projects
     from delivery.project_setup import FactoryStore
@@ -393,8 +404,8 @@ def cmd_dashboard(args: argparse.Namespace) -> int:
         state_dir = args.state_dir or Path(git(CORE_ROOT, "rev-parse", "--path-format=absolute", "--git-dir")) / "control-room"
         factory_store = FactoryStore(state_dir, workspace=args.workspace)
         server = DashboardServer(parse_projects(args.project), port=args.port,
-                                 executor_factory=lambda target: CodexExecutor(settings=settings), factory_store=factory_store,
-                                 execution_info=settings.public_view())
+                                 executor_factory=lambda target: make_executor(settings), factory_store=factory_store,
+                                 execution_info=settings.public_view(), browser_recipe_factory=lambda record: browser_recipe(record, python=sys.executable))
     except (WorkError, OSError, ValueError) as exc:
         print(f"dashboard: refused — {exc}", file=sys.stderr)
         return 3
@@ -530,6 +541,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_doctor.add_argument('--execution-config', type=Path, help='operator-selected AI settings JSON')
     p_doctor.add_argument('--port', type=int, default=8765, help='check dashboard port; 0 selects a free port')
     p_doctor.add_argument('--check-sandbox', action='store_true', help='run an owned local, model-free sandbox probe')
+    p_doctor.add_argument('--check-browser', action='store_true', help='launch and close the managed Chromium browser; no model call')
     p_doctor.add_argument('--json', action='store_true', help='print a machine-readable readiness report')
     p_doctor.set_defaults(func=cmd_doctor)
 

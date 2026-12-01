@@ -17,7 +17,7 @@ class SettingsError(ValueError):
     """A safe operator-facing configuration error, without supplied values."""
 
 
-PROVIDERS = {'codex-login', 'openai-api', 'openrouter'}
+PROVIDERS = {'codex-login', 'openai-api', 'openrouter', 'claude-login', 'claude-openrouter'}
 _MODEL = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}\Z')
 _ENV_NAME = re.compile(r'[A-Z_][A-Z0-9_]{0,79}\Z')
 _RESERVED_ENV = {
@@ -28,8 +28,10 @@ _RESERVED_ENV = {
     'ALL_PROXY', 'NO_PROXY', 'GIT_CONFIG', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM',
 }
 _BASE_URLS = {'openai-api': 'https://api.openai.com/v1',
-              'openrouter': 'https://openrouter.ai/api/v1'}
-_DEFAULT_KEYS = {'openai-api': 'OPENAI_API_KEY', 'openrouter': 'OPENROUTER_API_KEY'}
+              'openrouter': 'https://openrouter.ai/api/v1',
+              'claude-openrouter': 'https://openrouter.ai/api'}
+_DEFAULT_KEYS = {'openai-api': 'OPENAI_API_KEY', 'openrouter': 'OPENROUTER_API_KEY',
+                 'claude-openrouter': 'OPENROUTER_API_KEY'}
 
 
 def _usable_credential(value: str) -> bool:
@@ -45,13 +47,13 @@ class ExecutionSettings:
 
     def __post_init__(self):
         if not isinstance(self.provider, str) or self.provider not in PROVIDERS:
-            raise SettingsError('Choose codex-login, openai-api or openrouter as the execution provider.')
+            raise SettingsError('Choose a supported Codex or Claude execution provider.')
         if self.model is not None and (not isinstance(self.model, str) or not _MODEL.fullmatch(self.model)):
             raise SettingsError('The execution model must be a model identifier without spaces or control characters.')
-        if self.provider == 'openrouter' and not self.model:
-            raise SettingsError('OpenRouter requires an explicit model identifier supporting Responses, tools and structured outputs.')
-        if self.provider == 'codex-login' and self.api_key_env is not None:
-            raise SettingsError('The codex-login profile uses the local CLI login, not an API-key environment variable.')
+        if self.provider in {'openrouter', 'claude-openrouter'} and not self.model:
+            raise SettingsError('OpenRouter requires an explicit model identifier supporting the selected harness and structured outputs.')
+        if self.provider in {'codex-login', 'claude-login'} and self.api_key_env is not None:
+            raise SettingsError('A login profile uses the local CLI login, not an API-key environment variable.')
         if self.api_key_env is not None and (
                 not isinstance(self.api_key_env, str) or not _ENV_NAME.fullmatch(self.api_key_env)
                 or not self.api_key_env.endswith(('_KEY', '_TOKEN'))
@@ -62,19 +64,34 @@ class ExecutionSettings:
     def credential_env_name(self) -> str | None:
         return self.api_key_env or _DEFAULT_KEYS.get(self.provider)
 
+    @property
+    def harness(self) -> str:
+        return 'claude-code' if self.provider.startswith('claude-') else 'codex'
+
+    @property
+    def model_binary(self) -> str:
+        return 'claude' if self.harness == 'claude-code' else 'codex'
+
     def public_view(self) -> dict:
-        return {'schema_version': 1, 'provider': self.provider, 'model': self.model,
+        result = {'schema_version': 1, 'provider': self.provider, 'model': self.model,
                 'api_key_env': self.credential_env_name(), 'base_url': _BASE_URLS.get(self.provider),
-                'harness': 'codex', 'check_runner': 'codex',
+                'harness': self.harness, 'check_runner': 'codex',
                 'compatibility': 'Local Codex login' if self.provider == 'codex-login' else
                 'Explicit Responses API route; model and credentials require a live verification.'}
+        if self.harness == 'claude-code':
+            result.update(execution_mode='Bounded text snapshot with validated host-applied edits; model tools disabled.',
+                          compatibility='Local Claude login; bounded text-repository adapter requires a live trial.' if self.provider == 'claude-login' else
+                          'Explicit Anthropic-compatible OpenRouter route; account/model compatibility requires a live trial.')
+        return result
 
     def preflight(self) -> dict:
         name = self.credential_env_name()
         if name is None:
-            return {'ready': True, 'credential': 'codex-login', 'api_key_env': None,
+            label = 'Claude' if self.harness == 'claude-code' else 'Codex'
+            command = 'claude auth status' if self.harness == 'claude-code' else 'codex login status'
+            return {'ready': True, 'credential': self.provider, 'api_key_env': None,
                     'key_present': None, 'verified': False,
-                    'message': 'Uses the local Codex login. Check codex login status before starting work.'}
+                    'message': f'Uses the local {label} login. Check {command} before starting work.'}
         value = os.environ.get(name, '')
         present = _usable_credential(value)
         return {'ready': present, 'credential': 'environment', 'api_key_env': name,
@@ -92,6 +109,8 @@ class ExecutionSettings:
         return {name: value}
 
     def cli_flags(self) -> list[str]:
+        if self.harness != 'codex':
+            raise SettingsError('Claude profiles require the Claude execution adapter.')
         flags = []
         if self.provider != 'codex-login':
             provider_id = 'delivery_openai_api' if self.provider == 'openai-api' else 'delivery_openrouter'

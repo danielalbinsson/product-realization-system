@@ -1,5 +1,8 @@
 # Software automation: current status
 
+Latest update, 2026-12-01: the local dashboard, project setup, task conversations, explicit AI profiles and tester launcher are published on `feat/local-control-room`. Alpha Notes is the real first-app rehearsal and is registered locally with candidate acceptance still pending. The follow-up adds a managed browser toolkit, reviewable candidate-bound declarative checks and bounded Claude Code execution with protected Codex checks. See [current independent QA](browser-self-service-qa.md) and [tester walkthrough](tester-quickstart.md) for verified behavior and remaining live-account/independent-machine limits. Historical entries below retain the claims and evidence from their own dates.
+
+
 Updated 2026-11-25 after the first accepted real-feature pilot (2026-11-24). Current claim: **a local coordinator has delivered an accepted real product feature through observed checks and independent QA, with explicit human gates and recorded operator intervention**. Real reuse across two product types is now observed; full unattended delivery and configuration-only onboarding remain unproven.
 
 ## Implemented

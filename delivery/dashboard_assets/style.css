@@ -153,6 +153,11 @@
 .execution-connection{padding:0 8px;margin:0 0 24px;font-size:12px;line-height:1.6;overflow-wrap:anywhere}
 .execution-connection summary{font-size:13px;font-weight:600;color:var(--ink)}
 .execution-connection p{margin:8px 0;color:var(--muted)}
+.browser-verification .identifier{white-space:pre-wrap;overflow-wrap:anywhere;margin:20px 0}
+.browser-cases{padding-left:22px;margin:20px 0;font-size:14px;line-height:1.7;overflow-wrap:anywhere}
+.browser-cases>li{padding:9px 0}.browser-cases summary{font-size:14px;color:var(--ink)}
+.browser-cases details>ol{padding-left:20px;font-size:13px;color:var(--muted);white-space:pre-wrap}
+.browser-controls{display:flex;flex-wrap:wrap;gap:10px;margin:20px 0}.browser-controls .button{max-width:100%;white-space:normal;text-align:left}
 .discussion-composer .field,.discussion-draft-form .field{font-size:13px;margin:0 0 20px}
 .discussion-composer textarea,.discussion-draft-form input,.discussion-draft-form textarea,.discussion-draft-form select{font:inherit;font-size:14px;line-height:1.6;padding:11px 12px;max-width:100%;width:100%;min-width:0;color:var(--ink);background:var(--surface);border:1px solid #b9c1b4;border-radius:5px}
 .discussion-composer textarea{min-height:125px}

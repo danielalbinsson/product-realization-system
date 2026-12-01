@@ -17,6 +17,25 @@ from delivery.execution.settings import ExecutionSettings, SettingsError, load_s
 
 
 class ExecutionSettingsTests(unittest.TestCase):
+    def test_claude_profiles_are_explicit_and_keep_codex_check_runner(self):
+        login = load_settings(self.profile({'schema_version': 1, 'provider': 'claude-login'}))
+        self.assertEqual(login.harness, 'claude-code')
+        self.assertEqual(login.model_binary, 'claude')
+        self.assertEqual(login.public_view()['check_runner'], 'codex')
+        self.assertIn('tools disabled', login.public_view()['execution_mode'])
+        self.assertIsNone(login.credential_env_name())
+        self.assertEqual(login.preflight()['credential'], 'claude-login')
+        with self.assertRaises(SettingsError):
+            login.cli_flags()
+        with self.assertRaises(SettingsError):
+            ExecutionSettings(provider='claude-openrouter')
+        with self.assertRaises(SettingsError):
+            ExecutionSettings(provider='claude-login', api_key_env='TEAM_API_KEY')
+        router = ExecutionSettings(provider='claude-openrouter', model='example/model')
+        self.assertEqual(router.public_view()['base_url'], 'https://openrouter.ai/api')
+        self.assertEqual(router.credential_env_name(), 'OPENROUTER_API_KEY')
+        self.assertEqual(ExecutionSettings().model_binary, 'codex')
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)

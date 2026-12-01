@@ -114,6 +114,26 @@ class OnboardingTests(unittest.TestCase):
         self.assertNotIn(['login', 'status'], [call['args'] for call in self.calls()])
         self.assertFalse(any(call['secret_present'] for call in self.calls()))
 
+    def test_claude_policy_refusal_prevents_ready_without_exposing_details(self):
+        settings = ExecutionSettings(provider='claude-openrouter', model='provider/model')
+        original = _probe
+        def probe(argv, **kwargs):
+            if argv[0] == '/fixture/claude':
+                return 0, '--json-schema --tools --setting-sources --no-session-persistence --strict-mcp-config'
+            return original(argv, **kwargs)
+        boundary = mock.Mock(side_effect=ValueError('private-policy-details'))
+        original_which = shutil.which
+        with mock.patch.dict(os.environ, {'OPENROUTER_API_KEY': 'private-stub-secret'}), mock.patch(
+                'delivery.onboarding.shutil.which', side_effect=lambda name: '/fixture/claude' if name == 'claude' else original_which(name)), mock.patch(
+                'delivery.onboarding._probe', side_effect=probe):
+            result = doctor(settings, self.workspace, port=0, binary=str(self.binary), runtime_preflight=boundary)
+        boundary.assert_called_once_with('/fixture/claude', settings)
+        self.assertFalse(result['ready'])
+        self.assertFalse(result['model_called'])
+        self.assertEqual(next(check['status'] for check in result['checks'] if check['id'] == 'credentials'), 'failed')
+        self.assertNotIn('private-policy-details', json.dumps(result))
+        self.assertNotIn('private-stub-secret', json.dumps(result))
+
     def test_optional_sandbox_uses_checked_guest_marker_and_is_model_free(self):
         result = self.check(check_sandbox=True)
         self.assertTrue(result['ready'])
@@ -165,6 +185,7 @@ class BootstrapTests(unittest.TestCase):
         self.root.mkdir()
         shutil.copy2(ROOT / 'start', self.root / 'start')
         (self.root / 'requirements.txt').write_text('PyYAML>=6.0\njsonschema>=4.17\n')
+        (self.root / 'requirements-browser.txt').write_text('-r requirements.txt\nplaywright>=1.58,<2\n')
         self.workspace = self.base / 'workspace with spaces'
         self.workspace.mkdir()
         self.caller = self.base / 'caller'
@@ -203,7 +224,7 @@ sys.exit(0)
         (self.root / '.venv/.delivery-requirements.sha256').write_text(hashlib.sha256(requirements).hexdigest())
         config = self.caller / 'model profile.json'
         config.write_text('{}')
-        result = self.run_start('--workspace', str(self.workspace), '--port', '0', '--execution-config', config.name, '--no-open')
+        result = self.run_start('--workspace', str(self.workspace), '--port', '0', '--execution-config', config.name, '--no-open', '--no-browser')
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = [json.loads(line) for line in (self.root / 'capture.jsonl').read_text().splitlines()]
         self.assertFalse(any('pip' in call['args'] for call in calls))
@@ -222,6 +243,18 @@ sys.exit(0)
         calls = [json.loads(line) for line in (self.root / 'capture.jsonl').read_text().splitlines()]
         self.assertEqual(sum('pip' in call['args'] for call in calls), 1)
         self.assertFalse(any('dashboard' in call['args'] for call in calls))
+
+    def test_default_bootstrap_installs_browser_before_checked_launch(self):
+        self.virtual_python()
+        result = self.run_start('--workspace', str(self.workspace), '--port', '0', '--no-open')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = [json.loads(line) for line in (self.root / 'capture.jsonl').read_text().splitlines()]
+        install = next(call for call in calls if 'pip' in call['args'])
+        self.assertIn(str(self.root / 'requirements-browser.txt'), install['args'])
+        browser_index = next(index for index, call in enumerate(calls) if 'delivery.browser_toolkit' in call['args'])
+        doctor_index = next(index for index, call in enumerate(calls) if 'doctor' in call['args'])
+        self.assertLess(browser_index, doctor_index)
+        self.assertIn('--check-browser', calls[doctor_index]['args'])
 
     def test_existing_broken_environment_is_preserved(self):
         environment = self.root / '.venv'

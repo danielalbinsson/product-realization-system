@@ -1,0 +1,510 @@
+"""Fixed local browser observer. Plans contain no executable code or argv.
+
+The trusted parent never imports candidate modules. App and browser each run in
+their own local-only Codex sandbox; only private runtime copies are writable.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+from urllib.parse import urlsplit
+import urllib.request
+import uuid
+
+ENV_KEYS = {'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR', 'TMP', 'TEMP', 'CODEX_HOME'}
+
+
+def write(path, value):
+    temporary = path.with_suffix(path.suffix + '.new')
+    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2))
+    temporary.replace(path)
+
+
+def read(path, limit=1_000_000):
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > limit:
+        raise ValueError('Unsafe or oversized runtime evidence.')
+    return json.loads(path.read_text())
+
+
+def environment(workspace):
+    result = {key: value for key, value in os.environ.items() if key in ENV_KEYS}
+    temporary = workspace / '.runtime-tmp'
+    temporary.mkdir(exist_ok=True)
+    result.update(TMPDIR=str(temporary), TMP=str(temporary), TEMP=str(temporary), PYTHONDONTWRITEBYTECODE='1')
+    result['PLAYWRIGHT_BROWSERS_PATH'] = str(Path(sys.prefix) / 'delivery-browsers')
+    return result
+
+
+def init_workspace(path):
+    path.mkdir()
+    empty = path / '.empty-template'
+    empty.mkdir()
+    subprocess.run(['git', 'init', '-q', f'--template={empty}', str(path)], check=True,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+
+
+def source_bytes(target, relative):
+    """Walk source through no-follow descriptors before reading any bytes."""
+    descriptor = os.open(target, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        for component in relative.parts[:-1]:
+            child = os.open(component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=descriptor)
+            os.close(descriptor)
+            descriptor = child
+        file_descriptor = os.open(relative.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=descriptor)
+        with os.fdopen(file_descriptor, 'rb') as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > 8 * 1024 * 1024:
+                raise ValueError('Unsafe source-copy file.')
+            return stream.read(8 * 1024 * 1024 + 1)
+    finally:
+        os.close(descriptor)
+
+
+def sandbox(argv, workspace, marker, protected):
+    from adapters.codex.executor import CodexExecutor
+    command = CodexExecutor().check_command(argv, workspace, marker, network_mode='loopback')
+    # Explicit read overlays prevent inherited /tmp allowances from exposing the
+    # original source/controller or the other worker's workspace.
+    read_roots = {Path('/tmp'), Path('/private/tmp'), Path(tempfile.gettempdir()).resolve(), Path(sys.prefix).resolve()}
+    filesystem = {str(path): 'read' for path in read_roots}
+    for path in protected:
+        filesystem[str(Path(path).resolve())] = 'deny'
+    for name in ('.codex', '.claude', '.ssh', '.aws', '.config', '.netrc', '.npmrc',
+                 '.git-credentials', '.gnupg', '.kube', '.docker', '.azure',
+                 'Library/Keychains', 'Library/Application Support/Google/Chrome',
+                 'Library/Application Support/Firefox', 'Library/Safari'):
+        path = Path.home() / name
+        filesystem[str(path.resolve())] = 'deny'
+    if os.environ.get('CODEX_HOME'):
+        filesystem[str(Path(os.environ['CODEX_HOME']).resolve())] = 'deny'
+    # The reviewed Python environment is software, not operator state. It may
+    # be nested below the denied core checkout, so its explicit read entry is
+    # more specific than the checkout denial.
+    filesystem[str(Path(sys.prefix).resolve())] = 'read'
+    filesystem[str(workspace)] = 'write'
+    filesystem[str(workspace / '.git')] = 'read'
+    table = ','.join(json.dumps(path) + '=' + json.dumps(mode) for path, mode in sorted(filesystem.items()))
+    profile = ('permissions.delivery-checks={extends=":workspace",network={enabled=true,'
+               'allow_local_binding=true,allowed_domains=[]},filesystem={' + table + '}}')
+    for index, value in enumerate(command):
+        if value.startswith('permissions.delivery-checks='):
+            command[index] = profile
+            break
+    else:
+        raise ValueError('The protected browser sandbox profile could not be constructed.')
+    return command
+
+
+def _group_alive(group):
+    snapshot = subprocess.run(['ps', '-axo', 'pgid=,stat='], check=True,
+                              capture_output=True, text=True, timeout=3)
+    for line in snapshot.stdout.splitlines():
+        fields = line.split()
+        if len(fields) != 2 or not fields[0].isdigit():
+            raise ValueError('Owned process-group cleanup could not be inspected.')
+        if int(fields[0]) == group and not fields[1].startswith('Z'):
+            return True
+    return False
+
+
+def stop(process, port=None):
+    # Darwin may reject a duplicate killpg after the owned group has exited.
+    # Inspect actual group membership; never suppress EPERM for live children.
+    if not getattr(process, '_delivery_stopped', False):
+        def terminate(sig):
+            try:
+                os.killpg(process.pid, sig)
+            except ProcessLookupError:
+                pass
+            except PermissionError:
+                if process.poll() is None or _group_alive(process.pid):
+                    raise
+
+        if process.poll() is None or _group_alive(process.pid):
+            terminate(signal.SIGTERM)
+        try:
+            process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            pass
+        if _group_alive(process.pid):
+            terminate(signal.SIGKILL)
+        process.wait(timeout=3)
+        for _ in range(30):
+            if not _group_alive(process.pid):
+                break
+            time.sleep(.025)
+        else:
+            raise ValueError('An owned process group did not terminate during cleanup.')
+        process._delivery_stopped = True
+    if port:
+        for _ in range(30):
+            with socket.socket() as connection:
+                connection.settimeout(.1)
+                if connection.connect_ex(('127.0.0.1', port)) != 0:
+                    return
+            time.sleep(.05)
+        raise ValueError('An owned application listener did not close during cleanup.')
+
+
+def readonly_storage(app, on, saved_modes):
+    local = app / '.local'
+    if local.is_symlink():
+        raise ValueError('Copied local storage became a symlink.')
+    if on:
+        if saved_modes:
+            raise ValueError('Copied local storage is already read-only.')
+        if not local.is_dir():
+            raise ValueError('The reviewed read-only test needs copied .local storage to exist first.')
+        entries = [local, *local.rglob('*')]
+        for path in entries:
+            info = path.lstat()
+            if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+                raise ValueError('Copied local storage contains an unsupported file.')
+            saved_modes.append((path, stat.S_IMODE(info.st_mode)))
+        for path, mode in reversed(saved_modes):
+            path.chmod(mode & ~0o222)
+    else:
+        for path, mode in saved_modes:
+            if path.exists() and not path.is_symlink():
+                path.chmod(mode)
+        saved_modes.clear()
+
+
+def worker(config_path):
+    config = read(config_path)
+    workspace = config_path.parent
+    os.environ['PLAYWRIGHT_BROWSERS_PATH'] = str(Path(sys.prefix) / 'delivery-browsers')
+    from playwright.sync_api import sync_playwright, expect
+    observed, screenshots, errors, rejected = [], [], [], []
+    origin = config['origin']
+    sequence = 0
+
+    def control(case_index, step_index, operation):
+        nonlocal sequence, origin
+        sequence += 1
+        request = workspace / f'control-{sequence}.json'
+        response = workspace / f'response-{sequence}.json'
+        write(request, {'sequence': sequence, 'case': case_index, 'step': step_index, 'operation': operation})
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            if response.exists():
+                result = read(response)
+                if result.get('error'):
+                    raise ValueError(result['error'])
+                origin = result.get('origin', origin)
+                return
+            time.sleep(.05)
+        raise ValueError('The owned application control did not finish in time.')
+
+    def locator(page, target):
+        if target['by'] == 'label':
+            return page.get_by_label(target['name'], exact=True)
+        if target['by'] == 'text':
+            return page.get_by_text(target['name'], exact=True)
+        if target['name']:
+            return page.get_by_role(target['role'], name=target['name'], exact=True)
+        return page.get_by_role(target['role'])
+
+    with sync_playwright() as runtime:
+        browser = runtime.chromium.launch(headless=True, downloads_path=str(workspace / '.downloads'),
+                                         args=['--disable-background-networking', '--single-process', '--no-zygote'])
+        context = browser.new_context(viewport=config['viewport'], service_workers='block', accept_downloads=False)
+        def route(request):
+            parsed = urlsplit(request.request.url)
+            current = urlsplit(origin)
+            if parsed.scheme in {'http', 'https'} and parsed.scheme == current.scheme and parsed.netloc == current.netloc:
+                request.continue_()
+            else:
+                rejected.append(request.request.url[:500])
+                request.abort()
+        context.route('**/*', route)
+        context.route_web_socket('**/*', lambda websocket: websocket.close())
+        context.on('page', lambda page: page.on('popup', lambda popup: popup.close()))
+        try:
+            for case_index, case in enumerate(config['plan']['cases']):
+                page = context.new_page()
+                page.on('pageerror', lambda error: errors.append(str(error)[:1000]))
+                page.goto(origin + '/', wait_until='domcontentloaded', timeout=10_000)
+                steps, failure = [], None
+                try:
+                    for step_index, step in enumerate(case['steps']):
+                        if time.monotonic() > config['deadline']:
+                            raise ValueError('The bounded browser-check deadline was reached.')
+                        action = step['action']
+                        item = locator(page, step['target']) if step['target'] else None
+                        value = None
+                        if action == 'visit':
+                            page.goto(origin + step['path'], wait_until='domcontentloaded', timeout=10_000)
+                        elif action == 'fill':
+                            item.fill(step['value'], timeout=5000)
+                        elif action == 'press':
+                            if item is None:
+                                page.keyboard.press(step['value'])
+                            else:
+                                item.press(step['value'], timeout=5000)
+                        elif action == 'click':
+                            item.click(timeout=5000)
+                        elif action == 'assert_text':
+                            expect(item).to_have_text(step['value'], timeout=5000)
+                            value = item.inner_text()[:2000]
+                        elif action == 'assert_contains':
+                            expect(item).to_contain_text(step['value'], timeout=5000)
+                            value = item.inner_text()[:2000]
+                        elif action == 'assert_value':
+                            expect(item).to_have_value(step['value'], timeout=5000)
+                            value = item.input_value()[:2000]
+                        elif action == 'assert_count':
+                            expect(item).to_have_count(step['count'], timeout=5000)
+                            value = item.count()
+                        elif action == 'assert_visible':
+                            expect(item).to_be_visible(timeout=5000)
+                            value = True
+                        elif action == 'reload':
+                            page.reload(wait_until='domcontentloaded', timeout=10_000)
+                        elif action == 'restart':
+                            path = urlsplit(page.url).path
+                            control(case_index, step_index, 'restart')
+                            page.goto(origin + path, wait_until='domcontentloaded', timeout=10_000)
+                        elif action == 'storage_readonly':
+                            control(case_index, step_index, 'storage_' + step['value'])
+                        steps.append({'action': action, 'status': 'passed', 'observed': value})
+                except Exception as error:
+                    failure = str(error)[:2000]
+                finally:
+                    # The parent restores copied storage between cases, including a failed case.
+                    control(case_index, -1, 'restore_storage')
+                    if case_index < 8:
+                        name = f'case-{case_index + 1}.png'
+                        page.screenshot(path=str(workspace / name), full_page=True, timeout=5000)
+                        screenshots.append(name)
+                    page.close()
+                observed.append({'id': case['id'], 'status': 'failed' if failure else 'passed', 'steps': steps, 'error': failure})
+                write(workspace / 'browser-observations.json', {'cases': observed, 'screenshots': screenshots,
+                                                              'page_errors': errors, 'external_requests_blocked': rejected})
+                if failure:
+                    break
+        finally:
+            context.close()
+            browser.close()
+    write(workspace / 'browser-observations.json', {'cases': observed, 'screenshots': screenshots,
+                                                  'page_errors': errors, 'external_requests_blocked': rejected})
+    if errors or rejected or len(observed) != len(config['plan']['cases']) or any(case['status'] != 'passed' for case in observed):
+        raise ValueError('Browser observations did not satisfy every reviewed check.')
+
+
+def run(args):
+    sys.path.insert(0, args.core)
+    from delivery.browser_verification import validate_plan
+    from delivery.work import source_fingerprint, digest
+    target, output = Path(args.target).resolve(), Path(args.output).resolve()
+    spec = read(Path(args.spec))
+    plan = validate_plan(spec['plan'])
+    assert spec['target'] == str(target) and source_fingerprint(target) == spec['candidate'], 'Candidate changed before browser verification.'
+    binding = {key: spec[key] for key in ('target', 'run_id', 'candidate', 'definition_digest', 'plan')}
+    assert digest(binding) == spec['plan_hash'], 'Reviewed browser plan hash changed.'
+    output.mkdir(exist_ok=True, parents=True)
+    host = {'candidate': spec['candidate'], 'plan_hash': spec['plan_hash'], 'viewports': [], 'children': [], 'cleanup_verified': True}
+    artifacts, observations, failure = [], [], None
+    children = []
+    deadline = time.monotonic() + 150
+    def launch_app(app, protected, label):
+        marker = app / f'.guest-{uuid.uuid4().hex}'
+        stdout, stderr = app / f'.stdout-{label}', app / f'.stderr-{label}'
+        nonce = uuid.uuid4().hex
+        env = environment(app)
+        env['DELIVERY_SMOKE_TOKEN'] = nonce
+        with stdout.open('wb') as out, stderr.open('wb') as err:
+            process = subprocess.Popen(sandbox([args.python, '-c', "import os,runpy,sys; os.environ['DELIVERY_SMOKE_TOKEN']=sys.argv.pop(1); p=sys.argv[1]; sys.argv=sys.argv[1:]; runpy.run_path(p,run_name='__main__')", nonce, str(app / 'app.py'), '--port', '0'], app, marker, protected),
+                                       cwd=app, stdout=out, stderr=err, stdin=subprocess.DEVNULL,
+                                       env=env, start_new_session=True)
+        children.append((process, None))
+        limit = min(deadline, time.monotonic() + 15)
+        while time.monotonic() < limit:
+            for line in stdout.read_text(errors='replace').splitlines():
+                try:
+                    value = json.loads(line)
+                except ValueError:
+                    continue
+                port = value.get('port') if isinstance(value, dict) else None
+                if type(port) is int and 0 < port < 65536:
+                    with urllib.request.urlopen(f'http://127.0.0.1:{port}/health', timeout=3) as response:
+                        health = json.load(response)
+                    if health.get('smoke_token') != nonce or not marker.is_file():
+                        raise ValueError('Owned application health/start evidence did not match: ' + json.dumps({'health': health, 'marker': marker.is_file()}))
+                    children[-1] = (process, port)
+                    host['children'].append({'pid': process.pid, 'port': port, 'kind': 'app', 'guest_started': True})
+                    return process, port
+            if process.poll() is not None:
+                raise ValueError('The protected app exited before reporting its owned listener: ' + stderr.read_text(errors='replace')[-8000:])
+            time.sleep(.05)
+        raise ValueError('Owned app startup timed out.')
+    try:
+        with tempfile.TemporaryDirectory(prefix='delivery-browser-') as name:
+            base = Path(name).resolve()
+            for viewport_name, width, height in [('desktop', 1440, 960), ('narrow', 390, 844)]:
+                app, browser = base / (viewport_name + '-app'), base / (viewport_name + '-browser')
+                init_workspace(app)
+                init_workspace(browser)
+                if len(spec['files']) > 256 or sum(entry['bytes'] for entry in spec['files']) > 8 * 1024 * 1024:
+                    raise ValueError('Reviewed source manifest exceeds the copy bound.')
+                for entry in spec['files']:
+                    relative = Path(entry['path'])
+                    if (relative.is_absolute() or '..' in relative.parts or relative.name.startswith('.env.')
+                            or any(part in {'.git', '.local', '.env', '.codex', '.claude', '.agents'} for part in relative.parts)):
+                        raise ValueError('Unsafe source-copy path.')
+                    data = source_bytes(target, relative)
+                    if hashlib.sha256(data).hexdigest() != entry['sha256'] or len(data) != entry['bytes']:
+                        raise ValueError('Candidate source changed during runtime copying.')
+                    destination = app / relative
+                    destination.parent.mkdir(exist_ok=True, parents=True)
+                    destination.write_bytes(data)
+                original_git = subprocess.check_output(['git', '-C', str(target), 'rev-parse', '--path-format=absolute', '--git-dir'], text=True).strip()
+                original_common = subprocess.check_output(['git', '-C', str(target), 'rev-parse', '--path-format=absolute', '--git-common-dir'], text=True).strip()
+                core_git = subprocess.check_output(['git', '-C', args.core, 'rev-parse', '--path-format=absolute', '--git-dir'], text=True).strip()
+                core_root = Path(args.core).resolve()
+                runtime_root = Path(sys.prefix).resolve()
+                # Deny controller contents individually: the bundled Python runtime
+                # needs parent traversal, and macOS deny rules override child allows.
+                controller_children = [path.resolve() for path in core_root.iterdir()
+                                       if path.resolve() != runtime_root]
+                private_roots = [target, target / '.git', Path(original_git), Path(original_common), *controller_children, Path(core_git)]
+                protected = [*private_roots, browser]
+                process, port = launch_app(app, protected, 'initial')
+                origin = f'http://127.0.0.1:{port}'
+                config = {'plan': plan, 'origin': origin, 'viewport': {'width': width, 'height': height}, 'deadline': deadline}
+                config_path = browser / 'config.json'
+                write(config_path, config)
+                marker = browser / '.worker-started'
+                log = browser / '.worker.log'
+                worker_program = browser / '.git' / 'browser-worker.py'
+                worker_program.write_bytes(Path(__file__).read_bytes())
+                with log.open('wb') as out:
+                    worker_process = subprocess.Popen(sandbox([args.python, str(worker_program), '--worker', str(config_path),
+                        '--python', args.python], browser, marker, [*private_roots, app]),
+                        cwd=browser, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                        env=environment(browser), start_new_session=True)
+                children.append((worker_process, None))
+                modes, sequence = [], 0
+                try:
+                    while worker_process.poll() is None and time.monotonic() < deadline:
+                        request_path = browser / f'control-{sequence + 1}.json'
+                        if request_path.exists():
+                            request = read(request_path, 2000)
+                            sequence += 1
+                            case_index, step_index = request.get('case'), request.get('step')
+                            if type(case_index) is not int or not 0 <= case_index < len(plan['cases']):
+                                raise ValueError('Unreviewed browser control case.')
+                            operation = request.get('operation')
+                            if operation == 'restore_storage' and step_index == -1:
+                                readonly_storage(app, False, modes)
+                            else:
+                                step = plan['cases'][case_index]['steps'][step_index]
+                                if operation == 'restart' and step['action'] == 'restart':
+                                    previous_port = port
+                                    stop(process, port)
+                                    for retry in range(3):
+                                        process, port = launch_app(app, protected, f'{sequence}-{retry}')
+                                        if port != previous_port:
+                                            break
+                                        stop(process, port)
+                                    else:
+                                        raise ValueError('Restart could not acquire a distinct owned listener.')
+                                    origin = f'http://127.0.0.1:{port}'
+                                elif operation == 'storage_' + str(step['value']) and step['action'] == 'storage_readonly':
+                                    readonly_storage(app, step['value'] == 'on', modes)
+                                else:
+                                    raise ValueError('Unreviewed browser control operation.')
+                            write(browser / f'response-{sequence}.json', {'origin': origin})
+                        time.sleep(.025)
+                    if worker_process.poll() is None:
+                        raise ValueError('The browser evidence deadline was reached.')
+                    if not marker.is_file():
+                        shutil.copyfile(log, output / f'{viewport_name}-worker-error.txt')
+                        artifacts.append({'path': f'{viewport_name}-worker-error.txt', 'description': 'Observed protected browser failure.'})
+                        raise ValueError('The protected browser worker did not start; inspect its bounded diagnostics.')
+                    if worker_process.returncode != 0:
+                        (output / f'{viewport_name}-worker-error.txt').write_bytes(log.read_bytes()[:64_000])
+                        artifacts.append({'path': f'{viewport_name}-worker-error.txt', 'description': 'Observed protected browser assertion diagnostics.'})
+                    result_path = browser / 'browser-observations.json'
+                    if not result_path.exists():
+                        raise ValueError('The browser did not produce machine observations.')
+                    result = read(result_path)
+                    write(output / f'{viewport_name}-observations.json', result)
+                    artifacts.append({'path': f'{viewport_name}-observations.json', 'description': 'Actual semantic browser actions and assertions.'})
+                    for screenshot in result['screenshots']:
+                        destination = f'{viewport_name}-{screenshot}'
+                        shutil.copyfile(browser / screenshot, output / destination)
+                        artifacts.append({'path': destination, 'description': 'Observed candidate-copy browser state.'})
+                    host['viewports'].append({'name': viewport_name, 'cases': [case['id'] for case in result['cases']], 'worker_pid': worker_process.pid})
+                    if (worker_process.returncode != 0 or len(result['cases']) != len(plan['cases'])
+                            or any(case['status'] != 'passed' for case in result['cases'])
+                            or result['page_errors'] or result['external_requests_blocked']):
+                        host['failure_kind'] = 'assertion'
+                        raise ValueError('The browser did not satisfy every reviewed observable predicate.')
+                finally:
+                    readonly_storage(app, False, modes)
+                    stop(worker_process)
+                    stop(process, port)
+    except Exception:
+        failure = traceback.format_exc()
+        (output / 'failure.txt').write_text(failure)
+        artifacts.append({'path': 'failure.txt', 'description': 'Observed browser verification failure.'})
+    finally:
+        for process, port in children:
+            try:
+                stop(process, port)
+            except Exception:
+                host['cleanup_verified'] = False
+                failure = failure or 'Owned child cleanup could not be verified.'
+        host['cleanup'] = [{'pid': process.pid, 'returncode': process.poll()} for process, _ in children]
+        if source_fingerprint(target) != spec['candidate']:
+            failure = failure or 'Original candidate source changed during verification.'
+        host['source_unchanged'] = source_fingerprint(target) == spec['candidate']
+        if failure and not host.get('failure_kind'):
+            host['failure_kind'] = 'runtime'
+        if not host['source_unchanged']:
+            host['failure_kind'] = 'integrity'
+        write(output / 'host-observations.json', host)
+        artifacts.append({'path': 'host-observations.json', 'description': 'Source binding and owned child cleanup.'})
+        for case in plan['cases']:
+            passed = not failure and all(case['id'] in view['cases'] for view in host['viewports']) and len(host['viewports']) == 2
+            observations.append({'id': case['id'], 'status': 'passed' if passed else 'failed',
+                                 'evidence': 'Actual desktop/narrow semantic assertions passed in isolated, local-only candidate copies.' if passed else 'Required evidence did not pass; inspect immutable machine diagnostics.'})
+        write(output / 'report.json', {'status': 'failed' if failure else 'passed',
+            'summary': 'Local-only browser observations failed; original source/data were not used as runtime storage.' if failure else 'All reviewed browser checks passed on desktop/narrow isolated candidate copies; original source/data unchanged and owned children reaped.',
+            'observations': observations, 'artifacts': artifacts[:24]})
+    return 1 if failure else 0
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--worker', type=Path)
+    parser.add_argument('--python', required=True)
+    parser.add_argument('--target')
+    parser.add_argument('--output')
+    parser.add_argument('--spec')
+    parser.add_argument('--core')
+    args = parser.parse_args()
+    if Path(sys.prefix).resolve() != Path(args.python).parent.parent.resolve():
+        os.execv(args.python, [args.python, *sys.argv])
+    if args.worker:
+        worker(args.worker.resolve())
+        return 0
+    return run(args)
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

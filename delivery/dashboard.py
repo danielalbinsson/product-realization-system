@@ -19,6 +19,8 @@ from delivery.project_setup import FactoryStore, LIMITS
 from delivery.project_tasks import TaskStore
 from delivery.task_discussions import DiscussionStore
 from delivery.host_verification import HostVerification
+from delivery.browser_verification import BrowserVerification
+from delivery.browser_toolkit import toolkit_status
 from delivery.run_activity import project_activity
 from delivery.project_overview import present_run, present_task, project_groups, run_title, verification, run_guidance
 
@@ -49,7 +51,7 @@ def parse_projects(values: list[str]) -> dict[str, Path]:
 
 class Dashboard:
     def __init__(self, projects: dict[str, Path], executor_factory: Callable[[Path], ExecutionPort] | None = None,
-                 factory_store: FactoryStore | None = None, execution_info: dict | None = None):
+                 factory_store: FactoryStore | None = None, execution_info: dict | None = None, browser_recipe_factory=None):
         if len(projects) > 32:
             raise WorkError("Register at most 32 projects in one local dashboard.")
         self.projects = {}
@@ -65,6 +67,7 @@ class Dashboard:
             self.projects[project.id] = project
         self.executor_factory = executor_factory
         self.execution_info = dict(execution_info) if execution_info else None
+        self.browser_recipe_factory = browser_recipe_factory
         self.factory_store = factory_store
         if factory_store is not None:
             factory_store.register_projects(projects)
@@ -443,6 +446,13 @@ class Dashboard:
                   "approved_extensions": sum(item["approval"] is not None for item in state.get("extensions", []))}
         host = HostVerification(coordinator, active=lambda: verification_active)
         host_brief = host.view()
+        browser_active = bool(job_active and self._job.get('action') == 'prepare-browser')
+        browser = BrowserVerification(coordinator, self.browser_recipe_factory).view(active=browser_active)
+        if browser.get('available'):
+            browser['toolkit'] = toolkit_status()
+            browser['can_prepare'] = browser['can_prepare'] and browser['toolkit']['available'] and self.executor_factory is not None
+            browser['can_review'] = browser['can_review'] and browser['toolkit']['available']
+        result['browser_verification'] = browser
         if host_brief.get("configured") and state["status"] == "blocked" and state.get("blocked_kind") == "prerequisite":
             progress = host_brief.get("progress") or {}
             if host_brief.get("status") == "running":
@@ -467,6 +477,23 @@ class Dashboard:
                                     consequence="Review the local verification checks and start evidence collection.")
         presentation['guidance'] = run_guidance(state, presentation, live=active, host=host_brief,
                                                actions=actions, job_active=job_active)
+        if browser.get('available') and state['status'] == 'blocked' and state.get('blocked_kind') == 'prerequisite' and state['phase'] == 'qa':
+            browser_next = None
+            if browser['status'] == 'preparing':
+                browser_next = ('Preparing browser checks', 'Factory', 'The product lead is preparing a bounded browser plan using the remaining approved role budget.', 'View browser planning')
+                presentation['section'] = 'in_progress'
+            elif browser.get('can_review_failure'):
+                browser_next = ('Browser check failed', 'You', 'The observed assertion failed. Review the saved evidence, then send that exact failure to QA for a bounded fix review.', 'Review failed browser check')
+            elif browser['status'] == 'stale':
+                browser_next = ('Browser checks need review again', 'You', 'The candidate changed. Review these checks against the new source before running fresh verification.', 'Review browser checks')
+            elif not host_brief.get('can_continue') and host_brief.get('status') not in {'running', 'reserved'} and (not host_brief.get('can_run') or browser['status'] in {'review', 'failed', 'missing', 'interrupted'}):
+                browser_next = ('Review browser checks' if browser['can_review'] else 'Browser verification needed', 'You',
+                                browser.get('error') or 'QA needs browser observations. Prepare and review a declarative check plan, then run it against an isolated app copy.', 'Review browser checks' if browser['can_review'] else 'Prepare browser checks')
+            if browser_next:
+                label, owner, happened, next_action = browser_next
+                presentation.update(status_label=label, next_action=next_action, current_activity=happened)
+                presentation['guidance'].update(state=label, owner=owner, happened=happened, action=next_action, target='browser',
+                                               consequence='Preparing consumes one approved role call. Running observed checks starts no model; continuing to QA remains explicit.')
         if summary:
             return result
         if state["status"] == "awaiting_scope":
@@ -508,6 +535,8 @@ class Dashboard:
             return self._job.copy() if self._job else None
 
     def submit(self, project_id: str, run_id: str, body: dict) -> dict:
+        if body.get('action') in {'prepare-browser', 'rebind-browser', 'run-browser', 'review-browser-failure'}:
+            return self.submit_browser(project_id, run_id, body)
         if body.get("action") in {"verify", "verification-step", "continue-verified"}:
             return self.submit_verification(project_id, run_id, body)
         allowed_fields = {
@@ -544,6 +573,59 @@ class Dashboard:
             job = self._job.copy()
             self._future = self._pool.submit(self._perform, coordinator, body.copy(), job["id"])
             return job
+
+    def submit_browser(self, project_id: str, run_id: str, body: dict) -> dict:
+        action = body.get('action')
+        fields = {'prepare-browser': {'action'}, 'rebind-browser': {'action', 'plan_hash', 'candidate'},
+                  'run-browser': {'action', 'plan_hash', 'candidate', 'actor'},
+                  'review-browser-failure': {'action', 'plan_hash', 'candidate', 'actor', 'failure_hash'}}
+        if action not in fields or set(body) != fields[action] or any(not isinstance(value, str) or not value.strip() or len(value) > 4000 for value in body.values()):
+            raise WorkError('Browser-check action fields are missing or unsupported.')
+        coordinator = self.coordinator(project_id, run_id, execute=action in {'prepare-browser', 'review-browser-failure'})
+        browser = BrowserVerification(coordinator, self.browser_recipe_factory)
+        if not browser.eligible() or self.browser_recipe_factory is None:
+            raise WorkError('Browser verification is available only for the supported local-web workflow.')
+        with self._lock:
+            if self._future is not None and not self._future.done():
+                raise WorkError('Another dashboard action is still running. Wait for it to finish.')
+            if action == 'rebind-browser':
+                browser.rebind(body['plan_hash'], body['candidate'])
+                return {'id': secrets.token_hex(8), 'project_id': project_id, 'run_id': run_id, 'action': action,
+                        'status': 'completed', 'started_at': now(), 'finished_at': now(), 'error': None}
+            if action in {'prepare-browser', 'run-browser'} and not toolkit_status()['available']:
+                raise WorkError('The managed browser toolkit is missing. Run ./start to install it before requesting browser checks.')
+            if action in {'prepare-browser', 'review-browser-failure'} and coordinator.executor is None:
+                raise WorkError('No model harness is configured for this browser-check decision.')
+            host = None
+            if action == 'run-browser':
+                review = browser.register(body['plan_hash'], body['candidate'], body['actor'])
+                host = HostVerification(coordinator)
+                host.reserve(review['recipe_hash'], body['candidate'], body['actor'])
+            self._job = {'id': secrets.token_hex(8), 'project_id': project_id, 'run_id': run_id,
+                         'action': 'verify' if action == 'run-browser' else action, 'status': 'running', 'started_at': now(), 'error': None}
+            job = self._job.copy()
+            if host:
+                self._future = self._pool.submit(self._perform_verification, host, {'action': 'verify'}, job['id'])
+            else:
+                self._future = self._pool.submit(self._perform_browser, browser, body.copy(), job['id'])
+            return job
+
+    def _perform_browser(self, browser, body, job_id):
+        error = None
+        try:
+            if body['action'] == 'prepare-browser':
+                result = browser.prepare(browser.work.executor)
+                if result.get('status') != 'review':
+                    error = result.get('error') or 'Browser checks need inspection before continuing.'
+            else:
+                browser.review_failure(body['plan_hash'], body['candidate'], body['actor'], body['failure_hash'])
+        except (WorkError, OSError, ValueError, TypeError, KeyError) as exc:
+            error = str(exc) if isinstance(exc, WorkError) else 'Browser-check preparation stopped. Inspect the saved state.'
+        except Exception:
+            error = 'Browser-check preparation stopped unexpectedly. It is not replayed automatically.'
+        with self._lock:
+            if self._job and self._job['id'] == job_id:
+                self._job.update(status='failed' if error else 'completed', error=error, finished_at=now())
 
     def submit_verification(self, project_id: str, run_id: str, body: dict) -> dict:
         action = body.get("action")
@@ -628,10 +710,10 @@ class DashboardServer(ThreadingHTTPServer):
 
     def __init__(self, projects: dict[str, Path], port: int = 8765,
                  executor_factory: Callable[[Path], ExecutionPort] | None = None,
-                 factory_store: FactoryStore | None = None, execution_info: dict | None = None):
+                 factory_store: FactoryStore | None = None, execution_info: dict | None = None, browser_recipe_factory=None):
         if type(port) is not int or not 0 <= port <= 65535:
             raise WorkError("Dashboard port must be between 0 and 65535.")
-        self.dashboard = Dashboard(projects, executor_factory, factory_store, execution_info)
+        self.dashboard = Dashboard(projects, executor_factory, factory_store, execution_info, browser_recipe_factory)
         self.token = secrets.token_urlsafe(32)
         try:
             super().__init__(("127.0.0.1", port), DashboardHandler)
@@ -699,7 +781,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if not self._guard(api=api):
             return
         assets = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
-                  "/discussions.js": ("discussions.js", "text/javascript"), "/style.css": ("style.css", "text/css")}
+                  "/discussions.js": ("discussions.js", "text/javascript"),
+                  "/browser_checks.js": ("browser_checks.js", "text/javascript"), "/style.css": ("style.css", "text/css")}
         if self.path in assets:
             filename, content_type = assets[self.path]
             self._reply(200, (ASSETS / filename).read_bytes(), content_type)

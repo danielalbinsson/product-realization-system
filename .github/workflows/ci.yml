@@ -189,6 +189,14 @@ jobs:
         run: python -m unittest adapters.native.test_port_filter
       - name: Live activity reads are bounded and preserve coordinator authority
         run: python tools/test_run_activity.py
+      - name: Managed browser toolkit checks do not download on reads
+        run: python tools/test_browser_toolkit.py
+      - name: Browser plans preserve review, budget and candidate authority
+        run: python tools/test_browser_verification.py
+      - name: Browser adapter owned cleanup checks
+        run: python -m unittest adapters.web.test_runner
+      - name: Claude text execution validates all proposed edits
+        run: python -m unittest adapters.claude.test_executor
       - name: Architecture decisions are recorded
         if: ${{ !cancelled() }}
         run: |

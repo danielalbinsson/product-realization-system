@@ -6,7 +6,7 @@ Use the tester branch `feat/local-control-room`, as in the clone command below. 
 
 ## First launch
 
-Install Git, Python **3.11+** and the [Codex CLI](https://github.com/openai/codex). A CLI with the tested protected-execution capabilities is required; the launcher checks them. The local verification used Codex 0.172.0 on macOS, not a guarantee about every older/newer version. Codex remains the coding harness and protected check runner even if you select OpenRouter for the model.
+Install Git, Python **3.11+** and the [Codex CLI](https://github.com/openai/codex). A CLI with the tested protected-execution capabilities is required; the launcher checks them. The local verification used Codex 0.172.0 on macOS, not a guarantee about every older/newer version. Codex remains required as the protected check runner. Claude Code is an optional bounded text execution harness; see the account restrictions below.
 
 With a supported existing Codex/ChatGPT account, sign in using `codex login` and confirm `codex login status`. API alternatives are below. The factory does not install Codex, obtain credentials or sign in for you.
 
@@ -32,9 +32,11 @@ An explicit workspace must already exist and must be a canonical regular directo
 | --- | --- | --- |
 | Codex login (default) | Your existing CLI login | Real feature deliveries, conversation calls and local sandbox checks observed on the development Mac |
 | OpenAI API | An explicitly named API-key environment variable | Configuration/subprocess isolation tested; a separate live account/model trial remains required |
-| OpenRouter | An explicitly named OpenRouter key and model ID | Responses routing configured and fixture-tested; live account/model/tool/schema compatibility remains unverified |
+| OpenRouter with Codex | An explicitly named OpenRouter key and model ID | Responses routing configured and fixture-tested; live account/model/tool/schema compatibility remains unverified |
+| Claude Code login | Verified personal Pro/Max login; managed accounts unsupported | Bounded text adapter fixtures; supported-account live trial remains required |
+| Claude Code with OpenRouter | Explicit OpenRouter key and model ID | Anthropic-compatible routing fixtures; live account/model trial remains required |
 
-OpenRouter is a model provider, not a replacement for the coding harness. Another harness needs its own tested adapter. Knowing the colleague's harness will determine that next adapter; the current OpenRouter option still requires Codex CLI. OpenRouter API usage is billed separately from ChatGPT/Claude subscriptions.
+OpenRouter is a model provider. Choose its Codex Responses route or Claude Code Anthropic-compatible route explicitly. Both retain Codex for protected checks. OpenRouter API usage is billed separately from ChatGPT/Claude subscriptions. See [Claude profile setup and limitations](browser-self-service.md#select-claude-code).
 
 The route follows the current [OpenRouter Codex configuration guide](https://openrouter.ai/docs/cookbook/coding-agents/codex-desktop) and its Responses API. This documentation describes supported configuration, not a live test of your selected account/model.
 
@@ -63,7 +65,7 @@ Readiness proves local prerequisites and credential presence/login status, not p
 5. Review the candidate, recorded checks, QA and limitations. **Record acceptance** when satisfied.
 6. Open the project folder shown by the dashboard and use its generated README's launch command. The first starter preserves `app.py --port NUMBER`; the verified HTTP smoke starts and stops its own child, so acceptance does not leave a preview server running. Confirm the requested behavior in your own browser. Follow any reported limits in the handoff.
 
-**Current browser-evidence boundary:** the standard starter freezes compile, unit and HTTP-smoke checks. If QA requires browser interaction evidence, the generic host-verification mechanism can bind a reviewed recipe to that candidate, but it does not yet author/install a browser recipe and toolkit automatically for a new project. The Alpha Notes rehearsal uses an operator-prepared helper and existing independent QA browser tooling. A colleague may need that setup before completing a strict browser-feature review; see [first-app QA](alpha-first-app-qa.md). This remains a gap before claiming unassisted first-project delivery from every fresh clone.
+**Browser evidence:** the default launcher installs a managed browser. When supported Python starter QA needs browser observations, choose **Prepare browser check**, review the cases/effects, then **Run reviewed browser check**. Preparation consumes one approved role call; running does not call a model. Failed checks can be explicitly sent to QA, while code changes require review and fresh observations. See [the full flow](browser-self-service.md). Native/other projects retain their existing verification paths.
 
 For later work, use **Add task** to discuss ideas or ask what could be built next, explicitly save a draft, then Plan task separately. Adopt the project's reviewed check profile when prompted.
 

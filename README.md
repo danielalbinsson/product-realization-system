@@ -16,11 +16,11 @@ Current evidence and remaining work: [software automation status](docs/current-s
 
 On macOS, install Git, Python 3.11+ and a supported Codex CLI, then sign in with your own CLI account and run `./start`. It prepares this checkout's environment, checks readiness and opens the correct browser session. [The tester walkthrough](docs/tester-quickstart.md) covers creating a first Python web app, provider choices and troubleshooting. MIT licensing is in [LICENSE](LICENSE).
 
-Explicit OpenAI API and experimental OpenRouter model profiles are available through `--execution-config`; both currently use the Codex harness and protected check runner. API-key presence is not live account/model compatibility. Other harnesses and platforms need separate verification. The tester branch is `feat/local-control-room`; see [alpha release review](docs/alpha-release-checklist.md) for its evidence and remaining limits.
+Explicit OpenAI API, OpenRouter and bounded Claude Code profiles are available through `--execution-config`. Codex remains required for protected local checks. Claude profiles use a bounded text snapshot with validated edits and disabled model tools; managed organization logins are unsupported. API-key presence is not live account/model compatibility. See [browser verification and Claude support](docs/browser-self-service.md). The tester branch is `feat/local-control-room`; see [alpha release review](docs/alpha-release-checklist.md) for its evidence and remaining limits.
 
 ## Requirements
 
-Python 3.11+, standard library plus two dependencies (`PyYAML`, `jsonschema`): `pip install -r requirements.txt`. `./start` handles an isolated environment for the tester flow; `delivery doctor` checks runtime prerequisites without a model call.
+Python 3.11+, standard library plus two dependencies (`PyYAML`, `jsonschema`): `pip install -r requirements.txt`. `./start` handles an isolated environment and a managed Playwright/Chromium installation for the tester flow (`--no-browser` skips browser setup for CLI/API-only work); `delivery doctor` checks runtime prerequisites without a model call.
 
 ## The claim this repository has to earn
 

@@ -211,6 +211,8 @@ class CodexExecutor:
 
         if request.role not in _ROLES:
             return result("blocked", "Unsupported execution role.")
+        if self.settings.harness != 'codex':
+            return result('blocked', 'This profile requires the Claude execution adapter.')
         try:
             execution_environment = {**_environment(), **self.settings.credential_environment()}
         except SettingsError as error:

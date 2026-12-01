@@ -8,7 +8,8 @@ The tester branch is `feat/local-control-room` in `noshitsherlock/product-realiz
 - `delivery doctor`: safe prerequisite/remediation report with optional JSON and sandbox proof.
 - New project through supported Python-web scaffold, exact setup/scope decisions, engineering, frozen checks, independent QA and candidate acceptance.
 - Task backlog, readable guidance, activity, guided host verification and project discovery chat.
-- Explicit Codex-login/OpenAI-API/OpenRouter settings using the Codex harness; model/provider limits remain visible.
+- Explicit Codex-login/OpenAI-API/OpenRouter settings and bounded Claude Code profiles; protected checks remain on Codex and provider/account limits stay visible.
+- Managed Chromium installation and explicitly reviewed declarative browser checks for the supported Python starter.
 - MIT license selected by the user on 2026-12-01; historical third-party dependencies keep their own licenses.
 
 ## Evidence to review
@@ -20,7 +21,7 @@ See [alpha QA](alpha-onboarding-qa.md), [tester instructions](tester-quickstart.
 - Credential presence and correct routing from a live provider/model trial.
 - Local acceptance from a commit, package, deployment or release.
 
-macOS is the first runtime target. OpenRouter still needs a live account/model/tool/schema trial and the colleague's harness details; another harness has not been integrated. The native NoShitSherlock capture recipe is product-specific and is not required for the Python starter.
+macOS is the first runtime target. OpenRouter still needs a live account/model trial. The bounded Claude Code adapter supports personal Pro/Max native login or explicit OpenRouter routing, subject to runtime policy checks; managed Team/Enterprise logins are refused. See [the browser/Claude verification report](browser-self-service-qa.md) for current evidence. The native NoShitSherlock capture recipe is product-specific and is not required for the Python starter.
 
 ## Before publication
 

@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "provider": "claude-openrouter",
+  "model": "provider/model-id",
+  "api_key_env": "OPENROUTER_API_KEY"
+}

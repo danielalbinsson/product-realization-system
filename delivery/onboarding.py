@@ -107,7 +107,7 @@ def _sandbox_probe(check_executor):
                 and not (target / '.git' / 'delivery-write-must-fail').exists())
 
 
-def doctor(settings, workspace: Path | None, check_sandbox=False, *, port=8765, binary='codex', check_executor=None):
+def doctor(settings, workspace: Path | None, check_sandbox=False, *, port=8765, binary='codex', check_executor=None, check_browser=False, runtime_preflight=None):
     """Return safe, machine-readable readiness; never invoke a model or log in."""
     checks = []
 
@@ -174,14 +174,41 @@ def doctor(settings, workspace: Path | None, check_sandbox=False, *, port=8765, 
         '' if capabilities_ok else 'Update Codex CLI. The factory needs exec --ignore-user-config/--output-schema and named sandbox permissions with network_proxy.')
 
     preflight = settings.preflight()
+    claude_mode = settings.public_view().get('harness') == 'claude-code'
+    claude_path = shutil.which('claude') if claude_mode else None
+    if claude_mode:
+        claude_code, claude_help = _probe([claude_path, '--help']) if claude_path else (None, '')
+        claude_ok = claude_code == 0 and all(flag in claude_help for flag in ('--json-schema', '--tools', '--setting-sources', '--no-session-persistence', '--strict-mcp-config'))
+        add('claude', 'Claude Code CLI', 'passed' if claude_ok else 'failed',
+            'Claude Code has the bounded structured-execution capabilities.' if claude_ok else 'Claude Code is missing or lacks a required isolation/output capability.',
+            '' if claude_ok else 'Install or update the official Claude Code CLI. Codex remains required for protected checks.')
     if settings.public_view().get('provider') == 'codex-login':
         credential_ok = bool(path and version_ok and _probe([path, 'login', 'status'])[0] == 0)
         message = 'Codex reports an existing login.' if credential_ok else 'Codex does not report a usable existing login.'
         remediation = '' if credential_ok else 'Run codex login in your terminal, then rerun the doctor. This check never starts login.'
+    elif settings.public_view().get('provider') == 'claude-login':
+        code, raw = _probe([claude_path, 'auth', 'status', '--json']) if claude_path else (None, '')
+        try:
+            import json
+            auth = json.loads(raw)
+            credential_ok = code == 0 and auth.get('loggedIn') is True
+        except (ValueError, AttributeError):
+            credential_ok = False
+        message = 'Claude Code reports an existing login.' if credential_ok else 'Claude Code does not report an existing login.'
+        remediation = '' if credential_ok else 'Sign in with a supported personal Pro/Max Claude Code account, then rerun the doctor. No login was started here.'
     else:
         credential_ok = bool(preflight.get('ready'))
         message = preflight['message']
         remediation = '' if credential_ok else 'Set the selected API-key environment variable in your terminal before starting the dashboard.'
+    if claude_mode and claude_path and credential_ok:
+        try:
+            if runtime_preflight is None:
+                raise ValueError('No runtime policy probe was configured.')
+            runtime_preflight(claude_path, settings)
+        except (ValueError, OSError):
+            credential_ok = False
+            message = 'Claude Code runtime policy or account support could not be verified.'
+            remediation = 'Native login requires personal Pro/Max; Team, Enterprise, unknown subscriptions and managed policies are unsupported. Review docs/browser-self-service.md. No model was called.'
     add('credentials', 'Selected AI credentials', 'passed' if credential_ok else 'failed', message, remediation)
 
     if check_sandbox:
@@ -195,9 +222,16 @@ def doctor(settings, workspace: Path | None, check_sandbox=False, *, port=8765, 
     else:
         add('sandbox', 'Model-free sandbox probe', 'not_run', 'No sandbox command was executed.',
             'Use --check-sandbox before your first build to exercise the protected local check runner.')
+    if check_browser:
+        from delivery.browser_toolkit import probe_toolkit
+        browser = probe_toolkit()
+        add('browser', 'Managed browser toolkit', 'passed' if browser['available'] and browser['verified'] else 'failed', browser['message'], browser['remediation'])
+    else:
+        add('browser', 'Managed browser toolkit', 'not_run', 'No browser was launched.', 'Use --check-browser to verify the managed Chromium installation.')
     failed = any(check['status'] == 'failed' for check in checks)
     limited = any(check['status'] == 'warning' for check in checks)
     return {'ready': not failed and not limited, 'status': 'blocked' if failed else 'limited' if limited else 'ready',
             'checks': checks, 'execution': settings.public_view(),
             'model_called': False, 'provider_connection_verified': False,
-            'sandbox_verified': any(check['id'] == 'sandbox' and check['status'] == 'passed' for check in checks)}
+            'sandbox_verified': any(check['id'] == 'sandbox' and check['status'] == 'passed' for check in checks),
+            'browser_verified': any(check['id'] == 'browser' and check['status'] == 'passed' for check in checks)}

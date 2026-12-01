@@ -285,13 +285,15 @@ class Coordinator:
         self._assert_approval(state)
         pending = state.get("limit_pending")
         if (not isinstance(pending, dict) or pending.get("phase") != state["phase"]
-                or pending.get("action") not in {"fix", "role"}
+                or pending.get("action") not in {"fix", "role", "browser_plan"}
                 or (pending["action"] == "role" and (state["phase"] not in {"engineer", "qa"}
                     or pending.get("role") != {"engineer": "engineer", "qa": "qa"}.get(state["phase"])))
-                or (pending["action"] == "fix" and state["phase"] not in {"checks", "qa"})):
+                or (pending["action"] == "fix" and state["phase"] not in {"checks", "qa"})
+                or (pending["action"] == "browser_plan" and (state["phase"] != "qa"
+                    or pending.get("role") != "product_lead" or not (self.directory / "verification" / "required.json").is_file()))):
             raise WorkError("The pending limit action is ambiguous; start a separately reviewed run.")
         limits = self.effective_limits(state)
-        if ((pending["action"] == "role" and len(state["attempts"]) < limits["max_invocations"])
+        if ((pending["action"] in {"role", "browser_plan"} and len(state["attempts"]) < limits["max_invocations"])
                 or (pending["action"] == "fix" and state["fix_rounds"] < limits["fix_limit"])):
             raise WorkError("The recorded action has not exhausted its approved limit.")
         return pending
@@ -353,6 +355,9 @@ class Coordinator:
                 state["fix_rounds"] += 1
                 state["phase"] = "engineer"
             state.update(status="ready", reason=None, blocked_kind=None, limit_pending=None)
+            if pending['action'] == 'browser_plan':
+                state.update(status='blocked', blocked_kind='prerequisite',
+                             reason='Capacity approved. Prepare the browser check explicitly; no model or verification was replayed.')
             self.save(state, "extension.approved", {**detail, "actor": actor, "limits": proposal["proposed_limits"]})
             return state
 
@@ -450,7 +455,8 @@ class Coordinator:
             self.save(state, "scope.approved", {"scope_hash": scope_hash, "actor": actor})
             return self._advance(state)
 
-    def resume(self, unblock_reason: str | None = None, *, verification_receipt: str | None = None) -> dict:
+    def resume(self, unblock_reason: str | None = None, *, verification_receipt: str | None = None,
+               browser_failure_evidence: str | None = None) -> dict:
         with self.locked():
             state = self.load()
             if state["inflight"]:
@@ -462,13 +468,22 @@ class Coordinator:
                 if state.get("blocked_kind") == "prerequisite":
                     from delivery.host_verification import HostVerification
                     verification = HostVerification(self)
-                    if verification.required:
+                    if browser_failure_evidence:
+                        from delivery.browser_verification import failure_evidence
+                        proof = failure_evidence(self, state, browser_failure_evidence)
+                        state['browser_failure_pending'] = browser_failure_evidence
+                        state['browser_failure_review_active'] = None
+                        state['host_verification_receipt'] = None
+                        unblock_reason = 'Review recorded failed browser assertions; a passing browser receipt is still required for handoff.'
+                    elif verification.required:
                         if not verification.configured:
                             raise WorkError("The required host verification recipe is missing. Register and review it again before continuing.")
                         if not verification_receipt:
                             raise WorkError("Run the reviewed verification and use Continue to QA after its matching evidence passes.")
                         receipt = verification.receipt(state, verification_receipt)
                         state["host_verification_receipt"] = verification_receipt
+                        state['browser_failure_pending'] = None
+                        state['browser_failure_review_active'] = None
                         unblock_reason = "Host verification passed: " + receipt["report"]["summary"][:1000]
                 if not unblock_reason or state["blocked_kind"] != "prerequisite":
                     return state
@@ -544,7 +559,15 @@ class Coordinator:
                    "observed_check_results": state["check_results"],
                    "check_diagnostics": self._check_diagnostics(state) if role in {"engineer", "qa"} else [],
                    "prior_engineer": state["reports"].get("engineer"), "prior_qa": state["reports"].get("qa")}
-        if state.get("host_verification_receipt"):
+        if state.get('browser_failure_review_active'):
+            from delivery.browser_verification import failure_evidence
+            proof = failure_evidence(self, state, state['browser_failure_review_active'], allow_consumed=True)
+            context['browser_failure_evidence'] = {
+                'status': 'failed', 'candidate': proof['candidate'], 'attempt_id': proof['attempt_id'],
+                'summary': proof['report']['summary'], 'observations': proof['report']['observations'],
+                'artifacts': proof['report']['artifacts'],
+                'instruction': 'These are actual FAILED browser observations, not a passing receipt. Review source/plan and request changes or report blocked; handoff requires a fresh passing browser check.'}
+        elif state.get("host_verification_receipt"):
             from delivery.host_verification import HostVerification
             context["host_verification_evidence"] = HostVerification(self).context(state)
         task = {
@@ -769,8 +792,26 @@ class Coordinator:
                     state.update(status="ready", phase="qa", inflight=None)
                     self.save(state, "checks.passed", {"candidate": state["expected_fingerprint"]})
             elif phase == "qa":
+                from delivery.host_verification import HostVerification
+                if state.get('browser_failure_pending'):
+                    from delivery.browser_verification import failure_evidence
+                    failure_hash = state['browser_failure_pending']
+                    try:
+                        failure_evidence(self, state, failure_hash)
+                    except (WorkError, OSError, ValueError, KeyError):
+                        return self._block(state, 'Recorded failed browser evidence changed; run the reviewed check again.', 'prerequisite')
+                    if len(state['attempts']) >= self.effective_limits(state)['max_invocations']:
+                        state['limit_pending'] = {'action': 'role', 'role': 'qa', 'phase': 'qa'}
+                        return self._block(state, 'QA review of the failed browser check needs an approved capacity extension.', 'limit')
+                    atomic_json(self.directory / 'browser-plan' / f'failure-{failure_hash}.consumed.json',
+                                {'failure_hash': failure_hash, 'candidate': state['expected_fingerprint'],
+                                 'qa_attempt': len(state['attempts']) + 1, 'at': now()})
+                    state['browser_failure_review_active'] = failure_hash
+                    state['browser_failure_pending'] = None
+                    self.save(state, 'browser.failure.review_started', {'failure_hash': failure_hash})
+                elif HostVerification(self).required and not state.get("host_verification_receipt"):
+                    return self._block(state, "Prepare, review and run the required host verification before QA.", "prerequisite")
                 if state.get("host_verification_receipt"):
-                    from delivery.host_verification import HostVerification
                     try:
                         HostVerification(self).context(state)
                     except (WorkError, OSError, ValueError, KeyError):
@@ -778,6 +819,14 @@ class Coordinator:
                 report = self._execute_role(state, "qa")
                 if report is None:
                     break
+                if state.get('browser_failure_review_active'):
+                    from delivery.browser_verification import failure_evidence
+                    try:
+                        failure_evidence(self, state, state['browser_failure_review_active'], allow_consumed=True)
+                    except (WorkError, OSError, ValueError, KeyError):
+                        return self._block(state, 'Failed browser evidence changed during review; inspect and run verification again.', 'prerequisite')
+                    if report['verdict'] == 'accept':
+                        return self._block(state, 'Failed browser observations cannot authorize handoff. Correct the source or plan and run a passing browser check.', 'prerequisite')
                 if report["verdict"] == "blocked" or report["blockers"]:
                     return self._block(state, "QA requires: " + "; ".join(report["blockers"]))
                 expected = state["proposal"]["acceptance_criteria"]

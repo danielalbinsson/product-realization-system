@@ -5,12 +5,14 @@ for argument in "$@"; do
   case "$argument" in
     -h|--help)
       cat <<'HELP'
-Usage: ./start [--workspace PATH] [--port NUMBER] [--execution-config FILE] [--state-dir PATH] [--no-open]
+Usage: ./start [--workspace PATH] [--port NUMBER] [--execution-config FILE] [--state-dir PATH] [--no-open] [--no-browser]
 
 Prepare this checkout's .venv, check the selected local AI credentials and
 protected sandbox, then start the dashboard and open its session launch link.
 Python 3.11+, Git and an installed Codex CLI are required. Codex is not installed
 or logged in automatically. No model is called by setup/readiness checks.
+First launch also installs managed Chromium for browser verification.
+Use --no-browser for CLI/API-only work without browser verification.
 
 Default workspace: ~/DeliveryProjects (created as a regular directory if absent).
 An explicit --workspace must already exist. --port 0 selects a free local port.
@@ -48,6 +50,7 @@ parser.add_argument('--port', type=int, default=8765)
 parser.add_argument('--execution-config', type=Path)
 parser.add_argument('--state-dir', type=Path)
 parser.add_argument('--no-open', action='store_true')
+parser.add_argument('--no-browser', action='store_true')
 args = parser.parse_args(sys.argv[2:])
 if not 0 <= args.port <= 65535:
     parser.error('--port must be between 0 and 65535')
@@ -75,24 +78,33 @@ try:
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
     if version.returncode:
         parser.error('Existing .venv requires Python 3.11+. Move it aside explicitly before recreating it.')
-    requirement_file = root / 'requirements.txt'
-    digest = hashlib.sha256(requirement_file.read_bytes()).hexdigest()
+    requirement_file = root / ('requirements.txt' if args.no_browser else 'requirements-browser.txt')
+    digest_bytes = requirement_file.read_bytes()
+    if not args.no_browser:
+        digest_bytes += (root / 'requirements.txt').read_bytes()
+    digest = hashlib.sha256(digest_bytes).hexdigest()
     stamp = environment / '.delivery-requirements.sha256'
     if stamp.is_symlink():
         parser.error('Unsafe requirements stamp in .venv. Inspect it before continuing.')
     previous = stamp.read_text().strip() if stamp.is_file() else ''
-    installed = subprocess.run([str(python), '-c', 'import yaml,jsonschema'], stdout=subprocess.DEVNULL,
+    modules = 'import yaml,jsonschema' if args.no_browser else 'import yaml,jsonschema,playwright.sync_api'
+    installed = subprocess.run([str(python), '-c', modules], stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL, timeout=15).returncode == 0
     if previous != digest or not installed:
         print('Installing the declared Python requirements…', flush=True)
         subprocess.run([str(python), '-m', 'pip', 'install', '-r', str(requirement_file)],
                        cwd=root, check=True, timeout=180)
         stamp.write_text(digest + '\n')
+    if not args.no_browser:
+        browser = subprocess.run([str(python), '-m', 'delivery.browser_toolkit'], cwd=root)
+        if browser.returncode:
+            raise SystemExit(browser.returncode)
     common = ['--workspace', str(workspace), '--port', str(args.port)]
     if config:
         common.extend(['--execution-config', str(config)])
     print('Checking local readiness (includes a model-free disposable sandbox probe)…', flush=True)
-    checked = subprocess.run([str(python), str(root / 'bin' / 'delivery'), 'doctor', *common, '--check-sandbox'], cwd=root)
+    browser_checks = [] if args.no_browser else ['--check-browser']
+    checked = subprocess.run([str(python), str(root / 'bin' / 'delivery'), 'doctor', *common, '--check-sandbox', *browser_checks], cwd=root)
     if checked.returncode:
         raise SystemExit(checked.returncode)
     command = [str(python), str(root / 'bin' / 'delivery'), 'dashboard', *common]

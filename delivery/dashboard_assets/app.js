@@ -56,10 +56,10 @@ function connectionFailure(failure) {
 }
 function renderExecutionConnection(info) {
   const panel = $("execution-connection"); panel.hidden = !info; if (!info) return;
-  const providers = { "codex-login": "Codex · existing login", "openai-api": "OpenAI API · Codex harness", openrouter: "OpenRouter · Codex harness" };
+  const providers = { "codex-login": "Codex · existing login", "openai-api": "OpenAI API · Codex harness", openrouter: "OpenRouter · Codex harness", "claude-login": "Claude Code · existing login", "claude-openrouter": "OpenRouter · Claude Code harness" };
   setText($("execution-provider"), providers[info.provider] || "Configured execution profile");
-  setText($("execution-model"), info.model ? `Model: ${info.model}` : "Model: Codex default");
-  setText($("execution-support"), info.provider === "codex-login" ? "Uses this machine’s Codex login. Protected checks use the Codex sandbox." : "Explicit API profile. Live account/model compatibility needs a separate trial. Protected checks still use the Codex sandbox.");
+  setText($("execution-model"), info.model ? `Model: ${info.model}` : info.harness === "claude-code" ? "Model: Claude Code default" : "Model: Codex default");
+  setText($("execution-support"), info.harness === "claude-code" ? "Bounded text snapshots and validated file edits; built-in tools are disabled. Protected checks use the Codex sandbox. API routes need their own live trial." : info.provider === "codex-login" ? "Uses this machine’s Codex login. Protected checks use the Codex sandbox." : "Explicit API profile. Live account/model compatibility needs a separate trial. Protected checks still use the Codex sandbox.");
 }
 function runPath(run = state.run, project = state.project) {
   return `/api/projects/${encodeURIComponent(project)}/runs/${encodeURIComponent(run)}`;
@@ -245,6 +245,7 @@ function followTaskGuidance() {
   if (target === "activity") revealSection(refs.activity.panel);
   else if (target === "verification") revealSection(refs.verificationPanel);
   else if (target === "host") revealSection(refs.hostCheck.panel);
+  else if (target === "browser") revealSection(refs.browserCheck.panel);
   else if (target === "review") revealSection(run.status === "awaiting_scope" ? refs.scope : run.extension ? refs.extension : refs.form);
   else { refs.history.open = true; revealSection(refs.history); }
 }
@@ -288,6 +289,8 @@ function buildDetail() {
   const form = node("div", "action-panel");
   const hostCheck = buildHostVerification();
   const activityCheck = buildHostVerification();
+  const browserCheck = typeof buildBrowserVerification === "function" ? buildBrowserVerification() : { panel: node("div") };
+  const activityBrowserCheck = typeof buildBrowserVerification === "function" ? buildBrowserVerification() : { panel: node("div") };
   const plan = node("details", "detail-section"); plan.append(node("summary", "", "Read the implementation plan")); const planText = node("p", "body-text"); plan.append(planText);
   const history = node("details", "task-run-history detail-section"); history.append(node("summary", "", "History and execution details")); const historyContent = node("div"); history.append(historyContent);
   const budgets = section("Capacity for this work"); const table = node("table", "budget-table"); const head = node("thead"); const headRow = node("tr");
@@ -298,10 +301,10 @@ function buildDetail() {
   const checks = section("Frozen checks"); const policy = node("p", "meta-line"); const commandList = node("ul", "check-list"); checks.append(policy, commandList);
   const candidate = section("Source candidate"); const candidateText = node("code", "identifier"); candidate.append(candidateText);
   history.append(budgets, checks, candidate);
-  const review = node("div", "run-review"); review.append(hostCheck.panel, reason, problem, outcome, scope, criteria, extension, form, plan, history); overview.append(review);
-  const activity = buildActivity(); activityPanel.append(activityCheck.panel, activity.panel);
+  const review = node("div", "run-review"); review.append(browserCheck.panel, hostCheck.panel, reason, problem, outcome, scope, criteria, extension, form, plan, history); overview.append(review);
+  const activity = buildActivity(); activityPanel.append(activityBrowserCheck.panel, activityCheck.panel, activity.panel);
   detail.replaceChildren(top, title, historyNotice, guidance.panel, summary, tabs.nav, overview, activityPanel, verificationPanel);
-  state.refs = { status, title, summary, reason, historyNotice, activity, hostCheck, activityCheck, review, tabs, guidance, problem, problemText, outcome, outcomeText, scope, budgetCells, scopeText, criteria, criteriaList, policy, commandList, candidateText, extension, extensionText, plan, planText, form, history, historyContent, verificationPanel };
+  state.refs = { status, title, summary, reason, historyNotice, activity, hostCheck, activityCheck, browserCheck, activityBrowserCheck, review, tabs, guidance, problem, problemText, outcome, outcomeText, scope, budgetCells, scopeText, criteria, criteriaList, policy, commandList, candidateText, extension, extensionText, plan, planText, form, history, historyContent, verificationPanel };
 }
 
 function rememberFields() {
@@ -329,7 +332,7 @@ function renderForm(run) {
   if (key === state.formKey) { updateButtons(); return; }
   rememberFields(); state.formKey = key;
   const container = state.refs.form;
-  if (run.verification_task?.configured && run.status === "blocked" && run.blocked_kind === "prerequisite") {
+  if ((run.verification_task?.configured || run.browser_verification?.available) && run.status === "blocked" && run.blocked_kind === "prerequisite") {
     container.replaceChildren(); return;
   }
   if (!action) {
@@ -377,6 +380,10 @@ function renderDetail(run) {
   const refs = state.refs;
   renderHostVerification(refs.hostCheck, run);
   renderHostVerification(refs.activityCheck, run);
+  if (typeof renderBrowserVerification === "function") {
+    renderBrowserVerification(refs.browserCheck, run);
+    renderBrowserVerification(refs.activityBrowserCheck, run);
+  }
   refs.review.hidden = false;
   renderActivity(run.activity);
   setText(refs.title, run.title || state.tasks.find((task) => task.run_ids?.includes(run.id))?.fields.title || run.id); setText(refs.summary, run.presentation?.summary || run.summary);
@@ -453,7 +460,9 @@ function renderJob() {
   const jobProject = state.projects.find((project) => project.id === job.project_id)?.label;
   const knownTitle = state.project === job.project_id ? state.tasks.find((task) => task.run_ids?.includes(job.run_id))?.fields.title || state.runs.find((run) => run.id === job.run_id)?.title : null;
   const subject = setup ? intakeName(state.intakes.find((item) => item.id === job.intake_id)) : knownTitle || (jobProject ? `a task in ${jobProject}` : "this task");
-  if (job.status === "running") setNotice("job-notice", setup ? `Project setup is running for ${subject}. Your progress is saved.` : `Work is running for ${subject}. Open Activity to follow it.`);
+  const browserJob = job.action === "prepare-browser" ? "Preparing browser checks" : job.action === "review-browser-failure" ? "Reviewing the failed browser check with QA" : null;
+  if (job.status === "running" && browserJob) setNotice("job-notice", `${browserJob} for ${subject}. Open Activity to follow progress.`);
+  else if (job.status === "running") setNotice("job-notice", setup ? `Project setup is running for ${subject}. Your progress is saved.` : `Work is running for ${subject}. Open Activity to follow it.`);
   else if (job.id !== state.lastJob) {
     state.lastJob = job.id;
     setNotice("job-notice", job.error ? `${subject}: ${job.error}` : setup ? "The setup request finished. Open the saved project idea to review its result." : `The latest step finished for ${subject}. Open the task to see what comes next.`, job.error ? "error" : "success");
@@ -1117,6 +1126,7 @@ function renderHostVerification(refs, run) {
   if (refs.panel.hidden) return;
   const progress = check.progress || {}; const key = `${state.project}/${run.id}`;
   setText(refs.title, check.title || "Desktop verification"); setText(refs.description, check.description || "Run the missing check and record evidence before continuing to QA.");
+  if (typeof browserPlanVisible === "function" && browserPlanVisible(run) && ["unavailable", "review"].includes(check.status)) { refs.panel.hidden = true; return; }
   const labels = { review: "Ready to verify", reserved: "Preparing verification", running: "Verification is running", passed: "Verification passed", failed: "Verification failed", blocked: "Verification needs attention", cancelled: "Verification cancelled", interrupted: "Saved verification needs inspection", unavailable: "Verification is unavailable" };
   setText(refs.status, progress.label || labels[check.status] || "Verification needed");
   const instructions = progress.instructions || progress.instruction || check.instructions || check.instruction;
