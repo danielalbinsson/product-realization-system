@@ -1,5 +1,8 @@
 # Missing evidence is the next step
 
+Subsequent approved work now prepares a [native Copy PID verification path](native-copy-pid-verification.md), including a narrow evidence-only QA-limit capability. The user subsequently approved the separate exact registration review; the specific recipe is configured, while actual native execution remains a separate user action. The read-only setup request itself remains guidance, not a verifier or permission to run one.
+
+
 Implemented and verified locally with disposable fixture/HTTP/browser checks and read-only confirmation of the paused task. This changes guidance and a verification-setup packet, not product source, run metadata, capacity or verification permissions. Broader GUI redesign stays deferred. See [scope](evidence-first-next-step-scope.md), [independent QA and limits](evidence-first-clarity-qa.md) and [current status](current-status.md).
 
 ## What the task should explain
@@ -21,7 +24,7 @@ Choose **Review verification setup** to inspect a model-free, read-only packet c
 
 **Download setup request** saves the same read-only JSON request locally. Keep it outside product source and treat it as private operator context, not an executable recipe or public evidence. Viewing or downloading it does not create, register or run a helper. It supplies no executable command derived from QA prose and does not start a model, native application, listener or clipboard action. No **Run verification** is implied when a suitable registered/eligible recipe does not exist.
 
-For the current Copy PID run, native verification is not configured. Existing registration accepts prerequisite-verification stops, while this run is limit-blocked; the packet explains that eligibility gap rather than pretending registration will work immediately. The existing native exact-port helper covers owner match/manual refresh/live refresh, not Copy PID paste or visible two-second feedback, so it is not offered as equivalent evidence.
+At the original clarity checkpoint, native Copy PID verification was unregistered and registration accepted only prerequisite-verification stops, while the run was limit-blocked. The subsequent approved [native-verification implementation](native-copy-pid-scope.md) addresses that narrow evidence-only eligibility gap, but preparation does not register/run it or supply a native observation. The older exact-port helper covers owner match/manual refresh/live refresh, not Copy PID paste/two-second feedback, and is not equivalent evidence.
 
 The actionable handoff is to ask the coordinating operator to prepare a trustworthy candidate-bound native verification route, review the exact observation/fixture requirements and address registration eligibility through an explicitly reviewed supported action. A real helper and its applicable authorization are still needed. The current review packet is not that helper and does not unblock the original task.
 
@@ -43,4 +46,4 @@ The final CI command set contains **69 commands**, all verified across the broad
 
 Preservation checks confirmed the paused run's **72 current-run files**, the **720-file historical baseline**, current source and seven consumed calls stayed unchanged. The live dashboard was restarted only while idle with its existing registry. Read-only live API/download confirmation showed Verification setup needed, Review verification setup, two missing/three reported passing criteria, no verifier, the same candidate and paused capacity. No task action, native clipboard observation, capacity proposal/approval or model call occurred.
 
-This does not supply a native Copy PID verifier, resolve registration eligibility or unblock/accept the original task. Those remain explicit operator setup/evidence work. The native paste and visible two-second confirmation are still unverified; no invented fixture PID or simulated clipboard result stands in for them.
+This does not supply a native Copy PID verifier, resolve registration eligibility or unblock/accept the original task. Those remained explicit operator setup/evidence work at that checkpoint. The subsequent native-verification implementation and separately approved registration now provide a configured recipe; **Review configured verification** leads to its effects review, with **Run verification** still requiring an explicit user action. The native paste and visible two-second confirmation are still unverified; no invented fixture PID or simulated clipboard result stands in for them.

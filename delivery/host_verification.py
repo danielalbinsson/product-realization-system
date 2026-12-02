@@ -219,10 +219,24 @@ class HostVerification:
                                                          "definition_digest": state["definition_digest"]})
         return self.view()
 
+    def evidence_only(self, state):
+        from delivery.verification_needs import current_qa_evidence_gap
+        pending = state.get('limit_pending') or {}
+        if not isinstance(pending, dict):
+            return False
+        return bool(state.get('status') == 'blocked' and state.get('blocked_kind') == 'limit'
+                    and state.get('phase') == 'qa' and not state.get('inflight')
+                    and pending.get('action') == 'role' and pending.get('role') == 'qa' and pending.get('phase') == 'qa'
+                    and len(state.get('attempts', [])) == self.work.effective_limits(state)['max_invocations']
+                    and current_qa_evidence_gap(state) is not None)
+
     def _eligible(self, state):
-        if state["status"] != "blocked" or state.get("blocked_kind") != "prerequisite" or state.get("inflight"):
-            raise WorkError("This run is not waiting for prerequisite verification.")
+        evidence_only = self.evidence_only(state)
+        if (state["status"] != "blocked" or state.get("blocked_kind") != "prerequisite" or state.get("inflight")) and not evidence_only:
+            raise WorkError("This run is not waiting for eligible prerequisite or evidence-only verification.")
         self.work._assert_source(state)
+        if evidence_only:
+            self.work._assert_approval(state)
 
     def _matches(self, state, recipe):
         definition = recipe["definition"]
@@ -409,6 +423,68 @@ class HostVerification:
         except (FileNotFoundError, ValueError, OSError, KeyError):
             return {}
 
+    def _attachment(self, state, receipt_hash, receipt):
+        events = state.get('events', [])
+        if not isinstance(events, list) or any(not isinstance(item, dict) for item in events):
+            raise WorkError('Verification attachment event history changed.')
+        references = [event for event in events if event.get('event') == 'verification.evidence_recorded'
+                      and (event.get('detail') or {}).get('receipt_hash') == receipt_hash]
+        attachments = state.get('host_verification_attachments', [])
+        if not isinstance(attachments, list) or any(not isinstance(item, dict) for item in attachments):
+            raise WorkError('Verification attachment history changed.')
+        matches = [item for item in attachments if item.get('receipt_hash') == receipt_hash]
+        if not references and not matches:
+            return None
+        if len(references) != 1 or len(matches) != 1:
+            raise WorkError('Verification attachment or its recorded event is missing or ambiguous.')
+        attachment = matches[0]
+        index = attachment.get('event_index')
+        before = attachment.get('before')
+        if (type(index) is not int or not 0 <= index < len(events) or not isinstance(before, dict)
+                or set(before) != {'status', 'phase', 'kind', 'reason'}
+                or before.get('status') != 'blocked' or before.get('phase') != 'qa' or before.get('kind') != 'limit'
+                or attachment.get('candidate') != state['expected_fingerprint']
+                or attachment.get('definition_digest') != state['definition_digest']):
+            raise WorkError('Verification attachment candidate or original checkpoint changed.')
+        detail = {'receipt_hash': receipt_hash, 'candidate': attachment['candidate'],
+                  'qa_attempt': attachment.get('qa_attempt'), 'actor': attachment.get('actor'),
+                  'attachment_hash': digest(attachment)}
+        if events[index].get('event') != 'verification.evidence_recorded' or events[index].get('detail') != detail:
+            raise WorkError('Verification attachment event changed.')
+        original = {'candidate': attachment['candidate'], 'definition': attachment['definition_digest'],
+                    **before, 'events': digest(events[:index])}
+        if digest(original) != receipt['blocker_hash']:
+            raise WorkError('Verification attachment prefix no longer matches the original receipt checkpoint.')
+        return attachment
+
+    def record(self, receipt_hash, candidate, actor):
+        actor = _text(actor, 120)
+        with self.work.locked(), self.locked():
+            state = self.work.load()
+            self._eligible(state)
+            if not self.evidence_only(state) or candidate != state['expected_fingerprint']:
+                raise WorkError('Record evidence only for the exact current candidate paused at its QA call limit.')
+            if any((event.get('detail') or {}).get('receipt_hash') == receipt_hash
+                   for event in state.get('events', []) if event.get('event') == 'verification.evidence_recorded'):
+                raise WorkError('This verification receipt was already recorded; no replay occurred.')
+            receipt = self.receipt(state, receipt_hash)
+            from delivery.verification_needs import current_qa_evidence_gap
+            gap = current_qa_evidence_gap(state)
+            attachment = {'receipt_hash': receipt_hash, 'candidate': candidate,
+                          'definition_digest': state['definition_digest'], 'qa_attempt': gap['qa_attempt'],
+                          'before': {'status': state['status'], 'phase': state['phase'],
+                                     'kind': state['blocked_kind'], 'reason': state.get('reason')},
+                          'event_index': len(state.get('events', [])), 'actor': actor, 'at': now()}
+            attachments = state.setdefault('host_verification_attachments', [])
+            if not isinstance(attachments, list):
+                raise WorkError('Verification attachment history changed.')
+            attachments.append(attachment)
+            state['host_verification_receipt'] = receipt_hash
+            self.work.save(state, 'verification.evidence_recorded', {
+                'receipt_hash': receipt_hash, 'candidate': candidate, 'qa_attempt': gap['qa_attempt'],
+                'actor': actor, 'attachment_hash': digest(attachment)})
+            return self.view()
+
     def receipt(self, state, receipt_hash, *, require_blocker=True):
         recipe = self._recipe()
         journal = self._read_json(self.directory / "journal.json")
@@ -420,7 +496,8 @@ class HostVerification:
             raise WorkError("Verification receipt changed.")
         if receipt["candidate"] != state["expected_fingerprint"] or receipt["recipe_hash"] != recipe["recipe_hash"] or receipt["definition_digest"] != state["definition_digest"]:
             raise WorkError("Verification receipt belongs to an earlier candidate or recipe.")
-        if require_blocker and receipt["blocker_hash"] != blocker_digest(state):
+        attachment = self._attachment(state, receipt_hash, receipt)
+        if require_blocker and receipt["blocker_hash"] != blocker_digest(state) and attachment is None:
             raise WorkError("Verification receipt belongs to an earlier blocker.")
         attempt = self._attempt(journal["attempt_id"])
         for item in receipt["report"]["artifacts"]:
@@ -445,7 +522,7 @@ class HostVerification:
         if not self.configured:
             return {"configured": self.required, "status": "unavailable" if self.required else "unconfigured", "can_run": False, "can_continue": False,
                     "error": "The required verification recipe is missing. Register and review it again; a text explanation cannot bypass it." if self.required else None}
-        result = {"configured": True, "status": "review", "can_run": False, "can_continue": False,
+        result = {"configured": True, "required": True, "status": "review", "can_run": False, "can_continue": False, "can_record": False, "evidence_only": False,
                   "can_capture": False, "can_next": False, "can_cancel": False, "error": None, "progress": {}}
         try:
             recipe = self._recipe()
@@ -458,13 +535,27 @@ class HostVerification:
             journal = self._read_json(journal_path) if journal_path.exists() or journal_path.is_symlink() else None
             if (journal and journal.get("status") == "passed" and state.get("host_verification_receipt") == journal.get("receipt_hash")
                     and not (state["status"] == "blocked" and state.get("blocked_kind") == "prerequisite")):
-                self.receipt(state, journal["receipt_hash"], require_blocker=False)
+                receipt = self.receipt(state, journal["receipt_hash"], require_blocker=False)
                 result.update({key: journal.get(key) for key in ("attempt_id", "actor", "started_at", "finished_at", "report", "receipt_hash")})
                 result["evidence_directory"] = str(self._attempt(journal["attempt_id"]))
-                result.update(status="continued", can_run=False, can_continue=False)
+                attachment = self._attachment(state, journal['receipt_hash'], receipt)
+                if attachment:
+                    self.work._assert_source(state)
+                    self.work._assert_approval(state)
+                from delivery.verification_needs import current_qa_evidence_gap
+                gap = current_qa_evidence_gap(state)
+                if attachment and self.evidence_only(state) and gap and attachment['qa_attempt'] == gap['qa_attempt']:
+                    result.update(status='recorded', evidence_only=True, can_record=False, can_run=False, can_continue=False,
+                                  notice='Evidence is recorded. QA remains paused; a separately reviewed capacity decision is still required. Any capacity proposal prepared before this recording is stale and must be reviewed again without changing its history.')
+                elif attachment and self.evidence_only(state):
+                    raise WorkError('Recorded evidence belongs to a different QA checkpoint; inspect it before collecting new observations.')
+                else:
+                    result.update(status="continued", can_run=False, can_continue=False, can_record=False)
                 return result
             self._eligible(state)
             self._matches(state, recipe)
+            result['evidence_only'] = self.evidence_only(state)
+            result['can_record'] = False
             result["can_run"] = True
             if journal:
                 if (journal.get("recipe_hash") != recipe["recipe_hash"] or journal.get("candidate") != state["expected_fingerprint"]
@@ -483,11 +574,12 @@ class HostVerification:
                     result["can_cancel"] = True
                 elif journal["status"] == "passed":
                     self.receipt(state, journal["receipt_hash"])
-                    result["can_continue"] = True
+                    result['can_record'] = result.get('evidence_only', False)
+                    result["can_continue"] = not result['can_record']
                 if isinstance(journal.get("report"), dict) and journal["report"].get("permission_help"):
                     result["permission_help"] = journal["report"]["permission_help"]
         except (WorkError, OSError, ValueError, KeyError, TypeError) as exc:
-            result.update(status="unavailable", can_run=False, can_continue=False, error=str(exc) if isinstance(exc, WorkError) else "Verification metadata is unavailable. Inspect the saved recipe and evidence.")
+            result.update(status="unavailable", can_run=False, can_continue=False, can_record=False, error=str(exc) if isinstance(exc, WorkError) else "Verification metadata is unavailable. Inspect the saved recipe and evidence.")
         return result
 
     def brief(self):

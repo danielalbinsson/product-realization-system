@@ -108,14 +108,27 @@ def verification_needs(state, *, host=None, browser=None):
                         and host.get('can_continue') is True
                         and isinstance(host.get('receipt_hash'), str) and len(host['receipt_hash']) == 64
                         and all(char in '0123456789abcdef' for char in host['receipt_hash']))
-    if can_continue:
+    receipt_present = (isinstance(host.get('receipt_hash'), str) and len(host['receipt_hash']) == 64
+                       and all(char in '0123456789abcdef' for char in host['receipt_hash']))
+    can_record = bool(configured and candidate_matches and host_status == 'passed'
+                      and host.get('evidence_only') is True and host.get('can_record') is True and receipt_present)
+    recorded = bool(configured and candidate_matches and host_status == 'recorded'
+                    and host.get('evidence_only') is True and receipt_present)
+    if can_record:
+        status, next_action = 'ready_for_review', 'Record verification evidence'
+    elif recorded:
+        status, next_action = 'ready_for_review', 'Review recorded evidence'
+    elif can_continue:
         status, next_action = 'ready_for_review', 'Review collected verification'
     elif can_run or (configured and candidate_matches and host_status in {'running', 'reserved'}):
         status, next_action = 'evidence_needed', 'Review configured verification'
     else:
         status, next_action = 'setup_needed', 'Review verification setup'
     constraint = ''
-    if gap['capacity_paused']:
+    if gap['capacity_paused'] and host.get('evidence_only') is True:
+        constraint = ('This reviewed path can collect and record verification evidence without delivery role calls. '
+                      'QA stays paused; any further QA call requires a separately approved capacity decision.')
+    elif gap['capacity_paused']:
         constraint = ('This run is paused at its QA call limit. Existing verification eligibility and capacity gates still apply. '
                       'This read-only setup request does not enable registration, running, continuation or another model call.')
     elif configured and not can_run and not can_continue and host_status not in {'running', 'reserved'}:
@@ -125,7 +138,8 @@ def verification_needs(state, *, host=None, browser=None):
         verification={
             'required': host.get('required') is True, 'configured': configured,
             'status': host_status, 'candidate_matches': candidate_matches,
-            'can_run': can_run, 'can_continue': can_continue,
+            'can_run': can_run, 'can_continue': can_continue, 'can_record': can_record, 'recorded': recorded,
+            'evidence_only': host.get('evidence_only') is True,
             'error': host.get('error') if isinstance(host.get('error'), str) else '',
         },
         browser={key: browser.get(key) is True for key in ('available', 'can_prepare', 'can_review')},

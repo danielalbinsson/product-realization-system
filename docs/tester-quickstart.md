@@ -175,6 +175,14 @@ For Copy PID, native paste and visible two-second feedback remain unobserved eve
 
 **Capacity and closure options** stay available as secondary details, with unchanged authority; they cannot supply missing observations. A successful background action is not feature acceptance. See [evidence-first next steps](evidence-first-next-step.md), including the current verification status.
 
+### Native Copy PID preparation is a separate review
+
+The approved native Copy PID implementation prepares a labelled debug fixture using unchanged candidate GUI code and explicit synthetic fixture records, an owned paste destination and bounded captured feedback. It is not a packaged-app or live process-discovery test. Its final offline build/pure receiver checks and independent implementation QA passed, but real native execution has not occurred.
+
+Before registering or running that helper, review its exact hashes, candidate, clipboard/capture effects, permissions and cleanup. The deliberate user Copy PID action replaces clipboard content with fixture text; the helper does not pre-read, seed, back up or restore it. Unchanged pre-session metadata refuses paste before reading content; unexpected text is rejected without display/log/persistence. Existing screenshot access must be available; no Accessibility permission grant is added.
+
+A later genuine passing receipt can be recorded through **Record evidence; keep QA paused** at the narrow eligible QA-limit stop. This does not add a call, resume QA or accept the feature. Further QA capacity and resume remain separately reviewed decisions. Current real-run records and the seven-call total remain unchanged during implementation/preparation. See [native Copy PID verification](native-copy-pid-verification.md), including the outstanding native execution approval and QA limits.
+
 ## 8. Try the app and record acceptance
 
 A passing handoff shows the exact candidate, host checks, QA and limitations. Open the project folder shown by the dashboard and read the generated project's own README.
@@ -283,6 +291,7 @@ OpenRouter API usage is billed separately from ChatGPT/Claude subscriptions. Ope
 | Blocked/interrupted run | Read its recorded next action. No restart resets limits or replays work. Ask the coordinating operator to inspect uncertain execution before using recovery. |
 | Engineer handoff needs review | Read the report and distinguish real implementation blockers from pending host/native/QA verification. Provide a correction reason before Request corrected handoff; it uses approved capacity and cannot turn an unobserved check into a pass. |
 | QA needs evidence but the page also reports exhausted calls | Review verification setup first. Inspect exact blocked criteria and whether a suitable eligible helper exists; viewing/downloading the operator request starts no verifier or model. More capacity and closure remain separate secondary decisions. |
+| Native Copy PID preparation says prepared but verification remains blocked | Offline compilation/pure guards are not native paste or screenshot evidence. The exact Copy PID recipe is now separately approved and registered. Refresh, choose Review configured verification, review the effects, and explicitly choose Run verification when ready. Registration starts no native work; the real task and QA budget remain paused. |
 | Approved role-call limit exhausted | Inspect the stopped run and choose Close without acceptance if you want to end it honestly. A separately saved linked follow-up draft is optional; neither action waives missing criteria, resets the old budget or starts a model. |
 | Timer/clipboard criterion needs evidence | Review a version-3 timed/simulated-clipboard case and run it explicitly. Virtual time is browser-only and clipboard state is in-memory; these controls do not verify native clipboard permissions or arbitrary real-time interval behavior. |
 | Your app is not running after acceptance | Start it from its own README, as in step 8. The dashboard and app are separate processes. |

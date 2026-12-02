@@ -628,6 +628,10 @@ class Coordinator:
             self.save(state, "scope.approved", {"scope_hash": scope_hash, "actor": actor})
             return self._advance(state)
 
+    def record_verification_receipt(self, receipt_hash, candidate, actor):
+        from delivery.host_verification import HostVerification
+        return HostVerification(self).record(receipt_hash, candidate, actor)
+
     def resume(self, unblock_reason: str | None = None, *, verification_receipt: str | None = None,
                browser_failure_evidence: str | None = None) -> dict:
         with self.locked():

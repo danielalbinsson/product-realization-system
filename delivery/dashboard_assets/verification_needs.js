@@ -18,7 +18,10 @@ function buildVerificationNeeds() {
   setup.append(explanation, requirements, constraint, identity, download, note);
   panel.append(summary, checks, gaps, next, actions, setup);
   const refs = { panel, summary, checks, gaps, next, review, configured, setup, explanation, requirements, constraint, candidate, reference, download, value: null, run: null, signature: null };
-  review.addEventListener("click", () => { setup.open = true; revealSection(setup); });
+  review.addEventListener("click", () => {
+    if (refs.value?.verification?.configured) { revealSection(state.refs?.hostCheck?.panel); return; }
+    setup.open = true; revealSection(setup);
+  });
   configured.addEventListener("click", () => { if (!refs.run?.verification_task?.configured) return; revealSection(state.refs?.hostCheck?.panel); });
   download.addEventListener("click", async () => {
     if (download.disabled || !refs.value) return;
@@ -57,5 +60,7 @@ function renderVerificationNeeds(refs, run) {
   }
   setText(refs.explanation, value.verification.configured ? "A verification configuration exists. Its candidate, checks and current eligibility must match before it can run or support QA." : "No verifier is registered for this task. A factory operator must prepare and review a suitable verification recipe. This request is guidance, not a runnable verifier.");
   setText(refs.constraint, value.eligibility_constraint || "Existing verification and approval gates remain in force.");
-  refs.review.hidden = ready; refs.configured.hidden = !value.verification.configured;
+  setText(refs.review, value.verification.configured ? "Review configured verification" : "Review verification setup");
+  refs.review.hidden = ready;
+  refs.configured.hidden = !value.verification.configured || !ready;
 }

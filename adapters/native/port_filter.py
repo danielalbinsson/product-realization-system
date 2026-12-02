@@ -118,6 +118,7 @@ def observation_feedback(step, text, query_lines, marker, port, pid, control_pid
 
 
 class GuidedPortVerification:
+    command_poll_interval = 0.1
     def __init__(self, args):
         self.args = args
         self.output = args.output.resolve()
@@ -175,7 +176,7 @@ class GuidedPortVerification:
                 if time.monotonic() >= limit:
                     self.stop(process)
                     raise VerificationBlocked("A verification helper timed out; inspect its recorded output before retrying.")
-                time.sleep(0.1)
+                time.sleep(self.command_poll_interval)
         if process.returncode:
             raise VerificationBlocked(f"Verification helper exited {process.returncode}; see {destination.name}.")
         return destination.read_text(errors="replace")

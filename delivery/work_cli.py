@@ -13,7 +13,7 @@ def register_work_parser(subparsers, handler):
     parser = subparsers.add_parser("work", help="real local lead/engineer/QA coordination with saved human gates")
     actions = parser.add_subparsers(dest="work_action", required=True)
     for action in ("start", "status", "resume", "approve", "accept", "recover", "extend", "approve-extension",
-                   "verify-register", "verify", "verification-status", "verification-step", "verification-recover", "continue-verified", "handoff-status", "review-commit", "create-commit", "dependencies-status", "dependencies-prepare", "dependencies-install", "dependencies-record", "dependencies-recover", "close-unaccepted", "create-follow-up"):
+                   "verify-register", "verify", "verification-status", "verification-step", "verification-recover", "continue-verified", "record-verification", "handoff-status", "review-commit", "create-commit", "dependencies-status", "dependencies-prepare", "dependencies-install", "dependencies-record", "dependencies-recover", "close-unaccepted", "create-follow-up"):
         help_text = {"extend": "prepare a limit-only continuation review; executes nothing",
                      "approve-extension": "approve an exact extension; use resume to execute"}.get(action)
         command = actions.add_parser(action, help=help_text)
@@ -58,6 +58,10 @@ def register_work_parser(subparsers, handler):
         elif action == "verification-recover":
             command.add_argument("--reason", required=True)
             command.add_argument("--confirm-stopped", action="store_true")
+        elif action == "record-verification":
+            command.add_argument("--receipt-hash", required=True)
+            command.add_argument("--candidate", required=True)
+            command.add_argument("--actor", required=True)
         elif action == "continue-verified":
             command.add_argument("--receipt-hash", required=True)
         if action == "start":
@@ -131,7 +135,7 @@ def handle_work(args, executor: ExecutionPort | None) -> int:
                 result = handoff.view()
             print(json.dumps(result, indent=2, ensure_ascii=False))
             return 0
-        if action in {"verify-register", "verify", "verification-status", "verification-step", "verification-recover", "continue-verified"}:
+        if action in {"verify-register", "verify", "verification-status", "verification-step", "verification-recover", "continue-verified", "record-verification"}:
             from delivery.host_verification import HostVerification
             host = HostVerification(coordinator)
             if action == "verify-register":
@@ -143,6 +147,8 @@ def handle_work(args, executor: ExecutionPort | None) -> int:
                 result = host.step(args.attempt_id, args.step, args.operation)
             elif action == "verification-recover":
                 result = host.recover(args.reason, args.confirm_stopped)
+            elif action == "record-verification":
+                result = host.record(args.receipt_hash, args.candidate, args.actor)
             elif action == "continue-verified":
                 state = coordinator.resume(verification_receipt=args.receipt_hash)
                 print(f"work {coordinator.run_id}: {state['status']} ({state['phase']})")
@@ -150,7 +156,7 @@ def handle_work(args, executor: ExecutionPort | None) -> int:
             else:
                 result = host.view()
             print(json.dumps(result, indent=2, ensure_ascii=False))
-            return 0 if result.get("status") in {"passed", "continued"} else 2 if result.get("status") in {"review", "reserved", "running"} else 1
+            return 0 if result.get("status") in {"passed", "continued", "recorded"} else 2 if result.get("status") in {"review", "reserved", "running"} else 1
         if action == "start":
             checks = [json.loads(value) for value in args.check]
             state = coordinator.create(args.request_file.read_text(), checks, fix_limit=args.fix_limit,

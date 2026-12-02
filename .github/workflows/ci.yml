@@ -165,6 +165,8 @@ jobs:
 
       - name: Real work coordinator preserves approvals, checks, recovery and bounded fixes
         run: python tools/test_work_coordinator.py
+      - name: Evidence-only native handoff preserves exhausted QA authority
+        run: python tools/test_native_evidence_handoff.py
       - name: Evidence-first dashboard setup stays truthful and read-only
         run: python tools/test_evidence_first_dashboard.py
       - name: Engineer implementation handoff preserves real verification gates
@@ -209,6 +211,10 @@ jobs:
         run: python tools/test_onboarding.py
       - name: Reviewed host verification preserves candidate evidence and QA gates
         run: python tools/test_host_verification.py
+      - name: Evidence-only verification preserves paused QA authority and receipt history
+        run: python tools/test_evidence_only_verification.py
+      - name: Native Copy PID verifier validates observations without native clipboard access in tests
+        run: python -m unittest adapters.native.test_copy_pid
       - name: Native verification helper preserves observed filters and owned cleanup
         run: python -m unittest adapters.native.test_port_filter
       - name: Live activity reads are bounded and preserve coordinator authority

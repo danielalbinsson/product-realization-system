@@ -330,7 +330,13 @@ class Dashboard:
                 if len(state['attempts']) >= 20 or (pending.get('action') == 'fix' and state['fix_rounds'] >= 5):
                     return []
                 records = state.get("extensions", [])
-                return ["approve-extension"] if records and records[-1]["approval"] is None else ["extend"]
+                if records and records[-1]['approval'] is None:
+                    proposal = records[-1]['proposal']
+                    if (proposal.get('checkpoint') != Coordinator._extension_checkpoint(state)
+                            or not state.get('events') or state['events'][-1].get('event') != 'extension.proposed'):
+                        return []
+                    return ['approve-extension']
+                return ['extend']
         return []
 
     def project_list(self) -> list[dict]:
@@ -701,7 +707,7 @@ class Dashboard:
             browser['can_prepare'] = browser['can_prepare'] and browser['toolkit']['available'] and self.executor_factory is not None
             browser['can_review'] = browser['can_review'] and browser['toolkit']['available']
         result['browser_verification'] = browser
-        if host_brief.get("configured") and state["status"] == "blocked" and state.get("blocked_kind") == "prerequisite":
+        if host_brief.get("configured") and state["status"] == "blocked" and (state.get("blocked_kind") == "prerequisite" or host_brief.get('evidence_only')):
             progress = host_brief.get("progress") or {}
             if host_brief.get("status") == "running":
                 action_required = progress.get("status") == "action_required"
@@ -816,8 +822,8 @@ class Dashboard:
             presentation.update(section='needs_decision', status_label=label, summary=message,
                 next_action=needs['next_action'], current_activity=message,
                 consequence='Review the exact missing criteria and available verification setup. Capacity and closure remain separate optional decisions.')
-            presentation['guidance'].update(state=label, owner='You', happened=message, action=needs['next_action'], target='evidence',
-                consequence='This view is read-only. It does not create a verifier, collect evidence, approve capacity or resume work.')
+            presentation['guidance'].update(state=label, owner='You', happened=message, action=needs['next_action'], target='host' if host_brief.get('configured') and (host_brief.get('can_run') or host_brief.get('can_record') or host_brief.get('status') == 'recorded') else 'evidence',
+                consequence='Review the frozen verification controls. Evidence-only actions do not approve capacity or run QA.' if host_brief.get('evidence_only') else 'This view is read-only. It does not create a verifier, collect evidence, approve capacity or resume work.')
             result['summary'] = message
         if summary:
             if dependencies is not None:
@@ -832,6 +838,9 @@ class Dashboard:
             item = record["proposal"]
             pending = {key: item[key] for key in ("number", "candidate", "used", "current_limits", "proposed_limits", "reason", "blocked_reason", "next_action", "definition_digest", "checkpoint")}
             pending["extension_hash"] = coordinator.extension_digest(state)
+            pending['stale'] = item.get('checkpoint') != coordinator._extension_checkpoint(state) or not state.get('events') or state['events'][-1].get('event') != 'extension.proposed'
+            if pending['stale']:
+                pending['review_notice'] = 'This proposal predates a changed evidence checkpoint and cannot be approved. Its original history is preserved; no automatic rebase or approval has occurred.'
         result["activity"] = project_activity(coordinator.directory, state, live=active)
         if job_active and (self._job or {}).get('action', '').startswith('dependencies-'):
             result['activity']['current'].update(role='host_dependencies', status='running', live=True,
@@ -843,12 +852,18 @@ class Dashboard:
             result["activity"]["current"].update(label=progress.get("label") or "Host verification is running", status="waiting" if progress.get("status") == "action_required" else "running", live=True)
             result["activity"]["notice"] = progress.get("instructions") or progress.get("instruction") or "Verification is collecting host evidence."
             result["activity"]["current"].update(role="host_verification", started_at=result["verification_task"].get("started_at"))
-        elif result["verification_task"].get("configured") and state["status"] == "blocked" and state.get("blocked_kind") == "prerequisite":
+        elif result["verification_task"].get("configured") and state["status"] == "blocked" and (state.get("blocked_kind") == "prerequisite" or result['verification_task'].get('evidence_only')):
             check = result["verification_task"]
             if check.get("can_continue") or check.get("can_run"):
                 result["activity"]["current"].update(label="Verification passed; continue to QA" if check.get("can_continue") else "Host verification needed", status="waiting", live=False, role="host_verification", started_at=None)
                 result["activity"]["notice"] = "Use Continue to QA above to request the next independent review." if check.get("can_continue") else "Use Run verification above. The factory will explain the exact native-app actions and record the observations."
-        if needs and not active and host_brief.get('status') not in {'running', 'reserved'}:
+        if host_brief.get('status') == 'recorded' and host_brief.get('evidence_only'):
+            result['activity']['current'].update(label='Evidence recorded; review QA capacity', status='waiting', live=False, role='host_verification', started_at=None)
+            result['activity']['notice'] = host_brief.get('notice')
+        elif host_brief.get('can_record') and host_brief.get('evidence_only'):
+            result['activity']['current'].update(label='Verification passed; record evidence', status='waiting', live=False, role='host_verification', started_at=None)
+            result['activity']['notice'] = 'Record the passed evidence without changing capacity or running QA. Another QA review requires a separately approved capacity decision.'
+        elif needs and not active and host_brief.get('status') not in {'running', 'reserved'}:
             result['activity']['current'].update(label='QA needs observed verification before it can finish', status='waiting', live=False, role='qa', started_at=None)
             result['activity']['notice'] = 'Review the exact missing criteria and verification setup. More AI calls cannot supply observations; capacity and closure remain separate decisions.'
         result['verification'] = verification(state, active)
@@ -879,7 +894,7 @@ class Dashboard:
             raise WorkError('Stop this project preview before starting or changing coordinator work.')
         if body.get('action') in {'prepare-browser', 'rebind-browser', 'run-browser', 'review-browser-failure'}:
             return self.submit_browser(project_id, run_id, body)
-        if body.get("action") in {"verify", "verification-step", "continue-verified"}:
+        if body.get("action") in {"verify", "verification-step", "continue-verified", "record-verification"}:
             return self.submit_verification(project_id, run_id, body)
         allowed_fields = {
             "approve": {"action", "scope_hash", "actor"}, "accept": {"action", "candidate", "actor"},
@@ -973,11 +988,12 @@ class Dashboard:
         action = body.get("action")
         fields = {"verify": {"action", "recipe_hash", "candidate", "actor"},
                   "verification-step": {"action", "attempt_id", "step", "operation"},
-                  "continue-verified": {"action", "receipt_hash"}}
+                  "continue-verified": {"action", "receipt_hash"},
+                  "record-verification": {"action", "receipt_hash", "candidate", "actor"}}
         if set(body) != fields[action] or any(not isinstance(value, str) or len(value) > 4000 or
                 (not value.strip() and not (key == "step" and body.get("operation") == "cancel")) for key, value in body.items()):
             raise WorkError("Verification action fields are missing or unsupported.")
-        coordinator = self.coordinator(project_id, run_id, execute=action == "continue-verified")
+        coordinator = self.coordinator(project_id, run_id, execute=False)
         host = HostVerification(coordinator, active=lambda: bool(self._job and self._job.get("project_id") == project_id and self._job.get("run_id") == run_id and self._job.get("action") == "verify" and self._future and not self._future.done()))
         with self._lock:
             running = self._future is not None and not self._future.done()
@@ -995,10 +1011,17 @@ class Dashboard:
                 raise WorkError("Another dashboard action is running. Wait for it to finish.")
             if action == "verify":
                 host.reserve(body["recipe_hash"], body["candidate"], body["actor"])
+            elif action == 'record-verification':
+                current = host.view()
+                if not current.get('can_record') or current.get('receipt_hash') != body['receipt_hash'] or current.get('candidate') != body['candidate']:
+                    raise WorkError('Review the exact passed evidence and candidate before recording it; no QA will run.')
             else:
                 state = coordinator.load()
                 coordinator._assert_source(state)
+                if host.evidence_only(state):
+                    raise WorkError('Record evidence first. QA remains paused until a separately reviewed capacity decision.')
                 host.receipt(state, body["receipt_hash"])
+                coordinator.executor = self.coordinator(project_id, run_id, execute=True).executor
                 if coordinator.executor is None:
                     raise WorkError("No execution adapter is configured for QA continuation.")
             self._job = {"id": secrets.token_hex(8), "project_id": project_id, "run_id": run_id,
@@ -1014,6 +1037,8 @@ class Dashboard:
                 result = host.perform()
                 if result.get("status") != "passed":
                     error = result.get("error") or (result.get("report") or {}).get("summary") or "Verification requires attention. Read the recorded instructions."
+            elif body['action'] == 'record-verification':
+                host.record(body['receipt_hash'], body['candidate'], body['actor'])
             else:
                 host.work.resume(verification_receipt=body["receipt_hash"])
         except (WorkError, OSError, ValueError, TypeError, KeyError) as exc:

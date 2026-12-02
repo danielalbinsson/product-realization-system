@@ -538,6 +538,10 @@ function renderJob() {
     setNotice("job-notice", job.error || (job.status === "running" ? "Checking the saved setup's local tool versions. No software is being installed." : "Tool checks finished. Open the saved idea or setup review to see required actions."), job.error ? "error" : "");
     return;
   }
+  if (job.action === "record-verification") {
+    setNotice("job-notice", job.error || (job.status === "running" ? "Recording the reviewed evidence. No QA call is starting." : "Evidence recorded. QA remains paused; another QA review needs a separately approved capacity decision."), job.error ? "error" : "");
+    return;
+  }
   const jobProject = state.projects.find((project) => project.id === job.project_id)?.label;
   const knownTitle = state.project === job.project_id ? state.tasks.find((task) => task.run_ids?.includes(job.run_id))?.fields.title || state.runs.find((run) => run.id === job.run_id)?.title : null;
   const subject = setup ? intakeName(state.intakes.find((item) => item.id === job.intake_id)) : knownTitle || (jobProject ? `a task in ${jobProject}` : "this task");
@@ -1223,16 +1227,16 @@ function buildHostVerification() {
 }
 function renderHostVerification(refs, run) {
   const check = run.verification_task;
-  refs.run = run; refs.panel.hidden = !check?.configured || run.status !== "blocked" || run.blocked_kind !== "prerequisite";
+  refs.run = run; refs.panel.hidden = !check?.configured || run.status !== "blocked" || (run.blocked_kind !== "prerequisite" && !check.evidence_only);
   if (refs.panel.hidden) return;
   const progress = check.progress || {}; const key = `${state.project}/${run.id}`;
   setText(refs.title, check.title || "Desktop verification"); setText(refs.description, check.description || "Run the missing check and record evidence before continuing to QA.");
-  if (typeof browserPlanVisible === "function" && browserPlanVisible(run) && ["unavailable", "review"].includes(check.status)) { refs.panel.hidden = true; return; }
-  const labels = { review: "Ready to verify", reserved: "Preparing verification", running: "Verification is running", passed: "Verification passed", failed: "Verification failed", blocked: "Verification needs attention", cancelled: "Verification cancelled", interrupted: "Saved verification needs inspection", unavailable: "Verification is unavailable" };
+  if (!check.evidence_only && typeof browserPlanVisible === "function" && browserPlanVisible(run) && ["unavailable", "review"].includes(check.status)) { refs.panel.hidden = true; return; }
+  const labels = { review: "Ready to verify", reserved: "Preparing verification", running: "Verification is running", passed: "Verification passed", recorded: "Evidence recorded; QA is paused", failed: "Verification failed", blocked: "Verification needs attention", cancelled: "Verification cancelled", interrupted: "Saved verification needs inspection", unavailable: "Verification is unavailable" };
   setText(refs.status, progress.label || labels[check.status] || "Verification needed");
   const instructions = progress.instructions || progress.instruction || check.instructions || check.instruction;
   const waitingForWorker = check.can_continue && state.job?.status === "running";
-  setText(refs.instruction, waitingForWorker ? "The evidence is recorded. Continue to QA becomes available when the active factory job has finished." : Array.isArray(instructions) ? instructions.join("\n") : instructions || (check.can_continue ? "The required observations are recorded. Continue to QA to have the candidate reviewed again." : check.can_run ? "Review the local effects below, then run verification. The check will guide you through any native-app actions it needs." : "Inspect the recorded result below before retrying this check."));
+  setText(refs.instruction, check.notice || (check.can_record ? "The observations passed. Record this evidence without running QA or changing the approved call limit." : check.evidence_only && check.can_run ? "Review and run this evidence-only check. No delivery role call or capacity approval occurs." : null) || (waitingForWorker ? "The evidence is recorded. Continue to QA becomes available when the active factory job has finished." : Array.isArray(instructions) ? instructions.join("\n") : instructions || (check.can_continue ? "The required observations are recorded. Continue to QA to have the candidate reviewed again." : check.can_run ? "Review the local effects below, then run verification. The check will guide you through any native-app actions it needs." : "Inspect the recorded result below before retrying this check.")));
   const facts = progress.details && typeof progress.details === "object" ? progress.details : {};
   setText(refs.feedback, facts.last_check ? `Step not verified yet: ${facts.last_check}` : ""); refs.feedback.hidden = !facts.last_check;
   const factSignature = JSON.stringify(facts);
@@ -1241,14 +1245,14 @@ function renderHostVerification(refs, run) {
   const checksSignature = JSON.stringify(check.checks || []);
   if (refs.checks.dataset.signature !== checksSignature) { refs.checks.replaceChildren(...(check.checks || []).map((item) => node("li", "", typeof item === "string" ? item : item.title || item.id))); refs.checks.dataset.signature = checksSignature; }
   setText(refs.help, check.permission_help || progress.permission_help || ""); refs.help.hidden = !refs.help.textContent;
-  refs.actorLabel.hidden = !check.can_run;
+  refs.actorLabel.hidden = !check.can_run && !check.can_record;
   if (document.activeElement !== refs.actor) refs.actor.value = state.verificationActors.get(key) ?? check.actor ?? check.actor_suggestion ?? "";
   const localError = state.verificationErrors.get(key); setText(refs.error, localError || check.error || ""); refs.error.hidden = !refs.error.textContent;
   const effectsSignature = JSON.stringify([check.effects, check.candidate, check.recipe_hash, check.timeout_seconds]);
   if (refs.effects.dataset.signature !== effectsSignature) { refs.effectList.replaceChildren(...(check.effects || []).map((item) => node("li", "", item))); setText(refs.identity, `Time limit: ${check.timeout_seconds} seconds\nCandidate: ${check.candidate}\nRecipe: ${check.recipe_hash}`); refs.effects.dataset.signature = effectsSignature; }
   const report = check.report; const reportSignature = JSON.stringify(report || null);
   if (refs.evidence.dataset.signature !== reportSignature) { refs.evidence.replaceChildren(); if (report) { refs.evidence.append(node("h4", "", "Recorded verification"), node("p", "", report.summary || "")); const list = node("ul"); for (const observation of report.observations || []) list.append(node("li", "", `${observation.id}: ${verificationLabel(observation.status)}${observation.evidence ? ` · ${observation.evidence}` : ""}`)); refs.evidence.append(list); if (report.artifacts?.length) refs.evidence.append(node("p", "small muted", `${report.artifacts.length} local evidence ${report.artifacts.length === 1 ? "file" : "files"} recorded with integrity hashes.`)); } refs.evidence.dataset.signature = reportSignature; }
-  const flags = [Boolean(check.can_run), Boolean(check.can_capture || progress.can_capture), Boolean(check.can_next || progress.can_next), Boolean(check.can_cancel || progress.can_cancel), Boolean(check.can_continue)];
+  const flags = [Boolean(check.can_run), Boolean(check.can_capture || progress.can_capture), Boolean(check.can_next || progress.can_next), Boolean(check.can_cancel || progress.can_cancel), Boolean(check.can_continue), Boolean(check.can_record)];
   const controlSignature = JSON.stringify([flags, check.attempt_id, progress.step, check.step, state.verificationBusy, state.busy, state.job?.status]);
   if (refs.controls.dataset.signature !== controlSignature) {
     const focused = document.activeElement?.dataset.hostAction; refs.controls.replaceChildren();
@@ -1258,6 +1262,7 @@ function renderHostVerification(refs, run) {
     if (flags[2]) add("Next verification step", "next", false);
     if (flags[3]) add("Cancel verification", "cancel", false, true);
     if (flags[4]) add("Continue to QA", "continue-verified", state.job?.status === "running");
+    if (flags[5]) add("Record evidence; keep QA paused", "record-verification", state.job?.status === "running");
     refs.controls.dataset.signature = controlSignature; if (focused) refs.controls.querySelector(`[data-host-action="${focused}"]`)?.focus({ preventScroll: true });
   }
 }
@@ -1267,6 +1272,9 @@ async function submitHostVerification(refs, action) {
   if (action === "verify") {
     const actor = refs.actor.value.trim(); if (!actor) { state.verificationErrors.set(key, "Enter your name for the verification record."); refs.actor.focus(); renderHostVerification(refs, run); return; }
     state.verificationActors.set(key, actor); body = { action: "verify", recipe_hash: check.recipe_hash, candidate: check.candidate, actor };
+  } else if (action === "record-verification") {
+    const actor = refs.actor.value.trim(); if (!actor) { state.verificationErrors.set(key, "Enter your name for the evidence record."); refs.actor.focus(); renderHostVerification(refs, run); return; }
+    state.verificationActors.set(key, actor); body = { action, receipt_hash: check.receipt_hash, candidate: check.candidate, actor };
   } else if (action === "continue-verified") body = { action, receipt_hash: check.receipt_hash };
   else body = { action: "verification-step", attempt_id: check.attempt_id, step: progress.step || check.step || "", operation: action };
   state.verificationBusy = true; state.verificationErrors.delete(key);
