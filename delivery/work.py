@@ -113,6 +113,17 @@ LEAD_SCHEMA = object_schema({
     "acceptance_criteria": {"type": "array", "items": TEXT},
     "execution_prerequisites": STRINGS, "blockers": STRINGS,
 })
+DEPENDENCY_ITEM_SCHEMA = object_schema({
+    'name': {'type': 'string', 'pattern': r'^(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$', 'maxLength': 160},
+    'version': {'type': 'string', 'maxLength': 100, 'pattern': r'^(?:[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)?$'},
+    'kind': {'type': 'string', 'enum': ['runtime', 'dev']},
+    'reason': {'type': 'string', 'minLength': 1, 'maxLength': 1200},
+})
+# Provider-facing strict output requires every property. Persisted legacy lead
+# reports keep their schema and exact bytes when this declaration is absent.
+LEAD_DEPENDENCY_SCHEMA = object_schema(dict(LEAD_SCHEMA['properties'], dependency_changes={
+    'type': 'array', 'maxItems': 4, 'items': DEPENDENCY_ITEM_SCHEMA}))
+
 ENGINEER_SCHEMA = object_schema({
     "status": {"type": "string", "enum": ["implemented", "blocked"]}, "summary": TEXT,
     "changed_files": STRINGS, "blockers": STRINGS,
@@ -392,14 +403,149 @@ class Coordinator:
             self.save(state, "run.created")
             return self._advance(state)
 
+    def _assert_dependency_consistency(self):
+        marker = self.root.parent / 'delivery-starter' / 'dependency-transition.json'
+        if marker.exists() or marker.is_symlink():
+            from delivery.dependency_updates import assert_dependency_consistent
+            assert_dependency_consistent(self.target)
+
+    def dependency_profile(self):
+        directory = self.root.parent / 'delivery-starter'
+        path = directory / 'manifest.json'
+        if directory.is_symlink() or path.is_symlink() or not path.is_file() or path.stat().st_size > 1024 * 1024:
+            return False
+        try:
+            return json.loads(path.read_text()).get('starter_id') in {'react-ts-v1', 'next-ts-v1', 'node-api-ts-v1'}
+        except (OSError, ValueError, AttributeError):
+            return False
+
+    @staticmethod
+    def dependency_declarations(state):
+        return (state.get('proposal') or {}).get('dependency_changes') or []
+
+    def _dependencies_satisfied(self, state):
+        if not self.dependency_declarations(state): return True
+        if not self.dependency_profile():
+            raise WorkError('Reviewed dependency updates currently require a supported JavaScript starter.')
+        records = state.get('dependency_updates') or []
+        if not records: return False
+        record = records[-1]
+        if (record['definition_digest'] != state['definition_digest'] or record['proposal_digest'] != digest(state['proposal'])
+                or record['scope_hash'] != state['approval']['scope_hash']):
+            raise WorkError('The recorded dependency transition does not match the approved scope.')
+        from delivery.dependency_updates import DependencyUpdates
+        receipt = DependencyUpdates(self).read_receipt(record['review_hash'])
+        if digest(receipt) != record['receipt_digest']:
+            raise WorkError('The protected dependency receipt changed; inspect it before running work.')
+        return True
+
+    def prepare_dependencies(self, requests):
+        from delivery.dependency_updates import DependencyUpdates
+        with self.locked():
+            state = self.load()
+            if state['status'] not in {'awaiting_scope', 'awaiting_dependencies'} or not self.dependency_declarations(state):
+                raise WorkError('Prepare dependencies only for declared additions in the saved scope.')
+            self._assert_source(state)
+            result = DependencyUpdates(self).prepare(requests)
+            self.save(state, 'dependencies.review_prepared', {'review_hash': result.get('review_hash')})
+            return result
+
+    def _record_dependency_result(self, state, review_hash):
+        from delivery.dependency_updates import DependencyUpdates
+        self._assert_approval(state)
+        receipt = DependencyUpdates(self).read_receipt(review_hash)
+        for record in state.get('dependency_updates') or []:
+            if record['review_hash'] == review_hash:
+                if record['receipt_digest'] != digest(receipt):
+                    raise WorkError('The recorded dependency receipt changed; inspect it before continuing.')
+                return state
+        if (state['phase'] != 'engineer' or state['status'] not in {'awaiting_dependencies', 'ready'} or state.get('inflight')
+                or not self.dependency_declarations(state)):
+            raise WorkError('Record a dependency result only at its approved pre-engineering gate.')
+        expected = {'target': str(self.target), 'run_id': self.run_id,
+                    'source_before': state['expected_fingerprint'], 'definition_digest': state['definition_digest'],
+                    'proposal_digest': digest(state['proposal']), 'scope_hash': state['approval']['scope_hash']}
+        if any(receipt.get(key) != value for key, value in expected.items()):
+            raise WorkError('The verified dependency result does not match the exact approved source and scope.')
+        if receipt.get('status') != 'applied' or receipt.get('source_after') != source_fingerprint(self.target):
+            raise WorkError('The installed source differs from the verified dependency result. Inspect the saved transaction.')
+        declarations = {item['name']: item for item in self.dependency_declarations(state)}
+        requests = receipt.get('requests') or []
+        if set(item['name'] for item in requests) != set(declarations) or any(
+                any(item[key] != declarations[item['name']][key] for key in ('name', 'kind', 'reason')) for item in requests):
+            raise WorkError('The dependency result changed the declared package names, kinds or purposes.')
+        record = {key: receipt[key] for key in ('review_hash', 'source_before', 'source_after', 'definition_digest',
+                                              'proposal_digest', 'scope_hash', 'actor', 'requests')}
+        record['receipt_digest'] = digest(receipt)
+        state.setdefault('dependency_updates', []).append(record)
+        state.update(expected_fingerprint=receipt['source_after'], status='ready', phase='engineer', reason=None, blocked_kind=None)
+        self.save(state, 'dependencies.applied', {'review_hash': review_hash, 'source_before': receipt['source_before'],
+                                               'source_after': receipt['source_after'], 'actor': receipt['actor']})
+        return state
+
+    @staticmethod
+    def _dependency_review_hash(review_hash):
+        if not isinstance(review_hash, str) or not re.fullmatch(r'[a-f0-9]{64}', review_hash):
+            raise WorkError('Name the exact current dependency review hash.')
+
+    @staticmethod
+    def _dependency_actor(actor):
+        if not isinstance(actor, str) or not actor.strip() or len(actor.encode()) > 200 or '\0' in actor:
+            raise WorkError('Name the local reviewer for this dependency action.')
+
+    def install_dependencies(self, review_hash, actor):
+        self._dependency_review_hash(review_hash)
+        self._dependency_actor(actor)
+        from delivery.dependency_updates import DependencyUpdates
+        with self.locked():
+            state = self.load()
+            if any(item['review_hash'] == review_hash for item in state.get('dependency_updates') or []):
+                return self._record_dependency_result(state, review_hash)
+            self._assert_approval(state)
+            if state['phase'] != 'engineer' or state['status'] != 'awaiting_dependencies' or state.get('inflight'):
+                raise WorkError('Approve the scope and reach its dependency gate before installing packages.')
+            service = DependencyUpdates(self)
+            prior = service.status() or {}
+            if (prior.get('receipt') or {}).get('review_hash') == review_hash:
+                return self._record_dependency_result(state, review_hash)
+            self._assert_source(state)
+            self._assert_proposal_artifacts(state)
+            state['dependency_install'] = {'review_hash': review_hash, 'actor': actor, 'at': now()}
+            self.save(state, 'dependencies.install_requested', {'review_hash': review_hash, 'actor': actor})
+            service.approve_apply(review_hash, actor)
+            return self._record_dependency_result(state, review_hash)
+
+    def record_dependencies(self, review_hash):
+        self._dependency_review_hash(review_hash)
+        with self.locked():
+            return self._record_dependency_result(self.load(), review_hash)
+
+    def recover_dependencies(self, review_hash, actor):
+        self._dependency_review_hash(review_hash)
+        self._dependency_actor(actor)
+        from delivery.dependency_updates import DependencyUpdates
+        with self.locked():
+            state = self.load()
+            self._assert_approval(state)
+            if state['phase'] != 'engineer' or state['status'] != 'awaiting_dependencies':
+                raise WorkError('Inspect a dependency transaction only at its original pre-engineering gate.')
+            service = DependencyUpdates(self)
+            result = service.recover(review_hash, actor)
+            if ((service.status() or {}).get('receipt') or {}).get('review_hash') == review_hash:
+                return self._record_dependency_result(state, review_hash)
+            self._assert_source(state)
+            self.save(state, 'dependencies.recovered', {'review_hash': review_hash, 'actor': actor})
+            return result
+
     def _assert_source(self, state: dict) -> None:
+        self._assert_dependency_consistency()
         if source_fingerprint(self.target) != state["expected_fingerprint"]:
             raise WorkError("Target sources/HEAD changed outside the saved handoff. Inspect and recover explicitly or start a new run.")
 
     def scope_digest(self, state: dict) -> str:
         return digest({"target": state["target"], "run_id": self.run_id,
                        "definition_digest": state["definition_digest"],
-                       "proposal": state["proposal"], "source": state["expected_fingerprint"]})
+                       "proposal": state["proposal"], "source": state.get("scope_source", state["expected_fingerprint"])})
 
     def _assert_approval(self, state: dict) -> None:
         approval = state.get("approval")
@@ -417,6 +563,9 @@ class Coordinator:
         lines = [f"# Proposed scope: {self.run_id}", "", f"Target: {self.target}", "", proposal["scope"],
                  "", "## Acceptance criteria", ""]
         lines.extend(f"- {item}" for item in proposal["acceptance_criteria"])
+        if proposal.get('dependency_changes'):
+            lines += ['', '## Declared dependency additions', '', 'Exact graph installation needs a separate review after scope approval. Suggested versions are advisory; package names, kinds and purposes stay bound to this scope.', '']
+            lines.extend(f"- {item['name']} ({item['kind']}); suggested version: {item['version'] or 'select during dependency review'}; purpose: {item['reason']}" for item in proposal['dependency_changes'])
         lines += ["", "## Later execution prerequisites", ""]
         lines.extend(f"- {item}" for item in proposal["execution_prerequisites"])
         lines += ["", "## Operator-defined project checks", ""]
@@ -601,6 +750,13 @@ class Coordinator:
             "engineer": "Implement only the approved scope in this target. Preserve unrelated work. Do not commit, push, merge, deploy, create accounts or use credentials. Report blocked if necessary access is missing. A fixture is not a live integration. Use prior QA/check results for targeted fixes.",
             "qa": "Independently review the actual candidate against EVERY approved acceptance criterion, using the observed host-check logs and source. Do not edit the target. Return exact criterion strings, pass/fail/blocked and concrete evidence. Return accept only when all criteria are satisfied and no findings/blockers remain. Never infer live service access from fixtures or from the engineer's claim.",
         }[role]
+        if role == 'product_lead' and self.dependency_profile():
+            task += (" For this JavaScript starter, include dependency_changes (empty when unnecessary). "
+                     "Declare at most four NEW npm packages with name, kind runtime/dev, purpose reason, and a suggested exact version if known (otherwise an empty version). "
+                     "Existing package changes/removals are outside this first workflow. Version suggestions are advisory; the operator reviews the exact resolved graph separately. "
+                     "Do not install packages, edit manifests or use network. Declaring a package grants no install authority. Keep acceptance criteria tied to the user's feature requirements.")
+        if role == 'engineer' and state.get('dependency_updates'):
+            task += " The separately approved host dependency update is installed. Use the existing package/lock and installed modules; do not install or change dependencies yourself."
         return (f"You are the {role} for one bounded delivery task.\n{task}\n"
                 "Return only the requested structured final JSON. No external messaging, purchases, secrets, network operations or extra agents. "
                 "Do not edit Git metadata, coordinator records or source-control configuration. "
@@ -629,7 +785,7 @@ class Coordinator:
         self.save(state, "execution.started", {"role": role, "attempt": number})
         result = self.executor.execute(ExecutionRequest(
             role=role, prompt=self._prompt(state, role), target=self.target,
-            output_schema=SCHEMAS[role], output_dir=self.directory / relative,
+            output_schema=LEAD_DEPENDENCY_SCHEMA if role == 'product_lead' and self.dependency_profile() else SCHEMAS[role], output_dir=self.directory / relative,
             timeout_seconds=state["definition"]["timeout_seconds"],
         ))
         after = source_fingerprint(self.target)
@@ -645,7 +801,8 @@ class Coordinator:
             self._block(state, f"{role} execution did not complete: {result.error or result.status}", "execution")
             return None
         try:
-            jsonschema.validate(result.report, SCHEMAS[role])
+            schema = LEAD_DEPENDENCY_SCHEMA if role == 'product_lead' and isinstance(result.report, dict) and 'dependency_changes' in result.report else SCHEMAS[role]
+            jsonschema.validate(result.report, schema)
         except jsonschema.ValidationError as exc:
             self._block(state, f"Invalid {role} structured output: {exc.message}", "execution")
             return None
@@ -789,7 +946,13 @@ class Coordinator:
                 report = self._execute_role(state, "product_lead")
                 if report is None:
                     break
+                declared = report.get('dependency_changes') or []
+                if declared and (not self.dependency_profile() or len({item['name'] for item in declared}) != len(declared)):
+                    self._block(state, 'Dependency additions must name unique packages in a supported JavaScript profile.', 'execution')
+                    break
                 state["proposal"] = report
+                if report.get("dependency_changes"):
+                    state["scope_source"] = state["expected_fingerprint"]
                 if report["status"] == "blocked" or report["blockers"]:
                     return self._block(state, "Product lead requires: " + "; ".join(report["blockers"]))
                 if (not all(report[key].strip() for key in ("brief", "scope", "implementation_plan"))
@@ -803,6 +966,11 @@ class Coordinator:
                 break
             self._assert_approval(state)
             if phase == "engineer":
+                if not self._dependencies_satisfied(state):
+                    state.update(status='awaiting_dependencies', inflight=None,
+                                 reason='The approved task needs new packages. Prepare and approve the exact dependency graph before engineering; no installation starts automatically.')
+                    self.save(state, 'dependencies.requested')
+                    break
                 report = self._execute_role(state, "engineer")
                 if report is None:
                     break

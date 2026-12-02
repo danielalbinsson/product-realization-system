@@ -154,6 +154,10 @@ def present_run(state, *, live=False, task=None):
         label, action, consequence = 'Planning finished · Waiting for scope approval', 'Review scope', 'Approval starts bounded implementation, project checks and independent QA.'
         summary = text(mapping(state.get('proposal')).get('summary')) or 'A proposed scope is ready for your review.'
         role = 'Planning has finished. Engineering waits for your approval.'
+    elif status == 'awaiting_dependencies':
+        label, action, consequence = 'Scope approved · Waiting for dependency review', 'Review dependencies', 'Prepare the exact package graph, approve its installation separately, then explicitly resume engineering.'
+        summary = summary or 'The approved task needs new packages before implementation.'
+        role = 'Engineering is paused. No packages install automatically.'
     elif status == 'awaiting_acceptance':
         label, action, consequence = 'Ready for candidate review', 'Review candidate', 'Acceptance records this exact candidate locally. It does not publish or deploy it.'
         summary = outcome or 'Implementation and verification have reached candidate review.'
@@ -224,6 +228,8 @@ def run_guidance(state, presentation, *, live=False, host=None, actions=(), job_
                      action='Inspect saved execution', target='history')
     elif status == 'awaiting_scope':
         guide.update(happened='Planning finished. The proposed scope is waiting for your approval.', target='review')
+    elif status == 'awaiting_dependencies':
+        guide.update(happened='The scope is approved. Engineering waits for the exact dependency review.', target='dependencies', owner='You')
     elif status == 'awaiting_acceptance':
         passed = verified['checks']['status'] == 'passed' and verified['qa']['status'] == 'passed'
         guide.update(happened='Project checks passed and independent QA approved this candidate.' if passed else

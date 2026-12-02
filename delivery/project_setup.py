@@ -469,11 +469,14 @@ class FactoryStore:
                          "Preserve the protected serve --port 0 interface with JSON port and /health nonce echo. ")
             evidence = ("Record actual CLI observations honestly. " if starter["runtime"] == "rust" else
                         "Record missing real browser evidence honestly for browser interfaces; API-only work uses HTTP observations. ")
+            dependency_policy = ("Declare necessary NEW npm packages in dependency_changes for separate exact host review; do not install packages or edit manifests yourself. "
+                                 if starter["runtime"] == "node" else
+                                 "Do not add or change dependencies; project dependency installation, where applicable, required exact setup approval. ")
             return (f"Build the first useful feature for {fields['name']}.\nProblem: {fields['problem']}\n"
                     f"Intended users: {fields['users']}\nRequested first feature: {fields['feature']}\n\n"
                     f"Use the existing reviewed {starter['name']} starter. "
                     "Preserve the frozen package/Cargo manifest and lockfile, toolchain, startup interface and independent tests. "
-                    "Do not add or change dependencies; project dependency installation, where applicable, required exact setup approval. Do not run package lifecycle scripts. "
+                    f"{dependency_policy}Do not run package lifecycle scripts. "
                     "Host checks use the protected recipe compile/unit/smoke commands. "
                     f"{interface}"
                     "Store local user data under ignored .local. The starter is a foundation, not evidence that the requested feature exists. "

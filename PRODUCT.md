@@ -38,7 +38,10 @@ Save/reopen project ideas, review and explicitly authorize local Git/scaffold se
 
 The framework has an accepted real CLI-feature pilot, durable coordinator records and independent component verification. See docs/current-status.md and docs/exact-port-pilot.md. A second-product reuse feature has reached human acceptance. These records do not establish fully unattended delivery, live integrations or release readiness.
 
+Supported JavaScript projects can add explicitly declared new packages through a reviewed dependency gate. Public-registry graph preparation, feature-scope approval, exact project-local install approval and resuming engineering are distinct actions. The receipt refreshes protected installed-byte evidence without rewriting original checks, scope, budgets or accepted history. This first increment supports React/Vite, Next.js and Node API package additions; upgrades/removals, Rust, arbitrary commands/registries, package lifecycle scripts and global installations remain outside it. Verification of a disposable chart feature is tracked separately from live-model product delivery.
+
 ## Product Principles
+
 
 - Make the next required human decision clear and inspectable.
 - Preserve original scope, evidence and consumed budgets.

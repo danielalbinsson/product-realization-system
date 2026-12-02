@@ -13,7 +13,7 @@ def register_work_parser(subparsers, handler):
     parser = subparsers.add_parser("work", help="real local lead/engineer/QA coordination with saved human gates")
     actions = parser.add_subparsers(dest="work_action", required=True)
     for action in ("start", "status", "resume", "approve", "accept", "recover", "extend", "approve-extension",
-                   "verify-register", "verify", "verification-status", "verification-step", "verification-recover", "continue-verified", "handoff-status", "review-commit", "create-commit"):
+                   "verify-register", "verify", "verification-status", "verification-step", "verification-recover", "continue-verified", "handoff-status", "review-commit", "create-commit", "dependencies-status", "dependencies-prepare", "dependencies-install", "dependencies-record", "dependencies-recover"):
         help_text = {"extend": "prepare a limit-only continuation review; executes nothing",
                      "approve-extension": "approve an exact extension; use resume to execute"}.get(action)
         command = actions.add_parser(action, help=help_text)
@@ -21,6 +21,13 @@ def register_work_parser(subparsers, handler):
         command.add_argument("--id", required=True, help="stable work ID")
         command.add_argument('--execution-config', type=Path, help='operator-selected AI settings JSON; default: existing Codex login')
         command.set_defaults(func=handler)
+        if action == 'dependencies-prepare':
+            command.add_argument('--requests-file', type=Path, required=True)
+        elif action in {'dependencies-install', 'dependencies-recover'}:
+            command.add_argument('--review-hash', required=True)
+            command.add_argument('--actor', required=True)
+        elif action == 'dependencies-record':
+            command.add_argument('--review-hash', required=True)
         if action == 'review-commit':
             command.add_argument('--message-file', type=Path, required=True)
             command.add_argument('--author-name', required=True)
@@ -80,6 +87,19 @@ def handle_work(args, executor: ExecutionPort | None) -> int:
     try:
         coordinator = Coordinator(Path(args.target), args.id, executor)
         action = args.work_action
+        if action.startswith('dependencies-'):
+            from delivery.dependency_updates import DependencyUpdates
+            from delivery.project_setup import _read
+            if action == 'dependencies-prepare':
+                coordinator.prepare_dependencies(json.loads(_read(args.requests_file, 16000).decode('utf-8')))
+            elif action == 'dependencies-install': coordinator.install_dependencies(args.review_hash, args.actor)
+            elif action == 'dependencies-record': coordinator.record_dependencies(args.review_hash)
+            elif action == 'dependencies-recover': coordinator.recover_dependencies(args.review_hash, args.actor)
+            state = coordinator.load()
+            result = {'status': state['status'], 'declared': coordinator.dependency_declarations(state),
+                      'recorded': bool(state.get('dependency_updates')), 'update': DependencyUpdates(coordinator).status()}
+            print(json.dumps(result, indent=2, ensure_ascii=False))
+            return 0
         if action in {'handoff-status', 'review-commit', 'create-commit'}:
             from delivery.accepted_handoff import AcceptedHandoff
             from delivery.project_setup import _read
@@ -154,6 +174,10 @@ def handle_work(args, executor: ExecutionPort | None) -> int:
             print(f"scope hash: {coordinator.scope_digest(state)}")
             print(f"Read brief.md, scope.md and plan.md in the saved-records directory before approving.")
             print("Next: delivery work approve --target <same target> --id <same id> --scope-hash <hash above> --actor <human>")
+        elif state['status'] == 'awaiting_dependencies':
+            print('Scope approved; package installation needs a separate exact review.')
+            print('Next: delivery work dependencies-status --target <same target> --id <same id>')
+            print('Prepare an exact dependency review, explicitly approve installation, then resume engineering.')
         elif state["status"] == "awaiting_acceptance":
             print(f"candidate: {state['expected_fingerprint']}")
             print(f"Read {coordinator.directory / 'handoff.md'}; no merge or deployment performed.")
@@ -161,7 +185,7 @@ def handle_work(args, executor: ExecutionPort | None) -> int:
             print("Human handoff acceptance recorded. No merge, deployment or source-service change performed.")
         if state["status"] == "accepted":
             return 0
-        if state["status"] in {"awaiting_scope", "awaiting_acceptance"} or pending_extension or action == "approve-extension":
+        if state["status"] in {"awaiting_scope", "awaiting_acceptance", "awaiting_dependencies"} or pending_extension or action == "approve-extension":
             return 2
         return 1
     except (WorkError, OSError, ValueError, TypeError) as exc:

@@ -173,6 +173,16 @@ Return to the project's **Recommended next step** or work queue. Choose **Add ta
 
 Apply/edit a draft and **Save task**. Saving does not start delivery. Review/adopt the project's check profile when prompted, then choose **Plan task**. The next feature goes through its own proposal, exact scope approval, checks, QA and candidate acceptance.
 
+### If the feature needs a new JavaScript package
+
+For a factory-created React/Vite, Next.js or Node API project, describe the needed package and its feature purpose in the task. The lead can propose one to four new runtime/development packages with exact versions. Those are requests, not installation permission.
+
+Choose **Prepare dependency review** to resolve the exact public npm manifest/lock graph in protected staging. This explicit action contacts the public registry but does not install into your project or start a model. Review the direct package changes, transitive graph, archive integrity and network/install effects. Correcting a proposed exact version creates a different review; it does not overwrite the lead's original proposal.
+
+Review and approve the normal feature scope separately. Engineering pauses while dependencies need approval. Approve only the exact graph/install hash and local actor shown for this project. The factory installs project-local packages with lifecycle scripts disabled, verifies installed bytes and records the source/dependency transition. Then explicitly choose **Resume engineering** to start engineering; installation itself starts no model. Frozen checks, independent QA, candidate acceptance and local-commit review still follow.
+
+Only adding new packages is supported in this slice. Upgrading/removing an existing package, changing its category, Rust packages and private/alternate registries require separate work. Do not manually edit the manifest/lock or run an ad hoc install to bypass the protected record. If interrupted, inspect the offered recovery or receipt-recording action; refresh does not reinstall. See [dependency reviews and recovery](dependency-updates.md).
+
 ## Restart, switch or update
 
 ### Switch between existing CLI accounts
@@ -235,6 +245,8 @@ OpenRouter API usage is billed separately from ChatGPT/Claude subscriptions. Ope
 | Workspace changed | Relaunch with the original `--workspace` and state directory. A different workspace needs separate operator state; existing projects are not silently moved. |
 | Missing or incompatible project tools | Save the setup choice, choose **Check requirements**, follow official installation guidance and choose **Check again**. The factory does not install system tools. |
 | Dependency installation failed | Inspect the saved setup error and network access to the npm registry. Retry only the owned setup offered by the dashboard; do not delete or adopt an unrelated folder. |
+| Review dependencies after scope approval | Prepare/review the exact new-package graph and explicitly authorize its project-local installation. After the verified receipt, Resume starts engineering. Scope approval alone does not install packages. |
+| Dependency transaction interrupted or needs inspection | Inspect the saved transaction and use only its exact offered recovery/recording action. Do not remove backups, reset manifests or rerun a manual install; uncertain work is never replayed on refresh. |
 | Setup changed or approval is stale | Review the current setup and exact hash again. Do not reuse an old approval. |
 | Save changes before planning | Save the current task edits, wait for the save acknowledgement, then choose Plan task. |
 | Blocked/interrupted run | Read its recorded next action. No restart resets limits or replays work. Ask the coordinating operator to inspect uncertain execution before using recovery. |

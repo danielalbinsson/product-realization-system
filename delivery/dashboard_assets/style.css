@@ -203,3 +203,17 @@
 .accepted-handoff{margin-bottom:32px}.accepted-handoff>.body-text{max-width:68ch}.accepted-handoff h4{font-size:15px;line-height:1.5;margin:0 0 12px}.handoff-preview,.handoff-commit{padding:24px 0;border-top:1px solid var(--line);margin-top:24px}.handoff-state{font-size:15px;font-weight:600;line-height:1.6;margin:0 0 8px}.handoff-reason{font-size:13px;line-height:1.7;color:var(--review);overflow-wrap:anywhere;max-width:70ch}.handoff-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}.handoff-actions a{text-decoration:none}.handoff-logs{margin-top:20px}.handoff-logs>summary,.handoff-file>summary,.handoff-identities>summary{cursor:pointer;font-size:13px;line-height:1.7;overflow-wrap:anywhere}.handoff-logs pre,.handoff-diff{max-height:300px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--canvas);padding:16px;font-size:12px;line-height:1.65;border-radius:6px}.handoff-follow{display:flex;align-items:center;gap:8px;margin:12px 0}.handoff-draft{display:grid;grid-template-columns:1fr 1fr;gap:16px;max-width:68ch;margin-top:20px}.handoff-draft>.field:first-child,.handoff-draft>.small{grid-column:1/-1}.handoff-draft>.button{justify-self:start}.handoff-change-review{margin-top:28px}.handoff-files{margin:20px 0}.handoff-file{padding:12px 0;border-top:1px solid var(--line)}.handoff-file>summary{font-weight:600}.handoff-identities{margin:20px 0}.handoff-identities>.identifier{display:block;margin-top:10px}.handoff-confirm{max-width:68ch;margin-top:24px}.handoff-confirm>.field{max-width:400px}.handoff-confirm .button{margin-top:12px}.handoff-committed{margin-top:20px}@media(max-width:600px){.handoff-draft{grid-template-columns:1fr}.handoff-draft>.field{grid-column:1/-1}.handoff-actions .button{min-height:44px}.handoff-diff,.handoff-logs pre{padding:12px}}
 
 @media(max-width:850px){#factory-availability{margin:8px 0 16px}}
+
+/* Package selection and the exact installation decision share the review desk. */
+.dependency-review { min-width: 0; }
+.dependency-review > p { max-width: 72ch; }
+.dependency-selection { padding-block: 18px; border-bottom: 1px solid var(--line); }
+.dependency-selection h4 { margin: 0 0 6px; }
+.dependency-selection .field { max-width: 24rem; margin-block: 14px 6px; }
+.dependency-versions > .button { margin-top: 12px; }
+.dependency-graph, .dependency-result { margin-top: 24px; min-width: 0; }
+.dependency-package { padding-block: 12px; }
+.dependency-package + .dependency-package { border-top: 1px solid var(--line); }
+.dependency-review .setup-facts dd { min-width: 0; overflow-wrap: anywhere; }
+.dependency-review .handoff-diff { max-width: 100%; }
+.dependency-review .button { min-height: 44px; white-space: normal; }

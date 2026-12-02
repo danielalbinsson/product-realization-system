@@ -46,6 +46,10 @@ def runtime_snapshot(target, *, verify_tools=False):
     target = Path(target).resolve(strict=True)
     git_dir = Path(git(target, 'rev-parse', '--path-format=absolute', '--git-dir'))
     directory = git_dir / 'delivery-starter'
+    marker = directory / 'dependency-transition.json'
+    if marker.exists() or marker.is_symlink():
+        from delivery.dependency_updates import assert_dependency_consistent
+        assert_dependency_consistent(target)
     if not directory.exists() and not directory.is_symlink():
         raise WorkError('This accepted project has no supported protected preview runtime. Use its recorded local run instructions.')
     _directory(directory)

@@ -192,6 +192,12 @@ See [usage and boundaries](docs/local-dashboard.md), [task planning](docs/projec
 
 Accepted tasks offer managed temporary previews for supported web/API starters, bounded logs and owned Stop/Restart controls. **Review changes** shows the full accepted candidate against HEAD; **Create local commit** saves an exactly reviewed version without pushing or changing historical acceptance. Existing staged work is preserved through refusal. See [the handoff guide](docs/accepted-handoff.md).
 
+## Add a package for a JavaScript feature
+
+React/Vite, Next.js and Node API tasks can declare up to four new runtime or development packages with exact versions and a reason. **Prepare dependency review** contacts the public npm registry to prepare the pinned manifest/lock graph; it does not install into the project. Normal scope approval and a separate exact graph/install approval are required before the reviewed project-local installation. A verified receipt refreshes the protected dependency record; **Resume** then starts engineering within the original scope and budgets.
+
+This first slice adds packages only. Upgrades, removals, Rust dependencies, alternate registries, package lifecycle scripts and global installs remain unsupported. Manual manifest or installed-byte changes do not authorize a refresh. See [the workflow, recovery and limits](docs/dependency-updates.md); final verification of this new slice is recorded separately from earlier starter checks.
+
 ## New project from the browser
 
 Configure an existing workspace, then use **New project** to save an idea, review exact local setup and authorize the starter. The factory registers the project and plans its first feature; existing scope/check/QA/candidate decisions continue in the same interface.

@@ -179,6 +179,10 @@ jobs:
         run: python tools/test_starter_profiles.py
       - name: Accepted candidates preserve exact local commit review and user Git state
         run: python tools/test_accepted_handoff.py
+      - name: Dependency gates preserve immutable scopes and explicit source authority
+        run: python tools/test_dependency_gate.py
+      - name: Dependency HTTP and CLI actions preserve exact authority without models
+        run: python tools/test_dependency_dashboard.py
       - name: Durable project tasks preserve planning and check-profile authority
         run: python tools/test_project_tasks.py
       - name: Project overviews derive progress and verification from observed evidence
@@ -197,6 +201,10 @@ jobs:
         run: python tools/test_run_activity.py
       - name: Managed accepted previews own isolated runtimes and checked cleanup
         run: python tools/test_project_preview.py
+      - name: Exact dependency reviews preserve authority and recover package transactions
+        run: python tools/test_dependency_updates.py
+      - name: Registry worker uses fixed npm policy and strips inherited secrets
+        run: python -m unittest adapters.npm.test_dependencies
       - name: Managed preview adapter owns actual local application processes
         run: python -m unittest adapters.web.test_preview
       - name: Managed browser toolkit checks do not download on reads

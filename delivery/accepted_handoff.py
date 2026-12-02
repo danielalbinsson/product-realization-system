@@ -156,6 +156,7 @@ class AcceptedHandoff:
         return [{k: v for k, v in item.items() if k != '_data'} for item in files]
 
     def _accepted(self, candidate=None):
+        self.work._assert_dependency_consistency()
         state = self.work.load(); acceptance = state.get('acceptance') or {}
         accepted = state.get('expected_fingerprint')
         recorded = any(item.get('event') == 'handoff.accepted' and item.get('detail', {}).get('candidate') == accepted for item in state.get('events', []))

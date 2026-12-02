@@ -322,8 +322,8 @@ class TaskStore:
                 result.update(section='done', next_action='View history', reason='Canonical run accepted; previous attempts remain available.')
             elif state.get('inflight') or status == 'running':
                 result.update(section='in_progress', next_action='View progress', reason='Coordinator is working; no decision is required yet.')
-            elif status in {'awaiting_scope', 'awaiting_acceptance', 'blocked', 'interrupted', 'ready'}:
-                actions = {'awaiting_scope': 'Review scope', 'awaiting_acceptance': 'Review candidate', 'blocked': 'Review blocker', 'interrupted': 'Inspect interrupted run', 'ready': 'Resume run'}
+            elif status in {'awaiting_scope', 'awaiting_dependencies', 'awaiting_acceptance', 'blocked', 'interrupted', 'ready'}:
+                actions = {'awaiting_dependencies': 'Review dependencies', 'awaiting_scope': 'Review scope', 'awaiting_acceptance': 'Review candidate', 'blocked': 'Review blocker', 'interrupted': 'Inspect interrupted run', 'ready': 'Resume run'}
                 result.update(section='needs_decision', next_action=actions[status], reason=state.get('reason') or 'The coordinator needs your next decision.')
             else:
                 result.update(section='in_progress', next_action='View progress', reason='The coordinator owns this run.')

@@ -180,6 +180,10 @@ class BrowserVerification:
 
     def eligible(self):
         try:
+            marker = self.work.root.parent / 'delivery-starter' / 'dependency-transition.json'
+            if marker.exists() or marker.is_symlink():
+                from delivery.dependency_updates import assert_dependency_consistent
+                assert_dependency_consistent(self.work.target)
             state = self.work.load()
             checks = state['definition']['checks']
             recipe = str(self.work.root.parent / 'delivery-starter' / 'recipe.py')

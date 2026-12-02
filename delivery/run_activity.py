@@ -18,6 +18,11 @@ ROLES = {"product_lead": "Product lead", "engineer": "Engineer", "qa": "Independ
 STAGES = (("planning", "Planning"), ("scope", "Scope approval"), ("engineering", "Engineering"),
           ("checks", "Project checks"), ("qa", "Independent QA"), ("acceptance", "Candidate acceptance"))
 EVENTS = {
+    "dependencies.requested": "Dependency review needed before engineering",
+    "dependencies.review_prepared": "Exact dependency review prepared",
+    "dependencies.install_requested": "Reviewed dependency installation requested",
+    "dependencies.applied": "Dependency installation verified and recorded",
+    "dependencies.recovered": "Dependency transaction recovery recorded",
     "run.created": "Planning requested", "scope.requested": "Scope ready for your review",
     "scope.approved": "Scope approved", "implementation.submitted": "Implementation submitted",
     "checks.passed": "Project checks passed", "handoff.ready": "Candidate ready for your review",
@@ -169,7 +174,7 @@ def _stages(state, live):
                 value = "interrupted"
             elif status == "running":
                 value = "running" if live else "waiting"
-        if (key == "scope" and status == "awaiting_scope") or (key == "acceptance" and status == "awaiting_acceptance"):
+        if (key == "engineering" and status == "awaiting_dependencies") or (key == "scope" and status == "awaiting_scope") or (key == "acceptance" and status == "awaiting_acceptance"):
             value = "waiting"
         result.append({"id": key, "label": label, "status": value})
     return result
@@ -180,10 +185,10 @@ def project_activity(root: Path, state: dict, *, live=False):
     status = state.get("status")
     inflight = state.get("inflight") or {}
     role = inflight.get("role") or {"lead": "product_lead", "engineer": "engineer", "checks": "checks", "qa": "qa"}.get(state.get("phase"))
-    labels = {"awaiting_scope": "Waiting for your scope approval", "awaiting_acceptance": "Waiting for your candidate acceptance",
+    labels = {"awaiting_dependencies": "Waiting for your dependency review; engineering is paused", "awaiting_scope": "Waiting for your scope approval", "awaiting_acceptance": "Waiting for your candidate acceptance",
               "accepted": "Candidate accepted", "blocked": "Blocked; review the next action", "interrupted": "Interrupted; inspect before recovery",
               "ready": "Ready for your next action"}
-    current_status = {"awaiting_scope": "waiting", "awaiting_acceptance": "waiting", "accepted": "completed"}.get(status, status)
+    current_status = {"awaiting_dependencies": "waiting", "awaiting_scope": "waiting", "awaiting_acceptance": "waiting", "accepted": "completed"}.get(status, status)
     label = labels.get(status, f"{ROLES.get(role, 'Coordinator')} is working" if live else "Saved execution needs inspection")
     if status == "running" and not live:
         current_status = "waiting"

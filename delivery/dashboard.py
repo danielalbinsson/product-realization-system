@@ -18,6 +18,7 @@ from delivery.work import Coordinator, RUN_ID, WorkError, git, now, target_root
 from delivery.project_setup import FactoryStore, LIMITS
 from delivery.project_tasks import TaskStore
 from delivery.accepted_handoff import AcceptedHandoff
+from delivery.dependency_updates import DependencyUpdates
 from delivery.task_discussions import DiscussionStore
 from delivery.host_verification import HostVerification
 from delivery.browser_verification import BrowserVerification
@@ -112,6 +113,71 @@ class Dashboard:
             value['can_review'] = False
             if not value['reason']: value['reason'] = 'Stop the managed preview before reviewing or creating a local commit.'
         return value
+
+    def dependency_view(self, coordinator, state):
+        declared = coordinator.dependency_declarations(state)
+        if not declared: return None
+        value = {'declared': declared, 'scope_approved': bool(state.get('approval')),
+                 'recorded': bool(state.get('dependency_updates')), 'state': None, 'error': None,
+                 'can_prepare': False, 'can_install': False, 'can_record': False, 'can_recover': False, 'can_resume': False}
+        try:
+            saved = DependencyUpdates(coordinator).status()
+            value['state'] = saved
+            transaction = (saved or {}).get('transaction') or {}
+            pending = transaction.get('status') in {'applying', 'uncertain', 'promoting', 'needs_inspection'}
+            at_gate = state['status'] == 'awaiting_dependencies' and state['phase'] == 'engineer'
+            receipt = (saved or {}).get('receipt')
+            value['can_recover'] = bool(at_gate and pending)
+            value['can_record'] = bool(at_gate and receipt and not pending and not value['recorded'])
+            if state['status'] in {'awaiting_scope', 'awaiting_dependencies'} and not pending and not receipt:
+                coordinator._assert_source(state)
+                value['can_prepare'] = True
+                value['can_install'] = bool(at_gate and saved and saved.get('review_hash'))
+            value['can_resume'] = bool(value['recorded'] and state['status'] == 'ready' and state['phase'] == 'engineer' and self.executor_factory is not None)
+        except (WorkError, OSError, ValueError, TypeError, KeyError) as error:
+            value['error'] = str(error) if isinstance(error, WorkError) else 'Dependency records need inspection before continuing.'
+        return value
+
+    def submit_dependencies(self, project_id, run_id, body):
+        fields = {'dependencies-prepare': {'action', 'requests'},
+                  'dependencies-install': {'action', 'review_hash', 'actor'},
+                  'dependencies-record': {'action', 'review_hash'},
+                  'dependencies-recover': {'action', 'review_hash', 'actor'}}
+        action = body.get('action')
+        if action not in fields or set(body) != fields[action]:
+            raise WorkError('Unknown dependency action or unsupported fields.')
+        if action == 'dependencies-prepare':
+            if not isinstance(body['requests'], list) or not 1 <= len(body['requests']) <= 4:
+                raise WorkError('Prepare at most four declared package additions.')
+        else:
+            Coordinator._dependency_review_hash(body['review_hash'])
+            if 'actor' in body: Coordinator._dependency_actor(body['actor'])
+        work = self.coordinator(project_id, run_id)
+        if self._preview_busy(project_id):
+            raise WorkError('Stop the project preview before reviewing or installing dependencies.')
+        with self._lock:
+            if self._future is not None and not self._future.done():
+                raise WorkError('Another dashboard action is still running. Wait for it to finish.')
+            self._job = {'id': secrets.token_hex(8), 'project_id': project_id, 'run_id': run_id,
+                         'action': action, 'status': 'running', 'started_at': now(), 'error': None}
+            job = self._job.copy()
+            self._future = self._pool.submit(self._perform_dependencies, work, body.copy(), job['id'])
+            return job
+
+    def _perform_dependencies(self, work, body, job_id):
+        error = None
+        try:
+            if body['action'] == 'dependencies-prepare': work.prepare_dependencies(body['requests'])
+            elif body['action'] == 'dependencies-install': work.install_dependencies(body['review_hash'], body['actor'])
+            elif body['action'] == 'dependencies-record': work.record_dependencies(body['review_hash'])
+            else: work.recover_dependencies(body['review_hash'], body['actor'])
+        except (WorkError, OSError, ValueError, TypeError, KeyError) as failure:
+            error = str(failure) if isinstance(failure, WorkError) else 'Dependency work stopped. Inspect the saved transaction before retrying; no action is replayed automatically.'
+        except Exception:
+            error = 'Dependency work stopped unexpectedly. Inspect the saved transaction before another action.'
+        with self._lock:
+            if self._job and self._job['id'] == job_id:
+                self._job.update(status='failed' if error else 'completed', error=error, finished_at=now())
 
     def submit_handoff(self, project_id, run_id, body):
         fields = {'preview-start': {'action', 'candidate'}, 'preview-stop': {'action', 'candidate'},
@@ -592,6 +658,20 @@ class Dashboard:
                 presentation.update(status_label=label, next_action=next_action, current_activity=happened)
                 presentation['guidance'].update(state=label, owner=owner, happened=happened, action=next_action, target='browser',
                                                consequence='Preparing consumes one approved role call. Running observed checks starts no model; continuing to QA remains explicit.')
+        dependencies = self.dependency_view(coordinator, state)
+        if dependencies is not None:
+            result['dependency_update'] = dependencies
+            if state['status'] == 'awaiting_dependencies':
+                presentation.update(section='needs_decision', status_label='Review dependencies', next_action='Review dependencies',
+                                    current_activity='Scope is approved. Dependency installation needs its own exact review.')
+                presentation['guidance'].update(state='Dependency review', owner='You', target='dependencies', action='Review dependencies',
+                    happened='The approved task declares new packages. No installation or engineering starts automatically.',
+                    consequence='Prepare the exact graph, approve its project-local installation, then explicitly resume engineering within the same budget.')
+            elif dependencies['can_resume']:
+                presentation.update(next_action='Resume engineering', current_activity='The reviewed dependencies are installed and recorded. Engineering is ready to start.')
+                presentation['guidance'].update(state='Ready for engineering', owner='You', target='dependencies', action='Resume engineering',
+                    happened='The exact dependency installation is recorded against the original scope.',
+                    consequence='Resume starts engineering within the existing approved checks and role-call limits.')
         handoff = self.handoff(project_id, run_id, coordinator)
         if handoff['accepted']:
             result['accepted_handoff'] = handoff
@@ -611,6 +691,8 @@ class Dashboard:
             if summary:
                 result['accepted_handoff'] = {key: handoff[key] for key in ('accepted', 'candidate', 'status', 'can_review', 'reason', 'commit')}
         if summary:
+            if dependencies is not None:
+                result['dependency_update'] = {key: dependencies[key] for key in ('declared', 'scope_approved', 'recorded', 'error')}
             return result
         if state["status"] == "awaiting_scope":
             coordinator._assert_proposal_artifacts(state)
@@ -622,6 +704,10 @@ class Dashboard:
             pending = {key: item[key] for key in ("number", "candidate", "used", "current_limits", "proposed_limits", "reason", "blocked_reason", "next_action", "definition_digest", "checkpoint")}
             pending["extension_hash"] = coordinator.extension_digest(state)
         result["activity"] = project_activity(coordinator.directory, state, live=active)
+        if job_active and (self._job or {}).get('action', '').startswith('dependencies-'):
+            result['activity']['current'].update(role='host_dependencies', status='running', live=True,
+                label='Preparing exact dependency review' if self._job['action'] == 'dependencies-prepare' else 'Verifying the reviewed dependency transaction', started_at=self._job['started_at'])
+            result['activity']['notice'] = 'This is a fixed host operation, not a model call. No role budget is reset; diagnostics are saved when the bounded process finishes.'
         result["verification_task"] = host_brief
         if host_brief.get("status") == "running":
             progress = host_brief.get("progress") or {}
@@ -651,6 +737,8 @@ class Dashboard:
             return self._job.copy() if self._job else None
 
     def submit(self, project_id: str, run_id: str, body: dict) -> dict:
+        if body.get('action') in {'dependencies-prepare', 'dependencies-install', 'dependencies-record', 'dependencies-recover'}:
+            return self.submit_dependencies(project_id, run_id, body)
         if body.get('action') in {'preview-start', 'preview-stop', 'preview-restart', 'review-commit', 'create-commit'}:
             return self.submit_handoff(project_id, run_id, body)
         if self._preview_busy(project_id):
@@ -904,7 +992,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                   "/discussions.js": ("discussions.js", "text/javascript"),
                   "/browser_checks.js": ("browser_checks.js", "text/javascript"),
                   "/project_setups.js": ("project_setups.js", "text/javascript"),
-                  "/accepted_handoff.js": ("accepted_handoff.js", "text/javascript"), "/style.css": ("style.css", "text/css")}
+                  "/accepted_handoff.js": ("accepted_handoff.js", "text/javascript"),
+                  "/dependency_review.js": ("dependency_review.js", "text/javascript"), "/style.css": ("style.css", "text/css")}
         if self.path in assets:
             filename, content_type = assets[self.path]
             self._reply(200, (ASSETS / filename).read_bytes(), content_type)

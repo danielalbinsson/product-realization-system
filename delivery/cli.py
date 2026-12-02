@@ -358,7 +358,7 @@ def cmd_work(args: argparse.Namespace) -> int:
     from delivery.execution.settings import load_settings
     from delivery.work_cli import handle_work
     from delivery.work import WorkError
-    if args.work_action in {'handoff-status', 'review-commit', 'create-commit'}:
+    if args.work_action in {'handoff-status', 'review-commit', 'create-commit'} or args.work_action.startswith('dependencies-'):
         return handle_work(args, None)
     try:
         settings = load_settings(getattr(args, 'execution_config', None))
