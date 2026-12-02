@@ -109,6 +109,24 @@ class CopyPIDContractTests(unittest.TestCase):
         self.assertEqual(report['status'],'blocked')
         self.assertTrue(all(item['status']=='blocked' for item in report['observations']))
 
+    def test_closed_receiver_refuses_before_sealing_paste_observation(self):
+        receiver=mock.Mock(pid=121);receiver.poll.return_value=None
+        app=mock.Mock(pid=122);app.poll.return_value=None
+        self.run.receiver_binary=self.root/'receiver-not-executed';self.run.fixture_binary=self.root/'fixture-not-executed'
+        self.run.launch=mock.Mock(side_effect=[receiver,app])
+        def helper(operation,*args):
+            if operation=='preflight':return {'screen_capture':True}
+            if operation=='window':return dict(available=True,owner_pid=args[0],window_id=args[0])
+            if operation=='ocr':return {'lines':rows()[:3]}
+            raise AssertionError('Unexpected helper operation')
+        self.run.helper=mock.Mock(side_effect=helper)
+        image=self.run.output/'synthetic-frame.png';image.write_bytes(b'Not a screenshot')
+        self.run.frame=mock.Mock(return_value=dict(path=image.name,before=0,after=.01,sha256='a'*64))
+        self.run.wait_check=mock.Mock(side_effect=lambda *args:receiver.poll.configure_mock(return_value=1))
+        with self.assertRaises(VerificationBlocked):self.run.execute_native()
+        self.assertFalse((self.run.output/'native-paste-observation.json').exists())
+        self.assertFalse(self.run.observations)
+
     def test_preparation_copies_exact_source_and_never_launches_or_captures(self):
         target=self.run.args.target;source=target/'src';source.mkdir(parents=True)
         (source/'gui.rs').write_text('// unchanged synthetic GUI source\n')
