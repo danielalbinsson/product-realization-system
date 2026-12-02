@@ -167,6 +167,14 @@ A stopped limit-exhausted run can explicitly **Close as not accepted** with its 
 
 You may then separately **Save follow-up task**, review/edit the draft and save its exact original closure/candidate reference. **Open follow-up task** opens it without starting planning. This starts no model and changes no source. Normal profile review, Plan task and exact new scope/budgets happen later against the current source. Repeated clicks do not create duplicate drafts. See [closure and linked follow-up](timed-verification-closure.md#close-exhausted-work-without-acceptance); focused independent/browser/desktop-narrow verification passed; the broader regression gate is tracked separately in that guide.
 
+### If evidence is missing and capacity is also exhausted
+
+Read the current blocked criteria before requesting more calls. **Review verification setup** opens a model-free packet with the exact candidate/check/QA context, helper/receipt status and operator setup request. **Download setup request** saves that read-only request locally; keep it outside product source and do not treat it as a registered helper. A missing or ineligible native recipe is labelled setup work; no Run button implies that a verifier exists.
+
+For Copy PID, native paste and visible two-second feedback remain unobserved even though frozen checks and several GUI criteria passed. The existing exact-port helper is not a Copy PID verifier, and an approved fixture PID is not an observed OS process. A suitable helper, eligibility and exact observation requirements still need operator review. The packet does not perform that setup or unblock the task.
+
+**Capacity and closure options** stay available as secondary details, with unchanged authority; they cannot supply missing observations. A successful background action is not feature acceptance. See [evidence-first next steps](evidence-first-next-step.md), including the current verification status.
+
 ## 8. Try the app and record acceptance
 
 A passing handoff shows the exact candidate, host checks, QA and limitations. Open the project folder shown by the dashboard and read the generated project's own README.
@@ -274,6 +282,7 @@ OpenRouter API usage is billed separately from ChatGPT/Claude subscriptions. Ope
 | QA says the same evidence still leaves criteria uncovered | Do not keep rerunning the same plan or typing a success summary. Review the named omissions and obtain a genuinely relevant observation, supported configured verification or new reviewed plan. Missing capabilities need separately scoped work. |
 | Blocked/interrupted run | Read its recorded next action. No restart resets limits or replays work. Ask the coordinating operator to inspect uncertain execution before using recovery. |
 | Engineer handoff needs review | Read the report and distinguish real implementation blockers from pending host/native/QA verification. Provide a correction reason before Request corrected handoff; it uses approved capacity and cannot turn an unobserved check into a pass. |
+| QA needs evidence but the page also reports exhausted calls | Review verification setup first. Inspect exact blocked criteria and whether a suitable eligible helper exists; viewing/downloading the operator request starts no verifier or model. More capacity and closure remain separate secondary decisions. |
 | Approved role-call limit exhausted | Inspect the stopped run and choose Close without acceptance if you want to end it honestly. A separately saved linked follow-up draft is optional; neither action waives missing criteria, resets the old budget or starts a model. |
 | Timer/clipboard criterion needs evidence | Review a version-3 timed/simulated-clipboard case and run it explicitly. Virtual time is browser-only and clipboard state is in-memory; these controls do not verify native clipboard permissions or arbitrary real-time interval behavior. |
 | Your app is not running after acceptance | Start it from its own README, as in step 8. The dashboard and app are separate processes. |

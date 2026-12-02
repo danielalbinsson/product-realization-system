@@ -1,5 +1,8 @@
 # Implementation handoff and pending verification
 
+Later state: after the separate five-to-seven capacity decision and continuation, Copy PID reached passing frozen checks and QA, with native paste/visible-feedback evidence still missing. Its current next-step clarity is tracked in [evidence-first guidance](evidence-first-next-step.md). The five-call diagnosis below is the original handoff checkpoint, not a recommendation to repeat that extension or evidence that the feature is accepted.
+
+
 An engineer can finish implementation before the factory's frozen host checks, native observations or independent QA have run. Those later observations must remain explicitly unverified, but they are not automatically unfinished implementation. This focused fix separates the two without relaxing scope, evidence or acceptance requirements. See [scope](engineer-handoff-scope.md) and [current status](current-status.md).
 
 ## The report contract

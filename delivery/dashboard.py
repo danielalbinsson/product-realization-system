@@ -631,6 +631,18 @@ class Dashboard:
                 item['presentation'] = present_run(dict(item, run_id=item['id']))
         return result
 
+    def verification_setup(self, project_id, run_id):
+        run = self.detail(project_id, run_id)
+        needs = run.get('verification_needs')
+        if not needs:
+            raise WorkError('No current recorded QA verification gap is available for this saved candidate.')
+        return {'request': dict(needs['setup_request'],
+                    request_type='verification_setup_review', status=needs['status'],
+                    verification=needs['verification'], eligibility_constraint=needs['eligibility_constraint'],
+                    capacity=run['budgets'],
+                    instruction='Read-only operator review packet. No helper, evidence, permission or capacity is created by downloading it.'),
+                'notice': 'Review and separately authorize a suitable verifier through the existing workflow. This download does not unblock the run.'}
+
     @staticmethod
     def current_summary(state: dict) -> str:
         """Describe the current handoff, never reuse a planning claim as completion."""
@@ -792,6 +804,21 @@ class Dashboard:
             if saved: guide.update(state='Accepted and committed locally', happened='The accepted candidate has a recorded local Git commit.')
             if summary:
                 result['accepted_handoff'] = {key: handoff[key] for key in ('accepted', 'candidate', 'status', 'can_review', 'reason', 'commit')}
+        from delivery.verification_needs import verification_needs
+        needs = verification_needs(state, host=host_brief, browser=browser)
+        result['verification_needs'] = needs
+        if needs and needs['verification']['status'] not in {'running', 'reserved'}:
+            ready = needs['status'] == 'ready_for_review'
+            label = 'Evidence ready for review' if ready else 'Verification setup needed' if needs['status'] == 'setup_needed' else 'Verification evidence needed'
+            message = (f"QA reports {len(needs['passing'])} criteria passed; {len(needs['missing'])} still need observations. "
+                       + ('Review the recorded verification before asking QA to assess it.' if ready else
+                          'More AI calls cannot supply the missing observations.'))
+            presentation.update(section='needs_decision', status_label=label, summary=message,
+                next_action=needs['next_action'], current_activity=message,
+                consequence='Review the exact missing criteria and available verification setup. Capacity and closure remain separate optional decisions.')
+            presentation['guidance'].update(state=label, owner='You', happened=message, action=needs['next_action'], target='evidence',
+                consequence='This view is read-only. It does not create a verifier, collect evidence, approve capacity or resume work.')
+            result['summary'] = message
         if summary:
             if dependencies is not None:
                 result['dependency_update'] = {key: dependencies[key] for key in ('declared', 'scope_approved', 'recorded', 'error')}
@@ -821,6 +848,9 @@ class Dashboard:
             if check.get("can_continue") or check.get("can_run"):
                 result["activity"]["current"].update(label="Verification passed; continue to QA" if check.get("can_continue") else "Host verification needed", status="waiting", live=False, role="host_verification", started_at=None)
                 result["activity"]["notice"] = "Use Continue to QA above to request the next independent review." if check.get("can_continue") else "Use Run verification above. The factory will explain the exact native-app actions and record the observations."
+        if needs and not active and host_brief.get('status') not in {'running', 'reserved'}:
+            result['activity']['current'].update(label='QA needs observed verification before it can finish', status='waiting', live=False, role='qa', started_at=None)
+            result['activity']['notice'] = 'Review the exact missing criteria and verification setup. More AI calls cannot supply observations; capacity and closure remain separate decisions.'
         result['verification'] = verification(state, active)
         result.update(scope={"brief": proposal.get("brief", ""), "scope": proposal.get("scope", ""),
                              "plan": proposal.get("implementation_plan", ""), "criteria": proposal.get("acceptance_criteria", []),
@@ -995,7 +1025,7 @@ class Dashboard:
                 self._job.update(status="failed" if error else "completed", error=error, finished_at=now())
 
     def _perform(self, coordinator: Coordinator, body: dict, job_id: str) -> None:
-        error = None
+        error, outcome = None, None
         try:
             action = body["action"]
             if action == "approve":
@@ -1012,9 +1042,18 @@ class Dashboard:
             error = str(exc)
         except Exception:
             error = "The action could not finish. Inspect the saved coordinator state with the CLI."
+        if error is None:
+            try:
+                saved = coordinator.load()
+                from delivery.verification_needs import current_qa_evidence_gap
+                outcome = {'status': saved['status'], 'phase': saved['phase'],
+                           'verification_needed': current_qa_evidence_gap(saved) is not None}
+            except Exception:
+                # Presentation metadata must never strand a finished worker.
+                outcome = None
         with self._lock:
             if self._job and self._job["id"] == job_id:
-                self._job.update(status="failed" if error else "completed", error=error, finished_at=now())
+                self._job.update(status="failed" if error else "completed", error=error, finished_at=now(), outcome=outcome)
 
 
 class DashboardServer(ThreadingHTTPServer):
@@ -1097,6 +1136,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                   "/browser_checks.js": ("browser_checks.js", "text/javascript"),
                   "/project_setups.js": ("project_setups.js", "text/javascript"),
                   "/accepted_handoff.js": ("accepted_handoff.js", "text/javascript"),
+                  "/verification_needs.js": ("verification_needs.js", "text/javascript"),
                   "/run_closure.js": ("run_closure.js", "text/javascript"),
                   "/dependency_review.js": ("dependency_review.js", "text/javascript"), "/style.css": ("style.css", "text/css")}
         if self.path in assets:
@@ -1128,6 +1168,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 result = {"profile": self.server.dashboard.task_store(parts[3]).profile()}
             elif len(parts) == 5 and parts[1:3] == ["api", "projects"] and parts[4] == "runs":
                 result = {"runs": self.server.dashboard.runs(parts[3])}
+            elif len(parts) == 7 and parts[1:3] == ["api", "projects"] and parts[4] == "runs" and parts[6] == "verification-setup":
+                result = self.server.dashboard.verification_setup(parts[3], parts[5])
             elif len(parts) == 6 and parts[1:3] == ["api", "projects"] and parts[4] == "runs":
                 result = {"run": self.server.dashboard.detail(parts[3], parts[5])}
             else:

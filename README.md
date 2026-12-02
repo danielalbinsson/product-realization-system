@@ -200,6 +200,10 @@ New browser plans add bounded virtual-clock advancement and a per-case in-memory
 
 Engineer handoffs now distinguish real implementation blockers from structured pending host checks, native verification and independent QA. An implemented report with empty blockers proceeds to the unchanged verification gates. Contradictory handoffs stop for explicit review and a reasoned **Request corrected handoff**, within the same scope and approved call budget. No pending observation becomes a pass, and historical reports stay unchanged. See [the report contract and limits](docs/engineer-handoff.md).
 
+## Missing evidence before more capacity
+
+When current QA still needs observations, task guidance leads with the exact evidence gap and **Review verification setup**, rather than a budget extension or successful-action banner. The read-only packet and **Download setup request** show the candidate/check context, missing or ineligible helper state and a concrete operator setup request; it does not pretend an unregistered native check can run. **Capacity and closure options** remain available secondarily under their existing authority. Independent read-only/HTTP and 44 desktop/narrow observations passed; the original task stays paused with its native evidence still missing. See [the next-step guide and limits](docs/evidence-first-next-step.md).
+
 ## After acceptance
 
 Accepted tasks offer managed temporary previews for supported web/API starters, bounded logs and owned Stop/Restart controls. **Review changes** shows the full accepted candidate against HEAD; **Create local commit** saves an exactly reviewed version without pushing or changing historical acceptance. Existing staged work is preserved through refusal. See [the handoff guide](docs/accepted-handoff.md).

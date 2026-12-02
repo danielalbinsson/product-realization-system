@@ -78,6 +78,8 @@ function runPath(run = state.run, project = state.project) {
   return `/api/projects/${encodeURIComponent(project)}/runs/${encodeURIComponent(run)}`;
 }
 function statusLabel(run) {
+  if (run.verification_needs?.status === "setup_needed") return "Verification setup needed";
+  if (run.verification_needs?.status === "ready_for_review") return "Evidence ready for review";
   const check = run.verification_task;
   if (check?.configured && run.status === "blocked" && run.blocked_kind === "prerequisite") {
     if (check.can_continue) return "Verification passed";
@@ -259,6 +261,7 @@ function followTaskGuidance() {
   else if (target === "verification") revealSection(refs.verificationPanel);
   else if (target === "host") revealSection(refs.hostCheck.panel);
   else if (target === "browser") revealSection(refs.browserCheck.panel);
+  else if (target === "evidence") revealSection(refs.evidence?.panel);
   else if (target === "closure") revealSection(refs.closure?.panel);
   else if (target === "dependencies") revealSection(refs.dependencies?.panel);
   else if (target === "handoff") revealSection(refs.acceptedHandoff?.panel);
@@ -320,13 +323,15 @@ function buildDetail() {
   const checks = section("Frozen checks"); const policy = node("p", "meta-line"); const commandList = node("ul", "check-list"); checks.append(policy, commandList);
   const candidate = section("Source candidate"); const candidateText = node("code", "identifier"); candidate.append(candidateText);
   history.append(route, budgets, checks, candidate);
+  const evidence = typeof buildVerificationNeeds === "function" ? buildVerificationNeeds() : { panel: node("div") };
+  const secondary = node("details", "detail-section evidence-secondary"); secondary.hidden = true; secondary.append(node("summary", "", "Capacity and closure options"));
   const closure = typeof buildRunClosure === "function" ? buildRunClosure() : { panel: node("div") };
   const dependencies = typeof buildDependencyReview === "function" ? buildDependencyReview() : { panel: node("div") };
   const acceptedHandoff = typeof buildAcceptedHandoff === "function" ? buildAcceptedHandoff() : { panel: node("div") };
-  const review = node("div", "run-review"); review.append(closure.panel, reliability, browserCheck.panel, hostCheck.panel, dependencies.panel, reason, problem, outcome, scope, criteria, extension, form, plan, history); overview.append(acceptedHandoff.panel, review);
+  const review = node("div", "run-review"); review.append(evidence.panel, secondary, closure.panel, reliability, browserCheck.panel, hostCheck.panel, dependencies.panel, reason, problem, outcome, scope, criteria, extension, form, plan, history); overview.append(acceptedHandoff.panel, review);
   const activity = buildActivity(); activityPanel.append(activityBrowserCheck.panel, activityCheck.panel, activity.panel);
   detail.replaceChildren(top, title, historyNotice, guidance.panel, summary, tabs.nav, overview, activityPanel, verificationPanel);
-  state.refs = { closure, reliability, reliabilityMessage, reliabilityList, routeText, dependencies, acceptedHandoff, status, title, summary, reason, historyNotice, activity, hostCheck, activityCheck, browserCheck, activityBrowserCheck, review, tabs, guidance, problem, problemText, outcome, outcomeText, scope, budgetCells, scopeText, criteria, criteriaList, policy, commandList, candidateText, extension, extensionText, plan, planText, form, history, historyContent, verificationPanel };
+  state.refs = { evidence, secondary, closure, reliability, reliabilityMessage, reliabilityList, routeText, dependencies, acceptedHandoff, status, title, summary, reason, historyNotice, activity, hostCheck, activityCheck, browserCheck, activityBrowserCheck, review, tabs, guidance, problem, problemText, outcome, outcomeText, scope, budgetCells, scopeText, criteria, criteriaList, policy, commandList, candidateText, extension, extensionText, plan, planText, form, history, historyContent, verificationPanel };
 }
 
 function rememberFields() {
@@ -416,6 +421,17 @@ function renderDetail(run) {
   if (!state.refs) buildDetail();
   state.detail = run;
   const refs = state.refs;
+  if (typeof renderVerificationNeeds === "function") renderVerificationNeeds(refs.evidence, run);
+  refs.secondary.hidden = !run.verification_needs;
+  if (run.verification_needs) {
+    if (refs.closure.panel.parentElement !== refs.secondary) refs.secondary.append(refs.closure.panel);
+    if (refs.reason.parentElement !== refs.secondary) refs.secondary.append(refs.reason);
+    if (refs.form.parentElement !== refs.secondary) refs.secondary.append(refs.form);
+  } else {
+    if (refs.closure.panel.parentElement === refs.secondary) refs.review.insertBefore(refs.closure.panel, refs.reliability);
+    if (refs.reason.parentElement === refs.secondary) refs.review.insertBefore(refs.reason, refs.problem);
+    if (refs.form.parentElement === refs.secondary) refs.extension.after(refs.form);
+  }
   if (typeof renderRunClosure === "function") renderRunClosure(refs.closure, run);
   const readiness = run.execution_readiness; const gap = run.qa_evidence_gate;
   refs.reliability.hidden = !gap && !(readiness && !readiness.ready);
@@ -530,7 +546,9 @@ function renderJob() {
   else if (job.status === "running") setNotice("job-notice", setup ? `Project setup is running for ${subject}. Your progress is saved.` : `Work is running for ${subject}. Open Activity to follow it.`);
   else if (job.id !== state.lastJob) {
     state.lastJob = job.id;
-    setNotice("job-notice", job.error ? `${subject}: ${job.error}` : setup ? "The setup request finished. Open the saved project idea to review its result." : `The latest step finished for ${subject}. Open the task to see what comes next.`, job.error ? "error" : "success");
+    const outcome = job.outcome;
+    const message = job.error ? `${subject}: ${job.error}` : outcome?.verification_needed ? `Verification evidence is still needed for ${subject}. Review its missing observations and setup.` : outcome?.status === "accepted" ? `Acceptance is recorded for ${subject}.` : outcome?.status === "blocked" ? `${subject} is paused and needs attention. Open the task for its next action.` : setup ? "The setup request finished. Review the saved project idea's current status." : `The step finished for ${subject}. Review the task's current status and next action.`;
+    setNotice("job-notice", message, job.error ? "error" : outcome?.status === "accepted" ? "success" : "");
   }
   updateButtons();
   updateIntakeButtons(); updateTaskButtons();
