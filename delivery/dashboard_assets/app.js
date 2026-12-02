@@ -258,6 +258,7 @@ function followTaskGuidance() {
   else if (target === "verification") revealSection(refs.verificationPanel);
   else if (target === "host") revealSection(refs.hostCheck.panel);
   else if (target === "browser") revealSection(refs.browserCheck.panel);
+  else if (target === "handoff") revealSection(refs.acceptedHandoff?.panel);
   else if (target === "review") revealSection(run.status === "awaiting_scope" ? refs.scope : run.extension ? refs.extension : refs.form);
   else { refs.history.open = true; revealSection(refs.history); }
 }
@@ -313,10 +314,11 @@ function buildDetail() {
   const checks = section("Frozen checks"); const policy = node("p", "meta-line"); const commandList = node("ul", "check-list"); checks.append(policy, commandList);
   const candidate = section("Source candidate"); const candidateText = node("code", "identifier"); candidate.append(candidateText);
   history.append(budgets, checks, candidate);
-  const review = node("div", "run-review"); review.append(browserCheck.panel, hostCheck.panel, reason, problem, outcome, scope, criteria, extension, form, plan, history); overview.append(review);
+  const acceptedHandoff = typeof buildAcceptedHandoff === "function" ? buildAcceptedHandoff() : { panel: node("div") };
+  const review = node("div", "run-review"); review.append(browserCheck.panel, hostCheck.panel, reason, problem, outcome, scope, criteria, extension, form, plan, history); overview.append(acceptedHandoff.panel, review);
   const activity = buildActivity(); activityPanel.append(activityBrowserCheck.panel, activityCheck.panel, activity.panel);
   detail.replaceChildren(top, title, historyNotice, guidance.panel, summary, tabs.nav, overview, activityPanel, verificationPanel);
-  state.refs = { status, title, summary, reason, historyNotice, activity, hostCheck, activityCheck, browserCheck, activityBrowserCheck, review, tabs, guidance, problem, problemText, outcome, outcomeText, scope, budgetCells, scopeText, criteria, criteriaList, policy, commandList, candidateText, extension, extensionText, plan, planText, form, history, historyContent, verificationPanel };
+  state.refs = { acceptedHandoff, status, title, summary, reason, historyNotice, activity, hostCheck, activityCheck, browserCheck, activityBrowserCheck, review, tabs, guidance, problem, problemText, outcome, outcomeText, scope, budgetCells, scopeText, criteria, criteriaList, policy, commandList, candidateText, extension, extensionText, plan, planText, form, history, historyContent, verificationPanel };
 }
 
 function rememberFields() {
@@ -390,6 +392,7 @@ function renderDetail(run) {
   if (!state.refs) buildDetail();
   state.detail = run;
   const refs = state.refs;
+  if (typeof renderAcceptedHandoff === "function") renderAcceptedHandoff(refs.acceptedHandoff, run);
   renderHostVerification(refs.hostCheck, run);
   renderHostVerification(refs.activityCheck, run);
   if (typeof renderBrowserVerification === "function") {
@@ -466,6 +469,12 @@ function renderJob() {
       const saved = refs?.id === job.discussion_id && refs?.project === job.project_id && refs?.discussion?.task_id;
       setNotice("job-notice", job.error || (saved ? "" : current ? "The reply is ready below. Review it or keep discussing." : `The conversation reply for ${project} is ready. Find it under Add task → Saved conversations.`), job.error ? "error" : "");
     }
+    return;
+  }
+  if (["preview-start", "preview-stop", "preview-restart", "review-commit", "create-commit"].includes(job.action)) {
+    const labels = { "preview-start": "Starting the preview", "preview-stop": "Stopping the preview", "preview-restart": "Restarting the preview", "review-commit": "Preparing the change review", "create-commit": "Creating the local commit" };
+    setNotice("job-notice", job.error || (job.status === "running" ? `${labels[job.action]}…` : "The handoff step finished. Review its result in the accepted version panel."), job.error ? "error" : "");
+    if (state.refs?.acceptedHandoff && typeof updateAcceptedButtons === "function") updateAcceptedButtons(state.refs.acceptedHandoff);
     return;
   }
   const setup = Boolean(job.intake_id);

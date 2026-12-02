@@ -170,7 +170,7 @@ See [the coordinator contract](docs/automation-coordinator.md) and
 
 Each project opens with a readable overview of **Needs you**, **Working now**, **Up next** and **Completed**. Tasks use human titles and explain the next action. Their workspace separates **Overview**, **Activity** and **Changes & verification**, with original attempts under History. See [reading project progress](docs/readable-board.md).
 
-Start with **Recommended next step**. Each task explains what happened, whether you or the factory acts next, and where to continue. Accepted results offer **Choose next task**; local acceptance is recorded separately from commit and release, which are not tracked by this factory.
+Start with **Recommended next step**. Each task explains what happened, whether you or the factory acts next, and where to continue. Accepted results offer **Try and save accepted version** for supported previews and exact local commit review. Recorded commits remain separate from publication; **Choose next task** returns to the project queue after saving.
 
 A local control room shows explicitly registered projects, a durable task backlog and pending reviews. **Add task** opens a [project conversation](docs/task-discussions.md): describe an idea, ask for suggestions or explore what could be built next. Each explicit message requests a bounded read-only reply. Apply/edit a draft and **Save task** without starting delivery, or use **Write task myself** for direct entry. **Plan task** uses a reviewed project check profile and starts the existing coordinator, retaining its exact scope/candidate/extension approvals. The New project wizard starts supported projects and their first feature; CLI work creation remains available.
 
@@ -187,6 +187,10 @@ Plan task opens a live activity pane with observed stages, commands, bounded out
 Configured verification blockers offer **Run verification**, guided **Check this step**/cancel controls, and **Continue to QA** after candidate-bound evidence passes. The native port-filter check uses a freshly built app, owned loopback fixtures and window capture/OCR; native interactions are guided when automated input is unavailable. The same attempt can be controlled from the CLI/chat. See [host verification](docs/host-verification.md).
 
 See [usage and boundaries](docs/local-dashboard.md), [task planning](docs/project-backlog.md), [dashboard verification](docs/local-dashboard-qa.md) and the [accepted second-product pilot](docs/family-calendar-reuse-pilot.md).
+
+## After acceptance
+
+Accepted tasks offer managed temporary previews for supported web/API starters, bounded logs and owned Stop/Restart controls. **Review changes** shows the full accepted candidate against HEAD; **Create local commit** saves an exactly reviewed version without pushing or changing historical acceptance. Existing staged work is preserved through refusal. See [the handoff guide](docs/accepted-handoff.md).
 
 ## New project from the browser
 

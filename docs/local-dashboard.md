@@ -21,7 +21,7 @@ Open the launch URL printed in the terminal. Its fragment supplies this launch's
 
 Select a project to open its **Project overview**: **Needs you**, **Working now**, **Up next** and **Completed**. Open a task for its **Overview**, **Activity** and **Changes & verification** tabs. Overview explains the current outcome or decision and what the next action does. Detailed attempts and run IDs remain under History. [Reading project progress](readable-board.md) explains the view and evidence labels.
 
-Start with **Recommended next step** on the project overview. Inside a task, the persistent guidance explains what happened, who acts next and where to continue. Its button takes you to the existing control; it does not submit a decision. **Choose next task** returns from an accepted result to the project queue. Local acceptance, Git commit and release are shown separately; the factory currently records acceptance only.
+Start with **Recommended next step** on project overview. Task guidance explains what happened, who acts next and where to continue. After acceptance, **Try and save accepted version** opens the managed preview and exact local commit review; its navigation button does not submit a decision. A recorded commit provides its real ID and **Choose next task** returns to the queue. Publication remains separate. See [the handoff guide](accepted-handoff.md).
 
 **Add task** now opens a [project conversation](task-discussions.md). Start with an idea or ask what could be built next, discuss suggestions, then explicitly apply/edit a draft and Save task. Replies use curated project records and the current draft; they do not inspect source files or start delivery. **Write task myself** preserves direct entry. Saving and planning remain separate.
 

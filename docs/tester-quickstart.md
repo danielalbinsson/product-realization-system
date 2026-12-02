@@ -165,6 +165,8 @@ Back in the factory, review the exact handoff and choose **Record acceptance** w
 
 For another setup, use the generated project's README. Rust CLI uses `cargo run --locked --offline -- --help`. JavaScript starters have manual `npm run build`, `npm test` and `npm run dev` commands. Their reviewed serving interface is `python3 .git/delivery-starter/recipe.py serve --port 0` after a successful build; it prints the actual loopback port. Node API uses HTTP checks rather than browser layout checks. These commands start your app separately from the factory; stop previews with Ctrl-C. See [the profile guide](project-profiles.md#run-and-check-the-generated-project).
 
+After recording acceptance, the task's **Try and save the accepted version** panel offers **Start preview** for supported web/API profiles. This runs a temporary isolated copy; data entered there is discarded on stop. Choose **Stop preview**, enter your commit message and author details, and **Review changes**. Inspect the complete accepted delta against HEAD, then explicitly **Create local commit**. Existing staging must be clean; the factory does not reset it. Local commits do not push or deploy. See [the accepted-version handoff](accepted-handoff.md) for CLI commands, unsupported profiles and interruption guidance.
+
 ## 9. Add the next feature
 
 Return to the project's **Recommended next step** or work queue. Choose **Add task** to discuss an idea or ask what could be built next. You can also choose **Write task myself**.

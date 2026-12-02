@@ -27,7 +27,7 @@ The task guidance stays visible across run tabs. It names the current state, **W
 
 Editing a saved idea changes its guidance to **Unsaved changes** and **Save changes**. **Review unsaved changes** returns to its editor; planning remains a separate action after saving.
 
-After acceptance, **Accepted locally** confirms the exact candidate decision and **Choose next task** returns to project guidance. **Git commit** and **Release** say **Not tracked by the factory**: these operations may have happened outside the factory, but acceptance is not evidence of them. This interface adds no commit or release action.
+After acceptance, **Accepted locally** confirms the exact candidate decision. **Try and save accepted version** opens supported temporary previews, actual full-candidate changes and a separate explicit local commit review. A successful receipt records the real **Git commit**; an existing matching HEAD needs no new commit. **Choose next task** returns to project guidance after saving. Publication remains a separate decision and is never inferred from acceptance or a preview. See [the accepted-version handoff](accepted-handoff.md).
 
 ## Read the evidence accurately
 

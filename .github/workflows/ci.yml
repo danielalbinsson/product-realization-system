@@ -177,6 +177,8 @@ jobs:
         run: python tools/test_project_prerequisites.py
       - name: Starter catalog preserves recommendations and pinned dependency boundaries
         run: python tools/test_starter_profiles.py
+      - name: Accepted candidates preserve exact local commit review and user Git state
+        run: python tools/test_accepted_handoff.py
       - name: Durable project tasks preserve planning and check-profile authority
         run: python tools/test_project_tasks.py
       - name: Project overviews derive progress and verification from observed evidence
@@ -193,6 +195,10 @@ jobs:
         run: python -m unittest adapters.native.test_port_filter
       - name: Live activity reads are bounded and preserve coordinator authority
         run: python tools/test_run_activity.py
+      - name: Managed accepted previews own isolated runtimes and checked cleanup
+        run: python tools/test_project_preview.py
+      - name: Managed preview adapter owns actual local application processes
+        run: python -m unittest adapters.web.test_preview
       - name: Managed browser toolkit checks do not download on reads
         run: python tools/test_browser_toolkit.py
       - name: Browser plans preserve review, budget and candidate authority

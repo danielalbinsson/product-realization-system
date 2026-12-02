@@ -20,7 +20,7 @@ A local control room for the existing delivery coordinator. It makes saved proje
 
 Each project should make completed work, confirmed active work, required decisions and queued ideas understandable at a glance. Task titles identify work; Overview, Activity and Changes & verification separate the purpose and next decision from live execution and recorded evidence. Historical attempts remain accessible without dominating the current project state.
 
-Every task explains what happened, who acts next and the consequence of its next action. Project guidance recommends existing pending attention before active work and saved ideas; it uses explicit priority and creation order rather than inventing business priorities. Accepted locally is distinct from Git commit and release, which this coordinator does not track.
+Every task explains what happened, who acts next and the consequence of its next action. Project guidance recommends existing pending attention before active work and saved ideas; it uses explicit priority and creation order rather than inventing business priorities. Accepted locally, managed preview, recorded local Git commit and publication are distinct. Accepted tasks can start supported temporary previews, review the complete candidate delta and explicitly create a local commit; the historical coordinator acceptance remains unchanged. Publication remains outside this flow.
 
 Add task supports project-bound conversation before the operator knows what to build: shape an idea, request grounded suggestions or explore freely. One explicit message requests one bounded read-only product-lead reply using curated saved records and the current draft. Applying a proposal, editing and saving the task are explicit; planning and scope approval remain separate. Saved conversations can be reopened without replaying a model call.
 
@@ -32,7 +32,7 @@ The CLI remains available for existing repositories. The browser also supports t
 
 ## Capabilities and Constraints
 
-Save/reopen project ideas, review and explicitly authorize local Git/scaffold setup for one supported Python web starter, and deliver its first feature through the existing coordinator. Read saved work, review safe scope/check/handoff summaries, approve scopes/extensions, resume eligible work and accept exact candidates through existing coordinator methods. Bind locally, use explicit project registration and protect local mutation requests. Do not expose raw private prompts/logs or execute arbitrary commands. Do not add remote access, accounts, automatic replay, process termination, deployment or Paperclip.
+Save/reopen project ideas, review and explicitly authorize local Git/scaffold setup for supported Python web, Rust CLI, React/Vite, Next.js and Node API starters, and deliver its first feature through the existing coordinator. Read saved work, review safe scope/check/handoff summaries, approve scopes/extensions, resume eligible work and accept exact candidates through existing coordinator methods. Bind locally, use explicit project registration and protect local mutation requests. Do not expose raw private prompts/logs or execute arbitrary commands. Supported web/API previews have bounded ownership-based lifecycle controls. Local Git commits require an exact candidate/HEAD/index/message/author review and an explicit human action. Do not add remote access, accounts, automatic replay, arbitrary process termination, automatic push/deployment or Paperclip.
 
 ## Evidence on Hand
 

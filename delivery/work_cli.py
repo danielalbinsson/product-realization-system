@@ -13,7 +13,7 @@ def register_work_parser(subparsers, handler):
     parser = subparsers.add_parser("work", help="real local lead/engineer/QA coordination with saved human gates")
     actions = parser.add_subparsers(dest="work_action", required=True)
     for action in ("start", "status", "resume", "approve", "accept", "recover", "extend", "approve-extension",
-                   "verify-register", "verify", "verification-status", "verification-step", "verification-recover", "continue-verified"):
+                   "verify-register", "verify", "verification-status", "verification-step", "verification-recover", "continue-verified", "handoff-status", "review-commit", "create-commit"):
         help_text = {"extend": "prepare a limit-only continuation review; executes nothing",
                      "approve-extension": "approve an exact extension; use resume to execute"}.get(action)
         command = actions.add_parser(action, help=help_text)
@@ -21,6 +21,14 @@ def register_work_parser(subparsers, handler):
         command.add_argument("--id", required=True, help="stable work ID")
         command.add_argument('--execution-config', type=Path, help='operator-selected AI settings JSON; default: existing Codex login')
         command.set_defaults(func=handler)
+        if action == 'review-commit':
+            command.add_argument('--message-file', type=Path, required=True)
+            command.add_argument('--author-name', required=True)
+            command.add_argument('--author-email', required=True)
+        elif action == 'create-commit':
+            command.add_argument('--review-hash', required=True)
+            command.add_argument('--candidate', required=True)
+            command.add_argument('--actor', required=True)
         if action == "verify-register":
             command.add_argument("--recipe-file", type=Path, required=True)
             command.add_argument("--actor", required=True)
@@ -72,6 +80,18 @@ def handle_work(args, executor: ExecutionPort | None) -> int:
     try:
         coordinator = Coordinator(Path(args.target), args.id, executor)
         action = args.work_action
+        if action in {'handoff-status', 'review-commit', 'create-commit'}:
+            from delivery.accepted_handoff import AcceptedHandoff
+            from delivery.project_setup import _read
+            handoff = AcceptedHandoff(coordinator)
+            if action == 'review-commit':
+                result = handoff.review(_read(args.message_file, 4000).decode('utf-8'), args.author_name, args.author_email)
+            elif action == 'create-commit':
+                result = handoff.commit(args.review_hash, args.candidate, args.actor)
+            else:
+                result = handoff.view()
+            print(json.dumps(result, indent=2, ensure_ascii=False))
+            return 0
         if action in {"verify-register", "verify", "verification-status", "verification-step", "verification-recover", "continue-verified"}:
             from delivery.host_verification import HostVerification
             host = HostVerification(coordinator)

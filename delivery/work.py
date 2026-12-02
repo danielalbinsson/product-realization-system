@@ -77,9 +77,10 @@ def target_root(target: Path) -> Path:
 
 def source_fingerprint(target: Path) -> str:
     """HEAD plus tracked and nonignored working files; ignored caches are excluded."""
-    head = subprocess.run(["git", "-C", str(target), "rev-parse", "--verify", "HEAD"], capture_output=True)
+    # Reading source identity must not invoke a configured fsmonitor hook.
+    head = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", str(target), "rev-parse", "--verify", "HEAD"], capture_output=True)
     value = hashlib.sha256(head.stdout.strip() if head.returncode == 0 else b"UNBORN")
-    names = subprocess.check_output(["git", "-C", str(target), "ls-files", "-z", "--cached", "--others", "--exclude-standard"])
+    names = subprocess.check_output(["git", "-c", "core.fsmonitor=false", "-C", str(target), "ls-files", "-z", "--cached", "--others", "--exclude-standard"])
     for name in sorted(set(names.split(b"\0")) - {b""}):
         path = target / os.fsdecode(name)
         value.update(name + b"\0")

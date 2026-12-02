@@ -8,6 +8,7 @@ The tester branch is `main` in `noshitsherlock/product-realization-system`. The 
 - `delivery doctor`: safe prerequisite/remediation report with optional JSON and sandbox proof.
 - New project through supported Python-web scaffold, exact setup/scope decisions, engineering, frozen checks, independent QA and candidate acceptance.
 - Task backlog, readable guidance, activity, guided host verification and project discovery chat.
+- Accepted-source managed previews with owned Stop/Restart, actual full-candidate change review and explicitly authorized local commit receipts; publication remains separate.
 - Explicit Codex-login/OpenAI-API/OpenRouter settings and bounded Claude Code profiles; protected checks remain on Codex and provider/account limits stay visible.
 - Managed Chromium installation and explicitly reviewed declarative browser checks for supported Python, React/Vite and Next.js starters.
 - MIT license selected by the user on 2026-12-01; historical third-party dependencies keep their own licenses.

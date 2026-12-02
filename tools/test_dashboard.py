@@ -26,6 +26,39 @@ from delivery.host_verification import HostVerification
 
 
 class DashboardTests(unittest.TestCase):
+    def test_exact_local_commit_handoff_is_model_free_and_preserves_acceptance(self):
+        state = self.start()
+        state = self.work.approve(self.work.scope_digest(state), 'synthetic scope actor')
+        self.work.accept(state['expected_fingerprint'], 'synthetic acceptance actor')
+        original = self.work.state_path.read_bytes()
+        calls = list(self.executor.calls)
+        self.server.dashboard.executor_factory = None
+        value = self.detail()['accepted_handoff']
+        self.assertTrue(value['can_review'])
+        self.assertEqual(value['status'], 'not_recorded')
+        self.assertEqual(self.detail()['presentation']['guidance']['target'], 'handoff')
+        review = {'action': 'review-commit', 'message': 'Accepted fixture version',
+                  'author_name': 'Fixture Reviewer', 'author_email': 'fixture@example.test'}
+        self.assertEqual(self.action(**dict(review, command=['unsafe']))[0], 409)
+        path = '/api/projects/project-1/runs/feature-1/actions'
+        self.assertEqual(self.request(path, review, origin=False)[0], 403)
+        self.assertEqual(self.request(path, review, token=False)[0], 401)
+        self.assertEqual(self.action(**review)[0], 202)
+        self.assertEqual(self.wait_job()['status'], 'completed')
+        proposal = self.detail()['accepted_handoff']['review']
+        body = {'action': 'create-commit', 'candidate': proposal['candidate'], 'review_hash': proposal['review_hash'], 'actor': 'synthetic commit actor'}
+        self.assertEqual(self.action(**body)[0], 202)
+        self.assertEqual(self.wait_job()['status'], 'completed')
+        handoff = self.detail()['accepted_handoff']
+        self.assertEqual(handoff['status'], 'committed')
+        self.assertIsNone(handoff['reason'])
+        self.assertEqual(subprocess.check_output(['git', '-C', str(self.target), 'rev-parse', 'HEAD'], text=True).strip(), handoff['commit']['commit'])
+        self.assertEqual(self.work.state_path.read_bytes(), original)
+        self.assertEqual(self.executor.calls, calls)
+        self.assertEqual(self.action(**body)[0], 202)
+        self.assertEqual(self.wait_job()['status'], 'completed')
+        self.assertEqual(self.detail()['accepted_handoff']['commit']['commit'], handoff['commit']['commit'])
+
     def test_task_discussion_uses_editable_draft_and_saves_without_planning(self):
         from test_task_discussions import ReplyFixture, FIELDS
         reply = ReplyFixture()

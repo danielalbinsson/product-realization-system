@@ -358,6 +358,8 @@ def cmd_work(args: argparse.Namespace) -> int:
     from delivery.execution.settings import load_settings
     from delivery.work_cli import handle_work
     from delivery.work import WorkError
+    if args.work_action in {'handoff-status', 'review-commit', 'create-commit'}:
+        return handle_work(args, None)
     try:
         settings = load_settings(getattr(args, 'execution_config', None))
     except (WorkError, OSError, ValueError):
@@ -395,6 +397,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 def cmd_dashboard(args: argparse.Namespace) -> int:
     from adapters.codex.executor import CodexExecutor
     from adapters.web.recipe import recipe as browser_recipe
+    from delivery.project_preview import PreviewManager
     from delivery.execution.settings import load_settings
     from delivery.dashboard import DashboardServer, parse_projects
     from delivery.project_setup import FactoryStore
@@ -411,7 +414,8 @@ def cmd_dashboard(args: argparse.Namespace) -> int:
             execution_info['runtime'] = runtime_diagnostic(shutil.which(settings.model_binary), settings, runtime_status)
         server = DashboardServer(parse_projects(args.project), port=args.port,
                                  executor_factory=lambda target: make_executor(settings), factory_store=factory_store,
-                                 execution_info=execution_info, browser_recipe_factory=lambda record: browser_recipe(record, python=sys.executable))
+                                 execution_info=execution_info, browser_recipe_factory=lambda record: browser_recipe(record, python=sys.executable),
+                                 preview_manager_factory=lambda authorize: PreviewManager(state_dir / 'previews', authorize))
     except (WorkError, OSError, ValueError) as exc:
         print(f"dashboard: refused — {exc}", file=sys.stderr)
         return 3

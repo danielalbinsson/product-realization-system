@@ -17,6 +17,7 @@ from delivery.execution.port import ExecutionPort
 from delivery.work import Coordinator, RUN_ID, WorkError, git, now, target_root
 from delivery.project_setup import FactoryStore, LIMITS
 from delivery.project_tasks import TaskStore
+from delivery.accepted_handoff import AcceptedHandoff
 from delivery.task_discussions import DiscussionStore
 from delivery.host_verification import HostVerification
 from delivery.browser_verification import BrowserVerification
@@ -51,7 +52,7 @@ def parse_projects(values: list[str]) -> dict[str, Path]:
 
 class Dashboard:
     def __init__(self, projects: dict[str, Path], executor_factory: Callable[[Path], ExecutionPort] | None = None,
-                 factory_store: FactoryStore | None = None, execution_info: dict | None = None, browser_recipe_factory=None):
+                 factory_store: FactoryStore | None = None, execution_info: dict | None = None, browser_recipe_factory=None, preview_manager_factory=None):
         if len(projects) > 32:
             raise WorkError("Register at most 32 projects in one local dashboard.")
         self.projects = {}
@@ -81,11 +82,78 @@ class Dashboard:
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="delivery-dashboard")
         self._future = None
         self._job = None
+        self.previews = preview_manager_factory(self._authorize_preview) if preview_manager_factory else None
 
     def close(self):
         # Running work is not replayed or killed by the web layer. Normal close
         # waits for it; a forcibly stopped process retains the core's inflight state.
+        if self.previews is not None:
+            self.previews.close()
         self._pool.shutdown(wait=True, cancel_futures=True)
+
+    def _authorize_preview(self, project_id, run_id, candidate):
+        return AcceptedHandoff(self.coordinator(project_id, run_id)).authorize(candidate)
+
+    def _preview_busy(self, project_id):
+        return self.previews is not None and self.previews.active(project_id)
+
+    def handoff(self, project_id, run_id, coordinator):
+        value = AcceptedHandoff(coordinator).view()
+        preview = {'status': 'unsupported', 'supported': False, 'url': None,
+                   'reason': 'Managed preview is not configured. Use the project README to run it manually.'}
+        if value['accepted'] and self.previews is not None:
+            preview = self.previews.availability(project_id, run_id, value['candidate'], coordinator.target)
+            observed = self.previews.status(project_id, run_id)
+            if observed: preview.update(observed)
+        if value.get('reason') and preview.get('status') not in {'preparing', 'starting', 'ready', 'stopping'}:
+            preview.update(supported=False, reason=value['reason'], url=None)
+        value['preview'] = preview
+        if self._preview_busy(project_id):
+            value['can_review'] = False
+            if not value['reason']: value['reason'] = 'Stop the managed preview before reviewing or creating a local commit.'
+        return value
+
+    def submit_handoff(self, project_id, run_id, body):
+        fields = {'preview-start': {'action', 'candidate'}, 'preview-stop': {'action', 'candidate'},
+                  'preview-restart': {'action', 'candidate'},
+                  'review-commit': {'action', 'message', 'author_name', 'author_email'},
+                  'create-commit': {'action', 'candidate', 'review_hash', 'actor'}}
+        action = body.get('action')
+        if action not in fields or set(body) != fields[action] or any(not isinstance(value, str) or not value.strip() or len(value.encode()) > 4000 for value in body.values()):
+            raise WorkError('Unknown local handoff action or unsupported fields.')
+        work = self.coordinator(project_id, run_id)
+        if action.startswith('preview-') and self.previews is None:
+            raise WorkError('Managed preview is unavailable. Use the project run instructions.')
+        if action in {'review-commit', 'create-commit'} and self._preview_busy(project_id):
+            raise WorkError('Stop the managed preview before creating a local commit review.')
+        with self._lock:
+            if self._future is not None and not self._future.done():
+                raise WorkError('Another dashboard action is still running. Wait for it to finish.')
+            self._job = {'id': secrets.token_hex(8), 'project_id': project_id, 'run_id': run_id,
+                         'action': action, 'status': 'running', 'started_at': now(), 'error': None}
+            job = self._job.copy()
+            self._future = self._pool.submit(self._perform_handoff, project_id, work, body.copy(), job['id'])
+            return job
+
+    def _perform_handoff(self, project_id, work, body, job_id):
+        error = None
+        try:
+            action = body['action']
+            if action.startswith('preview-'):
+                operation = {'preview-start': self.previews.start, 'preview-stop': self.previews.stop,
+                             'preview-restart': self.previews.restart}[action]
+                operation(project_id, work.run_id, body['candidate'])
+            elif action == 'review-commit':
+                AcceptedHandoff(work).review(body['message'], body['author_name'], body['author_email'])
+            else:
+                AcceptedHandoff(work).commit(body['review_hash'], body['candidate'], body['actor'])
+        except (WorkError, OSError, ValueError, TypeError) as failure:
+            error = str(failure) if isinstance(failure, WorkError) else 'Local handoff stopped. Inspect the saved state; no action is replayed automatically.'
+        except Exception:
+            error = 'Local handoff stopped unexpectedly. Inspect the saved operation before retrying.'
+        with self._lock:
+            if self._job and self._job['id'] == job_id:
+                self._job.update(status='failed' if error else 'completed', error=error, finished_at=now())
 
     def project(self, project_id: str) -> Project:
         self._reload_projects()
@@ -366,6 +434,8 @@ class Dashboard:
         raise WorkError("Unknown profile action or unsupported fields.")
 
     def task_action(self, project_id: str, task_id: str, body: dict) -> tuple[int, dict]:
+        if body.get('action') == 'plan' and self._preview_busy(project_id):
+            raise WorkError('Stop the project preview before planning new coordinator work.')
         store = self.task_store(project_id)
         action = body.get("action")
         expected = {"save": {"action", "revision", "fields"},
@@ -522,6 +592,24 @@ class Dashboard:
                 presentation.update(status_label=label, next_action=next_action, current_activity=happened)
                 presentation['guidance'].update(state=label, owner=owner, happened=happened, action=next_action, target='browser',
                                                consequence='Preparing consumes one approved role call. Running observed checks starts no model; continuing to QA remains explicit.')
+        handoff = self.handoff(project_id, run_id, coordinator)
+        if handoff['accepted']:
+            result['accepted_handoff'] = handoff
+            saved = handoff.get('commit')
+            guide = presentation['guidance']
+            guide['delivery'] = [{'label': 'Accepted locally', 'status': 'Recorded'},
+                                 {'label': 'Git commit', 'status': saved['commit'][:12] if saved else 'Not recorded'},
+                                 {'label': 'Publication', 'status': 'Separate decision'}]
+            guide.update(action='Try and save accepted version', target='handoff',
+                         consequence='Preview uses temporary data. Review the full candidate changes before explicitly creating a local commit. Publication stays separate.')
+            if saved or handoff['status'] == 'matches_head':
+                guide.update(action='Choose next task', target='project',
+                             consequence='Return to your project for its next pending decision or saved task. Publication remains separate.')
+            if handoff['status'] == 'matches_head':
+                guide['delivery'][1]['status'] = 'Already matches HEAD'
+            if saved: guide.update(state='Accepted and committed locally', happened='The accepted candidate has a recorded local Git commit.')
+            if summary:
+                result['accepted_handoff'] = {key: handoff[key] for key in ('accepted', 'candidate', 'status', 'can_review', 'reason', 'commit')}
         if summary:
             return result
         if state["status"] == "awaiting_scope":
@@ -563,6 +651,10 @@ class Dashboard:
             return self._job.copy() if self._job else None
 
     def submit(self, project_id: str, run_id: str, body: dict) -> dict:
+        if body.get('action') in {'preview-start', 'preview-stop', 'preview-restart', 'review-commit', 'create-commit'}:
+            return self.submit_handoff(project_id, run_id, body)
+        if self._preview_busy(project_id):
+            raise WorkError('Stop this project preview before starting or changing coordinator work.')
         if body.get('action') in {'prepare-browser', 'rebind-browser', 'run-browser', 'review-browser-failure'}:
             return self.submit_browser(project_id, run_id, body)
         if body.get("action") in {"verify", "verification-step", "continue-verified"}:
@@ -738,10 +830,10 @@ class DashboardServer(ThreadingHTTPServer):
 
     def __init__(self, projects: dict[str, Path], port: int = 8765,
                  executor_factory: Callable[[Path], ExecutionPort] | None = None,
-                 factory_store: FactoryStore | None = None, execution_info: dict | None = None, browser_recipe_factory=None):
+                 factory_store: FactoryStore | None = None, execution_info: dict | None = None, browser_recipe_factory=None, preview_manager_factory=None):
         if type(port) is not int or not 0 <= port <= 65535:
             raise WorkError("Dashboard port must be between 0 and 65535.")
-        self.dashboard = Dashboard(projects, executor_factory, factory_store, execution_info, browser_recipe_factory)
+        self.dashboard = Dashboard(projects, executor_factory, factory_store, execution_info, browser_recipe_factory, preview_manager_factory)
         self.token = secrets.token_urlsafe(32)
         try:
             super().__init__(("127.0.0.1", port), DashboardHandler)
@@ -811,7 +903,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         assets = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
                   "/discussions.js": ("discussions.js", "text/javascript"),
                   "/browser_checks.js": ("browser_checks.js", "text/javascript"),
-                  "/project_setups.js": ("project_setups.js", "text/javascript"), "/style.css": ("style.css", "text/css")}
+                  "/project_setups.js": ("project_setups.js", "text/javascript"),
+                  "/accepted_handoff.js": ("accepted_handoff.js", "text/javascript"), "/style.css": ("style.css", "text/css")}
         if self.path in assets:
             filename, content_type = assets[self.path]
             self._reply(200, (ASSETS / filename).read_bytes(), content_type)
