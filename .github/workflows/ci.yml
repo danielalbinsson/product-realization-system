@@ -165,6 +165,8 @@ jobs:
 
       - name: Real work coordinator preserves approvals, checks, recovery and bounded fixes
         run: python tools/test_work_coordinator.py
+      - name: Exhausted run closure and isolated browser controls preserve authority
+        run: python tools/test_run_closure.py
       - name: First-run reliability preserves readiness, dispatch accounting and browser bounds
         run: python tools/test_first_run_reliability.py
 

@@ -140,6 +140,68 @@ class Dashboard:
             value['error'] = str(error) if isinstance(error, WorkError) else 'Dependency records need inspection before continuing.'
         return value
 
+    def closure_view(self, project_id, work, state):
+        from delivery.run_closure import limits_view
+        limits = limits_view(work, state)
+        record = state.get('closure')
+        if not limits['exhausted'] and not record:
+            return None
+        binding = (record or {}).get('binding') or {}
+        followup = self.task_store(project_id).followup_for(work.run_id, record['closure_hash']) if record else None
+        qa = state.get('reports', {}).get('qa') or {}
+        outstanding = [item for item in qa.get('acceptance', []) if item.get('verdict') != 'pass']
+        return {'limits': limits, 'record': record, 'can_close': bool(limits['can_close'] and not self._preview_busy(project_id)),
+                'followup': {'id': followup['id'], 'fields': followup['fields']} if followup else None,
+                'unresolved': outstanding, 'blockers': qa.get('blockers', []),
+                'defaults': {'title': ('Follow up: ' + run_title(state))[:120],
+                             'problem': 'The original run closed without acceptance. Review its preserved candidate, QA findings and closure reason before choosing follow-up work.',
+                             'outcome': 'Resolve the outstanding implementation or verification gaps through a new reviewed scope. This draft does not restore historical source or reuse old approvals.',
+                             'priority': 'normal'}}
+
+    def submit_closure(self, project_id, run_id, body):
+        fields = {'close-unaccepted': {'action', 'candidate', 'actor', 'reason'},
+                  'create-follow-up': {'action', 'closure_hash', 'actor', 'fields'}}
+        action = body.get('action')
+        if action not in fields or set(body) != fields[action]:
+            raise WorkError('Unknown closure action or unsupported fields.')
+        if not isinstance(body.get('actor'), str) or not body['actor'].strip() or len(body['actor'].encode()) > 200:
+            raise WorkError('Name the operator recording this decision.')
+        identity = body.get('candidate') if action == 'close-unaccepted' else body.get('closure_hash')
+        if not isinstance(identity, str) or len(identity) != 64 or any(char not in 'abcdef0123456789' for char in identity):
+            raise WorkError('Review the exact saved candidate or closure hash.')
+        if action == 'close-unaccepted':
+            if not isinstance(body['reason'], str) or not body['reason'].strip() or len(body['reason'].encode()) > 4000:
+                raise WorkError('Explain why the exhausted run is being closed without acceptance.')
+        else:
+            TaskStore.fields(body['fields'])
+        work = self.coordinator(project_id, run_id)
+        if self._preview_busy(project_id):
+            raise WorkError('Stop the project preview before closing or saving a follow-up.')
+        with self._lock:
+            if self._future is not None and not self._future.done():
+                raise WorkError('Another dashboard action is still running. Wait for it to finish.')
+            self._job = {'id': secrets.token_hex(8), 'project_id': project_id, 'run_id': run_id,
+                         'action': action, 'status': 'running', 'started_at': now(), 'error': None}
+            job = self._job.copy()
+            self._future = self._pool.submit(self._perform_closure, project_id, work, body.copy(), job['id'])
+            return job
+
+    def _perform_closure(self, project_id, work, body, job_id):
+        error, task_id = None, None
+        try:
+            if body['action'] == 'close-unaccepted':
+                work.close_not_accepted(body['candidate'], body['actor'], body['reason'])
+            else:
+                task = self.task_store(project_id).create_followup(work.run_id, body['closure_hash'], body['actor'], body['fields'])
+                task_id = task['id']
+        except (WorkError, OSError, ValueError, TypeError, KeyError) as failure:
+            error = str(failure) if isinstance(failure, WorkError) else 'The closure action stopped. Inspect its saved decision or task before retrying.'
+        except Exception:
+            error = 'The closure action stopped unexpectedly. No work is replayed automatically.'
+        with self._lock:
+            if self._job and self._job['id'] == job_id:
+                self._job.update(status='failed' if error else 'completed', error=error, finished_at=now(), followup_task_id=task_id)
+
     def submit_dependencies(self, project_id, run_id, body):
         fields = {'dependencies-prepare': {'action', 'requests'},
                   'dependencies-install': {'action', 'review_hash', 'actor'},
@@ -264,6 +326,9 @@ class Dashboard:
             if state.get("blocked_kind") in {"prerequisite", "execution_readiness"}:
                 return ["resume"]
             if state.get("blocked_kind") == "limit" and state.get("limit_pending"):
+                pending = state.get('limit_pending') or {}
+                if len(state['attempts']) >= 20 or (pending.get('action') == 'fix' and state['fix_rounds'] >= 5):
+                    return []
                 records = state.get("extensions", [])
                 return ["approve-extension"] if records and records[-1]["approval"] is None else ["extend"]
         return []
@@ -677,6 +742,19 @@ class Dashboard:
             presentation['guidance'].update(state='Runtime not ready', owner='You', target='browser' if (state.get('execution_readiness') or {}).get('action') == 'browser_plan' else 'review',
                 action='Review execution readiness', happened=state.get('reason') or 'Readiness stopped execution before a role call.',
                 consequence='Correct the named runtime/profile issue, then explicitly retry. Readiness is checked again before work starts.')
+        closure = self.closure_view(project_id, coordinator, state)
+        if closure:
+            result['run_closure'] = closure
+            closed = bool(closure['record'])
+            if closed or closure['limits']['absolute_ceiling']:
+                presentation.update(section='closed' if closed else 'needs_decision',
+                    status_label='Closed without acceptance' if closed else 'Capacity exhausted',
+                    next_action='Open follow-up task' if closure['followup'] else 'Save follow-up task' if closed else 'Review exhausted run',
+                    current_activity='The original decision, candidate and spent capacity are preserved.' if closed else closure['limits']['reason'])
+                presentation['guidance'].update(state='Closed without acceptance' if closed else 'Capacity exhausted', owner='You', target='closure',
+                    action='Open follow-up task' if closure['followup'] else 'Save follow-up task' if closed else 'Review exhausted run',
+                    happened=presentation['current_activity'],
+                    consequence='Saving a follow-up creates a separate draft only. Planning, scope approval and future model calls remain explicit.' if closed else 'Close this result without accepting unverified work. You can then save a separately reviewed follow-up draft.')
         dependencies = self.dependency_view(coordinator, state)
         if dependencies is not None:
             result['dependency_update'] = dependencies
@@ -756,6 +834,8 @@ class Dashboard:
             return self._job.copy() if self._job else None
 
     def submit(self, project_id: str, run_id: str, body: dict) -> dict:
+        if body.get('action') in {'close-unaccepted', 'create-follow-up'}:
+            return self.submit_closure(project_id, run_id, body)
         if body.get('action') in {'dependencies-prepare', 'dependencies-install', 'dependencies-record', 'dependencies-recover'}:
             return self.submit_dependencies(project_id, run_id, body)
         if body.get('action') in {'preview-start', 'preview-stop', 'preview-restart', 'review-commit', 'create-commit'}:
@@ -1012,6 +1092,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                   "/browser_checks.js": ("browser_checks.js", "text/javascript"),
                   "/project_setups.js": ("project_setups.js", "text/javascript"),
                   "/accepted_handoff.js": ("accepted_handoff.js", "text/javascript"),
+                  "/run_closure.js": ("run_closure.js", "text/javascript"),
                   "/dependency_review.js": ("dependency_review.js", "text/javascript"), "/style.css": ("style.css", "text/css")}
         if self.path in assets:
             filename, content_type = assets[self.path]

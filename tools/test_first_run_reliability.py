@@ -39,6 +39,10 @@ def plan_v2():
                 coverage=[{'criterion': CRITERION, 'case_ids': ['case-1'], 'not_covered_reason': ''}])
 
 
+def plan_v3():
+    return dict(plan_v2(), schema_version=3)
+
+
 class ControlledExecutor(FixtureExecutor):
     def __init__(self, target):
         super().__init__(target)
@@ -228,7 +232,7 @@ class FirstRunReliabilityTests(unittest.TestCase):
     def test_new_generation_is_structurally_bounded_but_legacy_plan_identity_is_unchanged(self):
         cases = PLAN_SCHEMA['properties']['cases']
         self.assertLessEqual(cases['maxItems'] * cases['items']['properties']['steps']['maxItems'], 96)
-        self.assertEqual(PLAN_SCHEMA['properties']['schema_version']['const'], 2)
+        self.assertEqual(PLAN_SCHEMA['properties']['schema_version']['const'], 3)
         self.assertIn('coverage', PLAN_SCHEMA['required'])
         plan = plan_v1()
         plan['cases'][0]['steps'] = [step() for _ in range(90)]
@@ -237,6 +241,12 @@ class FirstRunReliabilityTests(unittest.TestCase):
         self.assertEqual(digest(plan), before)
         with self.assertRaises(WorkError):
             validate_plan(plan, generating=True)
+        previous = plan_v2()
+        previous_hash = digest(previous)
+        self.assertEqual(validate_plan(previous), previous)
+        self.assertEqual(digest(previous), previous_hash)
+        with self.assertRaises(WorkError):
+            validate_plan(previous, generating=True)
 
     def test_plan_failures_name_counts_locations_and_coverage_errors_without_trimming(self):
         oversized = plan_v1()
@@ -248,7 +258,7 @@ class FirstRunReliabilityTests(unittest.TestCase):
         self.assertIn('110', str(error.exception))
         self.assertIn('96', str(error.exception))
         self.assertEqual(oversized, before)
-        valid = plan_v2()
+        valid = plan_v3()
         self.assertEqual(validate_plan(valid, generating=True, criteria=[CRITERION]), valid)
         for coverage in ([{'criterion': 'Unknown criterion', 'case_ids': ['case-1'], 'not_covered_reason': ''}],
                          [{'criterion': CRITERION, 'case_ids': ['unknown-case'], 'not_covered_reason': ''}],
@@ -265,7 +275,7 @@ class FirstRunReliabilityTests(unittest.TestCase):
 
     def test_invalid_browser_reply_keeps_its_specific_error_and_consumes_one_dispatched_call(self):
         browser = self.browser_gate()
-        oversized = plan_v2()
+        oversized = plan_v3()
         oversized['cases'] = [{'id': 'case-' + str(i), 'title': 'Fixture ' + str(i),
                                'steps': [step() for _ in range(11)]} for i in range(10)]
         self.executor.overrides['product_lead'] = oversized

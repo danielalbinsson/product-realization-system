@@ -22,7 +22,7 @@ def step(action, **fields):
     return dict(action=action, target=None, value=None, path=None, count=None) | fields
 
 
-PLAN = {'schema_version': 2, 'coverage': [{'criterion': CRITERION, 'case_ids': ['heading'], 'not_covered_reason': ''}], 'summary': 'Observe a fixture heading.', 'cases': [
+PLAN = {'schema_version': 3, 'coverage': [{'criterion': CRITERION, 'case_ids': ['heading'], 'not_covered_reason': ''}], 'summary': 'Observe a fixture heading.', 'cases': [
     {'id': 'heading', 'title': 'Heading is visible', 'steps': [step('visit', path='/'),
      step('assert_visible', target={'by': 'role', 'role': 'heading', 'name': 'Notes'})]}]}
 

@@ -18,6 +18,7 @@ ROLES = {"product_lead": "Product lead", "engineer": "Engineer", "qa": "Independ
 STAGES = (("planning", "Planning"), ("scope", "Scope approval"), ("engineering", "Engineering"),
           ("checks", "Project checks"), ("qa", "Independent QA"), ("acceptance", "Candidate acceptance"))
 EVENTS = {
+    "run.closed_not_accepted": "Run closed without acceptance; original evidence preserved",
     "execution.not_started": "Execution did not start; no role call charged",
     "execution.uncertain": "Dispatch uncertain; reserved role call remains charged",
     "execution.retry_requested": "Runtime readiness retry requested",
@@ -189,10 +190,10 @@ def project_activity(root: Path, state: dict, *, live=False):
     status = state.get("status")
     inflight = state.get("inflight") or {}
     role = inflight.get("role") or {"lead": "product_lead", "engineer": "engineer", "checks": "checks", "qa": "qa"}.get(state.get("phase"))
-    labels = {"awaiting_dependencies": "Waiting for your dependency review; engineering is paused", "awaiting_scope": "Waiting for your scope approval", "awaiting_acceptance": "Waiting for your candidate acceptance",
+    labels = {"closed_not_accepted": "Closed without acceptance; no work is running", "awaiting_dependencies": "Waiting for your dependency review; engineering is paused", "awaiting_scope": "Waiting for your scope approval", "awaiting_acceptance": "Waiting for your candidate acceptance",
               "accepted": "Candidate accepted", "blocked": "Blocked; review the next action", "interrupted": "Interrupted; inspect before recovery",
               "ready": "Ready for your next action"}
-    current_status = {"awaiting_dependencies": "waiting", "awaiting_scope": "waiting", "awaiting_acceptance": "waiting", "accepted": "completed"}.get(status, status)
+    current_status = {"closed_not_accepted": "closed", "awaiting_dependencies": "waiting", "awaiting_scope": "waiting", "awaiting_acceptance": "waiting", "accepted": "completed"}.get(status, status)
     label = labels.get(status, f"{ROLES.get(role, 'Coordinator')} is working" if live else "Saved execution needs inspection")
     if status == "running" and not live:
         current_status = "waiting"

@@ -53,6 +53,112 @@ DOM_OBSERVATION = """() => {
 }"""
 
 
+# Fixed observer code. No plan-supplied JavaScript is interpolated. The shim is
+# installed in every frame before app code; memory belongs to its case context.
+# Neither the simulated API nor legacy execCommand can reach the OS clipboard.
+MEMORY_CLIPBOARD = r"""mode => {
+  const memory = window.__deliveryMemoryClipboard;
+  if (typeof memory !== 'function') throw Error('Memory clipboard binding unavailable');
+  const denied = () => Promise.reject(new DOMException('Clipboard access denied', 'NotAllowedError'));
+  const clipboard = mode === 'unavailable' ? undefined : Object.freeze({
+    writeText: mode === 'denied' ? denied : async value => { await memory('write', String(value)); },
+    readText: mode === 'denied' ? denied : async () => memory('read')
+  });
+  for (const owner of [Navigator.prototype, navigator]) {
+    Object.defineProperty(owner, 'clipboard', {value: clipboard, writable: false, configurable: false});
+  }
+  Object.defineProperty(window, '__deliveryClipboardIsolation', {value: mode, writable: false, configurable: false});
+  const original = Document.prototype.execCommand;
+  Object.defineProperty(Document.prototype, 'execCommand', {configurable: false, writable: false,
+    value: function(command, ...args) {
+      const operation = String(command);
+      if (['copy', 'cut', 'paste'].includes(operation.trim().toLowerCase())) return false;
+      return original.call(this, operation, ...args);
+    }});
+}"""
+CLIPBOARD_READ = '() => navigator.clipboard.readText()'
+CLIPBOARD_ISOLATION_CHECK = r"""() => {
+  const mode = window.__deliveryClipboardIsolation;
+  const descriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  const native = Object.getOwnPropertyDescriptor(Navigator.prototype, 'clipboard');
+  const legacy = Object.getOwnPropertyDescriptor(Document.prototype, 'execCommand');
+  const modes = ['available', 'unavailable', 'denied'];
+  if (!modes.includes(mode) || !descriptor || descriptor.configurable || descriptor.writable ||
+      !native || native.configurable || native.writable || native.value !== descriptor.value ||
+      !legacy || legacy.configurable || legacy.writable ||
+      (mode === 'unavailable' ? descriptor.value !== undefined : !Object.isFrozen(descriptor.value))) return null;
+  if (['copy', 'cut', 'paste'].some(command => document.execCommand(command) !== false)) return null;
+  return mode;
+}"""
+CLOCK_EPOCH = '2024-01-01T00:00:00.000Z'
+
+
+def memory_clipboard_binding(mode='available'):
+    if mode not in {'available', 'unavailable', 'denied'}:
+        raise ValueError('Unsupported simulated clipboard mode.')
+    text = ''
+    def binding(_source, operation, value=None):
+        nonlocal text
+        if mode != 'available':
+            raise ValueError('Simulated clipboard access is unavailable or denied.')
+        if operation == 'write' and isinstance(value, str):
+            if len(value) > 64_000:
+                raise ValueError('Simulated clipboard text exceeds 64000 characters.')
+            text = value
+            return None
+        if operation == 'read' and value is None:
+            return text
+        raise ValueError('Unsupported simulated clipboard text operation.')
+    return binding
+
+
+def install_case_controls(page, case, *, isolated_clipboard=False, clipboard_preinstalled=False):
+    """Install reviewed controls before the worker's automatic first navigation."""
+    controls = {}
+    clipboard_mode = 'unavailable' if isolated_clipboard else None
+    for step in case['steps']:
+        if step['action'] == 'clock_install':
+            page.clock.install(time=CLOCK_EPOCH)
+            page.clock.pause_at(CLOCK_EPOCH)
+            controls['clock'] = 'paused browser virtual time'
+        elif step['action'] == 'clipboard_mode':
+            mode = step['value']
+            if mode not in {'available', 'unavailable', 'denied'}:
+                raise ValueError('Unsupported simulated clipboard mode.')
+            clipboard_mode = mode
+            controls['clipboard'] = 'simulated memory text API: ' + mode
+        else:
+            break
+    if clipboard_mode is not None and not clipboard_preinstalled:
+        page.expose_binding('__deliveryMemoryClipboard', memory_clipboard_binding(clipboard_mode))
+        page.add_init_script('(' + MEMORY_CLIPBOARD + ')(' + json.dumps(clipboard_mode) + ')')
+    return controls
+
+
+def install_context_clipboard(context, case):
+    mode = next((step['value'] for step in case['steps'] if step['action'] == 'clipboard_mode'), 'unavailable')
+    if mode not in {'available', 'unavailable', 'denied'}:
+        raise ValueError('Unsupported simulated clipboard mode.')
+    # Context registration precedes new_page, so popups and every frame inherit
+    # the guard too; closing a popup after its scripts run is insufficient.
+    context.expose_binding('__deliveryMemoryClipboard', memory_clipboard_binding(mode))
+    context.add_init_script('(' + MEMORY_CLIPBOARD + ')(' + json.dumps(mode) + ')')
+
+
+def prepare_case_page(page, case, *, isolated_clipboard=False, clipboard_preinstalled=False):
+    controls = install_case_controls(page, case, isolated_clipboard=isolated_clipboard, clipboard_preinstalled=clipboard_preinstalled)
+    modes = [step['value'] for step in case['steps'] if step['action'] == 'clipboard_mode']
+    mode = modes[0] if modes else 'unavailable' if isolated_clipboard else None
+    if mode is not None:
+        # An empty browser-owned document executes init scripts before any app
+        # navigation. Missing/broken installation fails before candidate code
+        # can call a native clipboard API. Never read or probe the OS clipboard.
+        page.goto('about:blank', wait_until='domcontentloaded', timeout=5000)
+        if page.evaluate(CLIPBOARD_ISOLATION_CHECK) != mode:
+            raise ValueError('Clipboard isolation was not installed; refusing to load candidate code.')
+    return controls
+
+
 def observe_dom(page):
     try:
         return page.evaluate(DOM_OBSERVATION)
@@ -292,24 +398,45 @@ def worker(config_path):
         return page.get_by_role(target['role'])
 
     with sync_playwright() as runtime:
-        browser = runtime.chromium.launch(headless=True, downloads_path=str(workspace / '.downloads'),
-                                         args=['--disable-background-networking', '--single-process', '--no-zygote'])
-        context = browser.new_context(viewport=config['viewport'], service_workers='block', accept_downloads=False)
-        def route(request):
-            parsed = urlsplit(request.request.url)
-            current = urlsplit(origin)
-            if parsed.scheme in {'http', 'https'} and parsed.scheme == current.scheme and parsed.netloc == current.netloc:
-                request.continue_()
-            else:
-                rejected.append(request.request.url[:500])
-                request.abort()
-        context.route('**/*', route)
-        context.route_web_socket('**/*', lambda websocket: websocket.close())
-        context.on('page', lambda page: page.on('popup', lambda popup: popup.close()))
+        def launch_browser():
+            return runtime.chromium.launch(headless=True, downloads_path=str(workspace / '.downloads'),
+                                           args=['--disable-background-networking', '--single-process', '--no-zygote'])
+        browser = launch_browser()
+        def new_context(storage_state=None):
+            options = {'storage_state': storage_state} if storage_state is not None else {}
+            context = browser.new_context(viewport=config['viewport'], permissions=[], service_workers='block', accept_downloads=False, **options)
+            def route(request):
+                parsed = urlsplit(request.request.url)
+                current = urlsplit(origin)
+                if parsed.scheme in {'http', 'https'} and parsed.scheme == current.scheme and parsed.netloc == current.netloc:
+                    request.continue_()
+                else:
+                    rejected.append(request.request.url[:500])
+                    request.abort()
+            context.route('**/*', route)
+            context.route_web_socket('**/*', lambda websocket: websocket.close())
+            context.on('page', lambda page: page.on('popup', lambda popup: popup.close()))
+            return context
+        context = new_context()
         try:
             for case_index, case in enumerate(config['plan']['cases']):
+                isolated_clipboard = config['plan']['schema_version'] >= 3
+                if isolated_clipboard:
+                    if case_index:
+                        # Preserve application data between cases while isolating
+                        # browser API simulation, including IndexedDB state.
+                        storage_state = context.storage_state(indexed_db=True)
+                        context.close()
+                        # Chromium's fixed single-process confinement runtime
+                        # cannot safely reuse a browser after context teardown.
+                        # Relaunch inside the same bounded worker/process group.
+                        browser.close()
+                        browser = launch_browser()
+                        context = new_context(storage_state)
+                    install_context_clipboard(context, case)
                 page = context.new_page()
                 page.on('pageerror', lambda error: errors.append(str(error)[:1000]))
+                controls = prepare_case_page(page, case, isolated_clipboard=isolated_clipboard, clipboard_preinstalled=isolated_clipboard)
                 page.goto(origin + '/', wait_until='domcontentloaded', timeout=10_000)
                 steps, failure, keyboard_focus = [], None, []
                 try:
@@ -321,7 +448,18 @@ def worker(config_path):
                         if item is None and action in {'assert_text', 'assert_contains'}:
                             item = page.locator('body')
                         value = None
-                        if action == 'visit':
+                        if action == 'clock_install':
+                            value = controls['clock']
+                        elif action == 'clock_advance':
+                            page.clock.fast_forward(step['count'])
+                            value = {'advanced_ms': step['count'], 'clock': 'browser virtual time'}
+                        elif action == 'clipboard_mode':
+                            value = controls['clipboard']
+                        elif action == 'assert_clipboard':
+                            value = page.evaluate(CLIPBOARD_READ)
+                            if value != step['value']:
+                                raise ValueError('Simulated clipboard text does not equal the reviewed expected value.')
+                        elif action == 'visit':
                             page.goto(origin + step['path'], wait_until='domcontentloaded', timeout=10_000)
                         elif action == 'fill':
                             item.fill(step['value'], timeout=5000)

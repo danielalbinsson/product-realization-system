@@ -1,5 +1,8 @@
 # First-run reliability and evidence-aware QA
 
+Follow-up: [version-3 timed/clipboard verification and unaccepted closure](timed-verification-closure.md) now extend the capabilities described by this earlier slice. Its focused independent/browser/UI verification and broader regression gate are tracked separately. The dated colleague quote below records the earlier handoff; use the follow-up guide for current timer/clipboard and exhausted-run actions.
+
+
 Implemented and verified locally on 2026-12-02. Independent QA passed 16 focused regressions, 13 desktop/narrow dashboard assertions and an actual browser-to-QA evidence flow. All 65 local CI check/test commands passed; the final affected dashboard suite also passed all 25 tests. These results use disposable projects and clearly synthetic delivery-role replies, not a replay of the colleague's private application. See [independent QA and limitations](first-run-reliability-qa.md) and [the bounded scope](first-run-reliability-scope.md).
 
 ## Runtime readiness and continuation
@@ -16,11 +19,11 @@ Finite role/fix limits, exact approvals, source-integrity checks and the absolut
 
 ## Review a browser plan
 
-Choose **Prepare browser check** only when you want a further bounded planning call. New generated plans use schema version 2 with at most **12 cases × 8 steps**, so they cannot structurally exceed 96 actions. Existing valid reviewed version-1 plans remain readable with their original hashes and total-action bound. Validation errors identify the actual problem safely, including the observed action count and limit for an oversized plan. Cases are never silently trimmed; an invalid reply that consumed a model call stays charged.
+Choose **Prepare browser check** only when you want a further bounded planning call. New generated plans use schema version 3 with at most **12 cases × 8 steps**, so they cannot structurally exceed 96 actions. Existing valid reviewed version-1 and version-2 plans remain readable with their original hashes and total-action bound. Validation errors identify the actual problem safely, including the observed action count and limit for an oversized plan. Cases are never silently trimmed; an invalid reply that consumed a model call stays charged.
 
 Review each exact approved criterion's case mapping or explicit unsupported/manual/not-covered reason. A mapping is proposed coverage, not observed proof. A successful browser run means its planned assertions passed, not that every acceptance criterion was verified. Legacy records without coverage declarations have unknown coverage rather than inferred success.
 
-The runner's current fixed vocabulary and viewports still do not add virtual-clock or clipboard actions, attribute/focus/minimum-size assertions or configurable widths. Testing 320px does not by itself establish a 375px requirement. Missing timer, clipboard, keyboard, layout or security observations remain real evidence gaps. Use an existing supported configured verification path or separately scoped capability work; source implementation and an operator's success statement are not substitutes.
+The follow-up version-3 runner adds bounded browser-clock and simulated clipboard controls, described in the [current capability guide](timed-verification-closure.md). Attribute/focus/minimum-size assertion verbs and configurable widths remain unsupported; testing 320px does not by itself establish a 375px requirement. Missing browser/native/security observations still need a supported configured path or separately scoped work; source implementation and an operator's success statement are not substitutes.
 
 ## Continue to QA with new evidence
 
@@ -36,7 +39,7 @@ The supplied `2026-12-01-pman-first-feature-run.md` describes a private Claude/l
 
 That report also describes an uncommitted colleague sandbox patch. Current public main instead uses deny-by-default confinement and explicit denial rules. Reviewing/testing that current policy is separate from reviewing an unseen patch; this slice neither imports it nor replaces confinement with an unrestricted fallback. Existing accepted-version local commit functionality also postdates part of the feedback, but clean acceptance still requires its original evidence gates.
 
-Clock/clipboard vocabulary, named acceptance exceptions, larger budgets, baseline commits, QA-only work items and adopting manual source edits remain separately scoped work. The original password-manager run and historical evidence are not mutated by these improvements.
+Clock/clipboard observations and honest not-accepted closure are addressed by the separately scoped [follow-up](timed-verification-closure.md). Named acceptance exceptions, larger budgets, baseline commits, QA-only work items and adopting manual source edits remain separate work. The original password-manager run and historical evidence are not mutated by either implementation.
 
 ## Copyable colleague update
 

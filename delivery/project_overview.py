@@ -162,6 +162,10 @@ def present_run(state, *, live=False, task=None):
         label, action, consequence = 'Ready for candidate review', 'Review candidate', 'Acceptance records this exact candidate locally. It does not publish or deploy it.'
         summary = outcome or 'Implementation and verification have reached candidate review.'
         role = 'Checks and independent QA have finished. Your acceptance is required.'
+    elif status == 'closed_not_accepted':
+        section, label, action, consequence = 'closed', 'Closed without acceptance', 'View closure', 'The original candidate, evidence and spent capacity stay preserved. A separate follow-up needs new review.'
+        summary = text(mapping(mapping(state.get('closure')).get('binding')).get('reason')) or 'The exhausted run was closed without accepting the result.'
+        role = 'No work is running. Closure is not acceptance.'
     elif status == 'accepted' and verified['acceptance']['status'] == 'accepted':
         section, label, action, consequence = 'done', 'Accepted', 'View completed result', 'Read the accepted outcome, verification and original attempt history.'
         summary = outcome or 'This candidate was accepted.'
@@ -234,6 +238,9 @@ def run_guidance(state, presentation, *, live=False, host=None, actions=(), job_
         passed = verified['checks']['status'] == 'passed' and verified['qa']['status'] == 'passed'
         guide.update(happened='Project checks passed and independent QA approved this candidate.' if passed else
                      'The coordinator requested candidate review. Inspect the recorded verification before accepting.', target='review')
+    elif status == 'closed_not_accepted':
+        guide.update(state='Closed without acceptance', happened=presentation['summary'], action='Review closure and follow-up', target='closure',
+                     consequence='A follow-up saves a separate draft only. It does not reopen this run or restore historical source.')
     elif status == 'accepted' and verified['acceptance']['status'] == 'accepted':
         guide.update(state='Accepted locally', owner='You · choose what comes next',
                      happened='Your acceptance of this exact candidate is recorded.',
@@ -284,7 +291,7 @@ def run_guidance(state, presentation, *, live=False, host=None, actions=(), job_
 
 def project_groups(tasks, unlinked_runs, profile):
     groups = []
-    for key, label in [('needs_decision', 'Needs you'), ('in_progress', 'Working now'), ('up_next', 'Up next'), ('done', 'Completed')]:
+    for key, label in [('needs_decision', 'Needs you'), ('in_progress', 'Working now'), ('up_next', 'Up next'), ('done', 'Completed'), ('closed', 'Closed without acceptance')]:
         items = []
         if key == 'needs_decision' and profile and (not profile.get('fresh') or not profile.get('approval')):
             items.append({'kind': 'profile', 'id': 'profile', 'title': 'Review project check profile', 'status_label': 'Review required',
@@ -297,6 +304,8 @@ def project_groups(tasks, unlinked_runs, profile):
         for run in unlinked_runs:
             if mapping(run.get('presentation')).get('section') == key:
                 items.append(dict(run['presentation'], kind='run', id=run['id']))
+        if key == 'closed' and not items:
+            continue
         groups.append({'id': key, 'label': label, 'items': items})
     recommendation = None
     reasons = {'needs_decision': 'Resolve pending attention before starting more work.',

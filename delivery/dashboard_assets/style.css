@@ -217,3 +217,8 @@
 .dependency-review .setup-facts dd { min-width: 0; overflow-wrap: anywhere; }
 .dependency-review .handoff-diff { max-width: 100%; }
 .dependency-review .button { min-height: 44px; white-space: normal; }
+
+.run-closure { min-width: 0; }
+.run-closure .button { min-height: 44px; white-space: normal; }
+.run-closure form { min-width: 0; }
+.run-closure .handoff-identities { margin-block: 20px; }

@@ -181,6 +181,9 @@ class Coordinator:
         if state.get("definition_digest") != digest(state["definition"]):
             raise WorkError("Saved request, checks or limits were modified. Create a new run.")
         self.effective_limits(state)
+        if state.get('closure') or state['status'] == 'closed_not_accepted':
+            from delivery.run_closure import validate_closure
+            validate_closure(state)
         return state
 
     def effective_limits(self, state: dict) -> dict:
@@ -293,6 +296,10 @@ class Coordinator:
     def _eligible_extension(self, state: dict) -> dict:
         if state["status"] != "blocked" or state["blocked_kind"] != "limit" or state["inflight"]:
             raise WorkError("Only a stopped limit-blocked run can receive a limit extension.")
+        from delivery.run_closure import limits_view
+        terminal = limits_view(self, state)
+        if terminal['absolute_ceiling']:
+            raise WorkError(terminal['reason'] + ' Close as not accepted and save a separately reviewed follow-up task; this run cannot receive more capacity.')
         self._assert_source(state)
         self._assert_approval(state)
         pending = state.get("limit_pending")
@@ -618,6 +625,8 @@ class Coordinator:
                browser_failure_evidence: str | None = None) -> dict:
         with self.locked():
             state = self.load()
+            if state['status'] == 'closed_not_accepted':
+                raise WorkError('This run is closed without acceptance and cannot resume. Save or open a separate follow-up task.')
             if state["inflight"]:
                 state.update(status="interrupted", reason="An attempt was started but its completion was not recorded. No automatic replay.")
                 self.save(state, "run.interrupted")
@@ -697,6 +706,8 @@ class Coordinator:
     def recover(self, reason: str, confirm_stopped: bool) -> dict:
         with self.locked():
             state = self.load()
+            if state['status'] == 'closed_not_accepted':
+                raise WorkError('Closed decisions cannot be reopened by recovery. Use a separate reviewed follow-up task.')
             if not reason.strip() or not confirm_stopped:
                 raise WorkError("Recovery requires --reason and --confirm-stopped after inspecting old processes and partial changes.")
             if (not state["inflight"] and source_fingerprint(self.target) == state["expected_fingerprint"]
@@ -726,6 +737,10 @@ class Coordinator:
                 self._write_proposal_artifacts(state)
             self.save(state, "run.recovered", {"reason": reason, "limits_preserved": True})
             return state
+
+    def close_not_accepted(self, candidate, actor, reason):
+        from delivery.run_closure import RunClosure
+        return RunClosure(self).close(candidate, actor, reason)
 
     def _block(self, state: dict, reason: str, kind: str = "prerequisite") -> dict:
         state.update(status="blocked", reason=reason, blocked_kind=kind, inflight=None)
@@ -766,9 +781,11 @@ class Coordinator:
             "qa": "Independently review the actual candidate against EVERY approved acceptance criterion, using the observed host-check logs and source. Do not edit the target. Return exact criterion strings, pass/fail/blocked and concrete evidence. Return accept only when all criteria are satisfied and no findings/blockers remain. Never infer live service access from fixtures or from the engineer's claim.",
         }[role]
         if role == 'product_lead':
-            from delivery.browser_verification import ACTIONS
-            context['verification_capabilities'] = {'browser_actions': ACTIONS, 'viewports': [1440, 320],
-                'not_supported': ['clock advance or long timer assertions', 'system clipboard reads or disabled-clipboard simulation',
+            from delivery.browser_verification import ACTIONS, CLOCK_ACTIONS, MAX_CASE_CLOCK_MS, MAX_PLAN_CLOCK_MS
+            context['verification_capabilities'] = {'browser_actions': ACTIONS + CLOCK_ACTIONS, 'viewports': [1440, 320],
+                'clock_bounds_ms': {'per_case': MAX_CASE_CLOCK_MS, 'per_plan': MAX_PLAN_CLOCK_MS},
+                'clipboard': 'Explicit per-case simulated memory API only. Native/system clipboard is not verified.',
+                'not_supported': ['server/OS clock changes or proof that every interval callback ran', 'native/system clipboard reads, writes or permissions',
                                   'arbitrary viewport widths', 'attribute, minimum-size and focused-element assertion actions'],
                 'policy': 'Preserve the user requirements. Mark unavailable runtime proof as a later execution prerequisite, not a passed check or weakened criterion.'}
         if role == 'product_lead' and self.dependency_profile():

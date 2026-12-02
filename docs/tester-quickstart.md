@@ -151,9 +151,15 @@ For a supported Python, React/Vite or Next.js web app, QA may stop because keybo
 
 On an observed assertion failure, **Send failed check to QA** requests a bounded review/fix; failure is not passing evidence. If source changes, use **Review for this candidate** and run fresh checks. If no calls remain, review the explicit capacity request rather than assuming a retry is free. See [browser-check details](browser-self-service.md).
 
-Passing browser checks means only the planned assertions passed. The current action vocabulary still lacks virtual-clock, clipboard, attribute/focus/size-assertion and configurable-width actions; it does not automatically cover a 375px criterion by testing 320px. Unsupported criteria remain explicit omissions/manual requirements. QA receives bounded verified observation excerpts and omissions, not unrestricted artifact access or an invented claim to have visually inspected every screenshot.
+Passing browser checks means only the planned assertions passed. Version-3 plans can install a bounded browser virtual clock before app code, advance it, and test a per-case simulated clipboard available/unavailable/denied mode. These controls do not touch the OS clock or native clipboard; clipboard text persists across reloads, frames and popups within a case and resets on each fresh case/context. Review their effects and assert the resulting DOM/API behavior. Attribute/focus/minimum-size assertion verbs and configurable viewport widths remain unsupported: testing 320px is not proof of a 375px criterion. QA receives bounded verified observations and omissions, not unrestricted artifact access or an invented claim to have visually inspected every screenshot. See [timed and clipboard semantics](timed-verification-closure.md).
 
 Do not invent a prerequisite-resolution statement or accept missing evidence just to make the status change. Follow the specific next action shown for the saved run.
+
+### If the approved limit is exhausted
+
+A stopped limit-exhausted run can explicitly **Close as not accepted** with its saved candidate, actor and reason. Missing evidence stays missing. The terminal state is Not accepted, preserving the original reports, evidence, source pointer and consumed limits; it does not enable accepted-version actions or reopen the old run. Current source changed outside the factory is not adopted by closure.
+
+You may then separately **Save follow-up task**, review/edit the draft and save its exact original closure/candidate reference. **Open follow-up task** opens it without starting planning. This starts no model and changes no source. Normal profile review, Plan task and exact new scope/budgets happen later against the current source. Repeated clicks do not create duplicate drafts. See [closure and linked follow-up](timed-verification-closure.md#close-exhausted-work-without-acceptance); focused independent/browser/desktop-narrow verification passed; the broader regression gate is tracked separately in that guide.
 
 ## 8. Try the app and record acceptance
 
@@ -261,6 +267,8 @@ OpenRouter API usage is billed separately from ChatGPT/Claude subscriptions. Ope
 | Browser plan exceeds the action limit or is invalid | Read the specific count/schema/action error. Review a new bounded plan only as an explicit further role call; the factory does not silently trim cases or give free model repair rounds. |
 | QA says the same evidence still leaves criteria uncovered | Do not keep rerunning the same plan or typing a success summary. Review the named omissions and obtain a genuinely relevant observation, supported configured verification or new reviewed plan. Missing capabilities need separately scoped work. |
 | Blocked/interrupted run | Read its recorded next action. No restart resets limits or replays work. Ask the coordinating operator to inspect uncertain execution before using recovery. |
+| Approved role-call limit exhausted | Inspect the stopped run and choose Close without acceptance if you want to end it honestly. A separately saved linked follow-up draft is optional; neither action waives missing criteria, resets the old budget or starts a model. |
+| Timer/clipboard criterion needs evidence | Review a version-3 timed/simulated-clipboard case and run it explicitly. Virtual time is browser-only and clipboard state is in-memory; these controls do not verify native clipboard permissions or arbitrary real-time interval behavior. |
 | Your app is not running after acceptance | Start it from its own README, as in step 8. The dashboard and app are separate processes. |
 
 For model-free diagnosis after the first launch, use the checkout environment and an existing project workspace:

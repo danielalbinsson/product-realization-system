@@ -192,6 +192,10 @@ See [usage and boundaries](docs/local-dashboard.md), [task planning](docs/projec
 
 First-run reliability work adds selected-runtime no-model preflight, credential-free execution-route binding for new runs, specific browser-plan errors and an evidence-aware QA retry gate. New generated browser plans use 12 cases × 8 steps, map exact criteria to observed cases and list omissions; legacy reviewed plans keep their identities. A repeated passing receipt alone cannot establish new coverage. Only positively confirmed not-started work avoids a charged role call; ambiguous execution remains charged. Implementation and final QA status are tracked in [first-run reliability](docs/first-run-reliability.md).
 
+## Timed checks, clipboard checks and exhausted work
+
+New browser plans add bounded virtual-clock advancement and a per-case in-memory clipboard API so timers, clearing and unavailable-message behavior can be observed without changing the OS clock or touching the user clipboard. Legacy reviewed plans stay unchanged; the 12×8 action bound, coverage and evidence gates remain. Stopped exhausted runs can explicitly close as **Not accepted**, then separately save a linked follow-up draft without resetting history/budgets or starting a model. Focused independent browser/closure and desktop/narrow QA passed; the broader regression gate is tracked separately. See [semantics, closure and colleague handoff](docs/timed-verification-closure.md).
+
 ## After acceptance
 
 Accepted tasks offer managed temporary previews for supported web/API starters, bounded logs and owned Stop/Restart controls. **Review changes** shows the full accepted candidate against HEAD; **Create local commit** saves an exactly reviewed version without pushing or changing historical acceptance. Existing staged work is preserved through refusal. See [the handoff guide](docs/accepted-handoff.md).

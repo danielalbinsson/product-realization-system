@@ -23,6 +23,9 @@ MAX_SOURCE_BYTES = 192_000
 MAX_COPY_BYTES = 8 * 1024 * 1024
 MAX_FILES = 256
 MAX_ACTIONS = 96
+MAX_CASE_CLOCK_MS = 600_000
+MAX_PLAN_CLOCK_MS = 3_600_000
+CLOCK_ACTIONS = ['clock_install', 'clock_advance', 'clipboard_mode', 'assert_clipboard']
 ROLES = ['button', 'textbox', 'heading', 'link', 'list', 'listitem', 'status', 'alert',
          'checkbox', 'combobox', 'option', 'table', 'row', 'cell', 'columnheader',
          'main', 'region', 'form', 'paragraph', 'generic', 'radio', 'spinbutton']
@@ -64,10 +67,18 @@ PLAN_SCHEMA['properties']['coverage'] = {'type': 'array', 'maxItems': 64, 'items
         'case_ids': {'type': 'array', 'maxItems': 12, 'items': {'type': 'string', 'maxLength': 60}},
         'not_covered_reason': {'type': 'string', 'maxLength': 1200}}}}
 
+# Preserve both published schemas byte-for-byte; only new plans gain capabilities.
+VERSION_TWO_PLAN_SCHEMA = copy.deepcopy(PLAN_SCHEMA)
+ACTIONS = ACTIONS + CLOCK_ACTIONS
+PLAN_SCHEMA['properties']['schema_version']['const'] = 3
+PLAN_SCHEMA['properties']['cases']['items']['properties']['steps']['items']['properties']['action']['enum'] += CLOCK_ACTIONS
+PLAN_SCHEMA['properties']['cases']['items']['properties']['steps']['items']['properties']['count']['anyOf'][1]['maximum'] = MAX_CASE_CLOCK_MS
+
 EFFECTS = [
     'Copy bounded candidate source and, when needed, reviewed starter recipes and verified dependencies into disposable runtimes; never copy original user data, credentials, agent configuration or other Git state.',
     'Build only copied JavaScript sources when required, then run the copied app on owned loopback ports and Chromium in separate protected local-only sandboxes. No dependency downloads occur during verification.',
     'Perform only the reviewed semantic browser actions and assertions at desktop and narrow widths.',
+    'When explicitly reviewed, control bounded virtual browser time and replace clipboard text APIs with per-case memory or deterministic denial; never access the OS clipboard or grant clipboard permissions.',
     'Restart only owned children or make only copied .local test storage read-only when explicitly listed in the plan.',
     'Record immutable screenshots and machine observations, reap owned children, and leave the original source/data unchanged.']
 
@@ -77,7 +88,7 @@ def validate_plan(plan, *, generating=False, criteria=None):
         total = sum(len(case.get('steps', [])) for case in plan['cases'] if isinstance(case, dict) and isinstance(case.get('steps'), list))
         if total > MAX_ACTIONS:
             raise WorkError(f'Browser plan has {total} steps; limit is {MAX_ACTIONS}. No steps were dropped. Prepare a smaller plan explicitly.')
-    schema = PLAN_SCHEMA if generating or not isinstance(plan, dict) or plan.get('schema_version') != 1 else LEGACY_PLAN_SCHEMA
+    schema = PLAN_SCHEMA if generating else {1: LEGACY_PLAN_SCHEMA, 2: VERSION_TWO_PLAN_SCHEMA}.get(plan.get('schema_version') if isinstance(plan, dict) else None, PLAN_SCHEMA)
     try:
         jsonschema.Draft202012Validator(schema).validate(plan)
     except (jsonschema.ValidationError, TypeError) as error:
@@ -89,7 +100,7 @@ def validate_plan(plan, *, generating=False, criteria=None):
     cases = plan['cases']
     if len({case['id'] for case in cases}) != len(cases):
         raise WorkError('Browser check IDs must be unique.')
-    if plan['schema_version'] == 2:
+    if plan['schema_version'] >= 2:
         coverage = plan['coverage']
         names = [item['criterion'] for item in coverage]
         if len(set(names)) != len(names) or (criteria is not None and sorted(names) != sorted(criteria)):
@@ -100,11 +111,13 @@ def validate_plan(plan, *, generating=False, criteria=None):
                     or (bool(item['case_ids']) == bool(item['not_covered_reason'].strip()))):
                 raise WorkError('Each criterion needs known browser case IDs or an explicit not-covered reason, never both.')
     restarts = 0
+    total_clock_ms = 0
     for case in cases:
         if not case['title'].strip():
             raise WorkError('Browser check titles cannot be blank.')
         if not any(step['action'].startswith('assert_') for step in case['steps']):
             raise WorkError('Each browser check must include an observable assertion.')
+        clock_installed, clipboard_configured, setup_open, case_clock_ms = False, False, True, 0
         for step in case['steps']:
             action, target = step['action'], step['target']
             for value in (case['title'], step['value'], step['path'], target['name'] if target else None):
@@ -116,6 +129,30 @@ def validate_plan(plan, *, generating=False, criteria=None):
             if target and ((target['by'] == 'role') != bool(target['role']) or
                            (target['by'] != 'role' and not target['name'])):
                 raise WorkError('Browser targets require a role or a nonempty label/text name.')
+            if action in {'clock_install', 'clipboard_mode'}:
+                if not setup_open:
+                    raise WorkError('Clock and clipboard setup must precede all browser interactions.')
+                if action == 'clock_install':
+                    if clock_installed:
+                        raise WorkError('A browser case may install its clock only once.')
+                    clock_installed = True
+                else:
+                    if clipboard_configured:
+                        raise WorkError('A browser case may configure its clipboard only once.')
+                    clipboard_configured = True
+            else:
+                setup_open = False
+            if action == 'clock_advance':
+                if not clock_installed or type(step['count']) is not int or not 1 <= step['count'] <= MAX_CASE_CLOCK_MS:
+                    raise WorkError('Clock advancement needs an installed clock and 1..600000 integer milliseconds.')
+                case_clock_ms += step['count']
+                total_clock_ms += step['count']
+                if case_clock_ms > MAX_CASE_CLOCK_MS or total_clock_ms > MAX_PLAN_CLOCK_MS:
+                    raise WorkError('Virtual time exceeds the 600000ms case or 3600000ms plan bound.')
+            if action == 'assert_clipboard' and not clipboard_configured:
+                raise WorkError('Clipboard assertions require an explicitly configured isolated clipboard.')
+            if action == 'clipboard_mode' and step['value'] not in {'available', 'unavailable', 'denied'}:
+                raise WorkError('Clipboard mode must be available, unavailable or denied.')
             if action == 'visit':
                 path = step['path']
                 if (not path or not path.startswith('/') or path.startswith('//') or '\\' in path
@@ -123,7 +160,7 @@ def validate_plan(plan, *, generating=False, criteria=None):
                     raise WorkError('Browser visits must use a local relative path without traversal or fragments.')
             elif step['path'] is not None:
                 raise WorkError('Only a visit may contain a browser path.')
-            if action in {'fill', 'assert_text', 'assert_contains', 'assert_value', 'press', 'storage_readonly'}:
+            if action in {'fill', 'assert_text', 'assert_contains', 'assert_value', 'press', 'storage_readonly', 'clipboard_mode', 'assert_clipboard'}:
                 if step['value'] is None:
                     raise WorkError('Browser action requires an explicit value.')
             elif step['value'] is not None:
@@ -134,8 +171,10 @@ def validate_plan(plan, *, generating=False, criteria=None):
                 raise WorkError('Copied local storage can only be toggled on or off.')
             if action == 'assert_contains' and not step['value']:
                 raise WorkError('A containment assertion needs nonempty expected text.')
-            if (action == 'assert_count') != (step['count'] is not None):
-                raise WorkError('Only a count assertion may specify an expected count.')
+            if (action in {'assert_count', 'clock_advance'}) != (step['count'] is not None):
+                raise WorkError('Only assert_count or clock_advance may specify count.')
+            if action == 'assert_count' and step['count'] > 1000:
+                raise WorkError('A DOM count assertion is bounded to 1000 elements.')
             restarts += action == 'restart'
     if restarts > 6:
         raise WorkError('A browser plan may restart its owned app at most six times.')
@@ -367,7 +406,7 @@ class BrowserVerification:
             attempt = {'number': number, 'role': 'product_lead', 'purpose': 'browser_plan', 'directory': relative,
                        'started_at': now(), 'source_before': state['expected_fingerprint']}
             prompt = ('Prepare browser evidence for the approved local web app. The trusted runtime handles the selected starter and verifies at desktop1440px and narrow320px. Use only a bounded DECLARATIVE plan; '
-                      'HARD LIMIT: schema_version 2; 12 cases maximum, 8 steps per case maximum, 96 total steps maximum. '
+                      'HARD LIMIT: schema_version 3; 12 cases maximum, 8 steps per case maximum, 96 total steps maximum. '
                       'Coverage must list each exact approved criterion once: known case_ids, or an explicit not_covered_reason. Unknown/manual evidence is never a pass. '
                       'never edit files, run commands, call tools, request secrets or invent passing observations. '
                       'All cases execute sequentially against a fresh copied app per desktop/narrow viewport. '
@@ -376,6 +415,11 @@ class BrowserVerification:
                       'Other element actions still require semantic targets; press may use null for page keyboard. '
                       'For role targets an empty name selects all elements of that role. Inactive step fields are null. '
                       'Only visit uses path; fill/press/assert_text/assert_contains/assert_value use value; assert_count uses count. '
+                  'Optional clock_install and clipboard_mode are setup steps before all interactions. clock_install pauses browser time at a fixed epoch before navigation. '
+                  'clock_advance uses count milliseconds (1..600000), requires clock_install, at most 600000ms per case and 3600000ms total; it fast-forwards timers, never waits real minutes. '
+                  'clipboard_mode value available/unavailable/denied installs an isolated in-memory navigator.clipboard.writeText/readText; no OS clipboard or permissions are used. '
+                  'assert_clipboard uses value for exact memory text after reviewed UI actions; unavailable removes the API; denied rejects text operations with NotAllowedError. Test each feedback path with semantic assertions. '
+                  'These capabilities cover browser DOM timers and clipboard text only, not server time, native clipboard, browser permission UX, OS lock, encryption, or security guarantees. '
                       'press may target null for page keyboard. restart stops the owned app and opens the same page path on a new port. '
                       'storage_readonly value on/off affects only copied .local and is restored after the case. '
                       'Cover the approved browser criteria with meaningful observable assertions and reproducible test input. '

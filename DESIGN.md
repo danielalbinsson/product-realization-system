@@ -49,3 +49,7 @@ Extend the same Review desk identity with a readable dependency section in the t
 ## Runtime and evidence attention
 
 Use the existing ruled attention section for a runtime failure or current-candidate evidence gap. State the actual diagnostic, recovery and model effect of Retry readiness check. Keep the saved provider/harness/model route under History. Browser review lists exact criterion coverage and explicit omissions before execution; a passed subset never implies complete verification. Suppress stale Continue QA controls when evidence cannot answer the blocker. Keep these operational states static and readable at narrow widths.
+
+## Exhausted outcomes
+
+Keep Closed without acceptance distinct from Completed. Explain the actual capacity ceiling, preserve the saved candidate, then offer a separate editable follow-up draft with its historical reference. Closure and draft-save each require explicit attribution/confirmation; neither starts work. Keep fields/focus stable across polls. Browser review identifies virtual-time bounds and simulated clipboard effects before execution.

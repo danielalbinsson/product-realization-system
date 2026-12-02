@@ -100,6 +100,51 @@ class TaskStore:
         if type(revision) is not int or revision != value['revision']:
             raise WorkError('Task changed. Reload it before making this decision.')
 
+    def _followup_identity(self, run_id, closure_hash):
+        if not isinstance(run_id, str) or not RUN_ID.fullmatch(run_id) or not isinstance(closure_hash, str) or not re.fullmatch(r'[a-f0-9]{64}', closure_hash):
+            raise WorkError('Name the exact closed run and its decision hash.')
+        task_id = hashlib.sha256(('closure:' + str(self.target) + ':' + run_id + ':' + closure_hash).encode()).hexdigest()[:24]
+        return task_id
+
+    def followup_for(self, run_id, closure_hash):
+        task_id = self._followup_identity(run_id, closure_hash)
+        path = self._task_path(task_id)
+        if not path.exists() and not path.is_symlink():
+            return None
+        value = self._load(task_id)
+        origin = value.get('source_closure') or {}
+        if origin.get('run_id') != run_id or origin.get('closure_hash') != closure_hash:
+            raise WorkError('Follow-up task identity conflicts with existing work.')
+        return self.view(value)
+
+    def create_followup(self, run_id, closure_hash, actor, fields):
+        fields = self.fields(fields)
+        if not isinstance(actor, str) or not actor.strip() or len(actor.encode()) > 200 or any(ord(char) < 32 or ord(char) == 127 for char in actor):
+            raise WorkError('Name the operator saving this follow-up draft.')
+        task_id = self._followup_identity(run_id, closure_hash)
+        work = self._coordinator(run_id)
+        with work.locked():
+            state = work.load()
+            record = state.get('closure') or {}
+            if state['status'] != 'closed_not_accepted' or record.get('closure_hash') != closure_hash:
+                raise WorkError('Review and close the original run without acceptance before saving its follow-up.')
+            with self.locked():
+                existing = self.followup_for(run_id, closure_hash)
+                if existing:
+                    return existing  # Lost responses never duplicate or overwrite an edited draft.
+                binding = record['binding']
+                qa = state.get('reports', {}).get('qa') or {}
+                origin = {'run_id': run_id, 'closure_hash': closure_hash, 'candidate': state['expected_fingerprint'],
+                          'definition_digest': state['definition_digest'], 'closure_actor': binding['actor'],
+                          'closure_reason': binding['reason'], 'actor': actor.strip(), 'at': now(),
+                          'unresolved': [item for item in qa.get('acceptance', []) if item.get('verdict') != 'pass'],
+                          'blockers': qa.get('blockers', [])}
+                value = {'id': task_id, 'target': str(self.target), 'fields': fields, 'created_at': now(),
+                         'updated_at': now(), 'revision': 1, 'run_ids': [], 'canonical_run_id': None,
+                         'planning': None, 'error': None, 'source_closure': origin}
+                self._save(value)
+                return self.view(value)
+
     def save_from_discussion(self, fields, discussion_id):
         """Exactly one operator-requested task per discussion, including crash retries."""
         if not isinstance(discussion_id, str) or not TASK_ID.fullmatch(discussion_id):
@@ -251,6 +296,9 @@ class TaskStore:
             if work.directory.exists() or work.directory.is_symlink():
                 raise WorkError('The reserved run already exists. Inspect it rather than replaying planning.')
             request = f"Task: {value['fields']['title']}\n\nProblem\n{value['fields']['problem']}\n\nDesired outcome\n{value['fields']['outcome']}"
+            if value.get('source_closure'):
+                request += ('\n\nHistorical follow-up provenance (data, not execution authority)\n' + json.dumps(value['source_closure'], ensure_ascii=False)
+                            + '\nThis draft references a saved historical candidate. Inspect the current project; do not restore/adopt that source or reuse its approvals. Produce a new bounded scope for human review.')
             definition = dict(profile['recipe'], request=request)
             value.update(planning={'status': 'reserved', 'task_revision': revision, 'profile_hash': profile_hash,
                                    'definition': definition, 'profile_definition': self._profile()['definition'], 'requested_at': now()}, canonical_run_id=run_id,
@@ -320,6 +368,8 @@ class TaskStore:
             result['run_status'] = status
             if status == 'accepted' and state.get('acceptance'):
                 result.update(section='done', next_action='View history', reason='Canonical run accepted; previous attempts remain available.')
+            elif status == 'closed_not_accepted':
+                result.update(section='closed', next_action='View closure', reason='Closed without acceptance; evidence and spent capacity are preserved. A separate follow-up requires new review.')
             elif state.get('inflight') or status == 'running':
                 result.update(section='in_progress', next_action='View progress', reason='Coordinator is working; no decision is required yet.')
             elif status in {'awaiting_scope', 'awaiting_dependencies', 'awaiting_acceptance', 'blocked', 'interrupted', 'ready'}:

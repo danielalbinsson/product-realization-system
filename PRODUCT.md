@@ -54,3 +54,5 @@ Supported JavaScript projects can add explicitly declared new packages through a
 Keyboard-operable controls, visible focus, readable status text, narrow-window support and reduced-motion behavior. Status must not rely on color alone.
 
 New runs preserve the selected AI execution route. Model-free runtime readiness precedes paid role reservation; only positive nondispatch evidence restores call allowance. Criterion coverage and actual observed evidence drive QA continuation, with unsupported checks remaining explicit gaps.
+
+Browser evidence may use bounded virtual time and explicitly simulated case-owned clipboard APIs. A stopped exhausted run can close without acceptance, preserving evidence/capacity. Linked follow-up creation saves a separate draft and grants no source, scope or execution authority.

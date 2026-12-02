@@ -13,7 +13,7 @@ def register_work_parser(subparsers, handler):
     parser = subparsers.add_parser("work", help="real local lead/engineer/QA coordination with saved human gates")
     actions = parser.add_subparsers(dest="work_action", required=True)
     for action in ("start", "status", "resume", "approve", "accept", "recover", "extend", "approve-extension",
-                   "verify-register", "verify", "verification-status", "verification-step", "verification-recover", "continue-verified", "handoff-status", "review-commit", "create-commit", "dependencies-status", "dependencies-prepare", "dependencies-install", "dependencies-record", "dependencies-recover"):
+                   "verify-register", "verify", "verification-status", "verification-step", "verification-recover", "continue-verified", "handoff-status", "review-commit", "create-commit", "dependencies-status", "dependencies-prepare", "dependencies-install", "dependencies-record", "dependencies-recover", "close-unaccepted", "create-follow-up"):
         help_text = {"extend": "prepare a limit-only continuation review; executes nothing",
                      "approve-extension": "approve an exact extension; use resume to execute"}.get(action)
         command = actions.add_parser(action, help=help_text)
@@ -21,6 +21,14 @@ def register_work_parser(subparsers, handler):
         command.add_argument("--id", required=True, help="stable work ID")
         command.add_argument('--execution-config', type=Path, help='operator-selected AI settings JSON; default: existing Codex login')
         command.set_defaults(func=handler)
+        if action == 'close-unaccepted':
+            command.add_argument('--candidate', required=True)
+            command.add_argument('--actor', required=True)
+            command.add_argument('--reason', required=True)
+        elif action == 'create-follow-up':
+            command.add_argument('--closure-hash', required=True)
+            command.add_argument('--actor', required=True)
+            command.add_argument('--fields-file', type=Path, required=True)
         if action == 'dependencies-prepare':
             command.add_argument('--requests-file', type=Path, required=True)
         elif action in {'dependencies-install', 'dependencies-recover'}:
@@ -87,6 +95,17 @@ def handle_work(args, executor: ExecutionPort | None) -> int:
     try:
         coordinator = Coordinator(Path(args.target), args.id, executor)
         action = args.work_action
+        if action == 'close-unaccepted':
+            state = coordinator.close_not_accepted(args.candidate, args.actor, args.reason)
+            print(json.dumps({'status': state['status'], 'closure': state['closure']}, indent=2, ensure_ascii=False))
+            return 0
+        if action == 'create-follow-up':
+            from delivery.project_tasks import TaskStore
+            from delivery.project_setup import _read
+            fields = json.loads(_read(args.fields_file, 16000).decode('utf-8'))
+            task = TaskStore(coordinator.target).create_followup(args.id, args.closure_hash, args.actor, fields)
+            print(json.dumps({'task': task, 'note': 'Draft saved only. Check-profile adoption, planning and scope approval remain separate.'}, indent=2, ensure_ascii=False))
+            return 0
         if action.startswith('dependencies-'):
             from delivery.dependency_updates import DependencyUpdates
             from delivery.project_setup import _read
@@ -187,6 +206,10 @@ def handle_work(args, executor: ExecutionPort | None) -> int:
         elif state["status"] == "awaiting_acceptance":
             print(f"candidate: {state['expected_fingerprint']}")
             print(f"Read {coordinator.directory / 'handoff.md'}; no merge or deployment performed.")
+        elif state['status'] == 'closed_not_accepted':
+            print('Closed without acceptance. Original candidate, evidence and spent capacity are preserved.')
+            print('closure hash: ' + state['closure']['closure_hash'])
+            print('Next: delivery work create-follow-up --target <same target> --id <same id> --closure-hash <hash above> --actor <human> --fields-file <JSON task fields>')
         elif state["status"] == "accepted":
             print("Human handoff acceptance recorded. No merge, deployment or source-service change performed.")
         if state["status"] == "accepted":

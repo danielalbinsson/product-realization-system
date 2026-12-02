@@ -87,7 +87,7 @@ function statusLabel(run) {
   if (run.actions?.includes("approve-extension")) return "Review extension";
   if (run.status === "blocked" && run.blocked_kind === "limit") return "At limit";
   if (run.status === "blocked" && run.blocked_kind === "prerequisite") return "Needs prerequisite";
-  return { awaiting_dependencies: "Review dependencies", awaiting_scope: "Review scope", awaiting_acceptance: "Review candidate", ready: "Ready to resume", running: "In progress", interrupted: "Interrupted", blocked: "Blocked", accepted: "Accepted", unavailable: "Unavailable" }[run.status] || run.status;
+  return { closed_not_accepted: "Closed without acceptance", awaiting_dependencies: "Review dependencies", awaiting_scope: "Review scope", awaiting_acceptance: "Review candidate", ready: "Ready to resume", running: "In progress", interrupted: "Interrupted", blocked: "Blocked", accepted: "Accepted", unavailable: "Unavailable" }[run.status] || run.status;
 }
 function statusTone(run) {
   if (["unavailable", "interrupted"].includes(run.status)) return "error";
@@ -114,7 +114,7 @@ function projectNav() {
 }
 function boardGroups() {
   if (state.overview?.groups) return state.overview.groups;
-  const labels = { needs_decision: "Needs you", in_progress: "Working now", up_next: "Up next", done: "Completed" };
+  const labels = { needs_decision: "Needs you", in_progress: "Working now", up_next: "Up next", done: "Completed", closed: "Closed without acceptance" };
   return Object.entries(labels).map(([id, label]) => ({ id, label, items: state.tasks.filter((task) => task.section === id).map((task) => ({ kind: "task", id: task.id, title: task.fields.title, summary: task.presentation?.summary || task.reason, next_action: task.next_action, ...task.presentation })) }));
 }
 function openBoardItem(item) {
@@ -258,6 +258,7 @@ function followTaskGuidance() {
   else if (target === "verification") revealSection(refs.verificationPanel);
   else if (target === "host") revealSection(refs.hostCheck.panel);
   else if (target === "browser") revealSection(refs.browserCheck.panel);
+  else if (target === "closure") revealSection(refs.closure?.panel);
   else if (target === "dependencies") revealSection(refs.dependencies?.panel);
   else if (target === "handoff") revealSection(refs.acceptedHandoff?.panel);
   else if (target === "review") revealSection(run.status === "awaiting_scope" ? refs.scope : run.extension ? refs.extension : refs.form);
@@ -318,12 +319,13 @@ function buildDetail() {
   const checks = section("Frozen checks"); const policy = node("p", "meta-line"); const commandList = node("ul", "check-list"); checks.append(policy, commandList);
   const candidate = section("Source candidate"); const candidateText = node("code", "identifier"); candidate.append(candidateText);
   history.append(route, budgets, checks, candidate);
+  const closure = typeof buildRunClosure === "function" ? buildRunClosure() : { panel: node("div") };
   const dependencies = typeof buildDependencyReview === "function" ? buildDependencyReview() : { panel: node("div") };
   const acceptedHandoff = typeof buildAcceptedHandoff === "function" ? buildAcceptedHandoff() : { panel: node("div") };
-  const review = node("div", "run-review"); review.append(reliability, browserCheck.panel, hostCheck.panel, dependencies.panel, reason, problem, outcome, scope, criteria, extension, form, plan, history); overview.append(acceptedHandoff.panel, review);
+  const review = node("div", "run-review"); review.append(closure.panel, reliability, browserCheck.panel, hostCheck.panel, dependencies.panel, reason, problem, outcome, scope, criteria, extension, form, plan, history); overview.append(acceptedHandoff.panel, review);
   const activity = buildActivity(); activityPanel.append(activityBrowserCheck.panel, activityCheck.panel, activity.panel);
   detail.replaceChildren(top, title, historyNotice, guidance.panel, summary, tabs.nav, overview, activityPanel, verificationPanel);
-  state.refs = { reliability, reliabilityMessage, reliabilityList, routeText, dependencies, acceptedHandoff, status, title, summary, reason, historyNotice, activity, hostCheck, activityCheck, browserCheck, activityBrowserCheck, review, tabs, guidance, problem, problemText, outcome, outcomeText, scope, budgetCells, scopeText, criteria, criteriaList, policy, commandList, candidateText, extension, extensionText, plan, planText, form, history, historyContent, verificationPanel };
+  state.refs = { closure, reliability, reliabilityMessage, reliabilityList, routeText, dependencies, acceptedHandoff, status, title, summary, reason, historyNotice, activity, hostCheck, activityCheck, browserCheck, activityBrowserCheck, review, tabs, guidance, problem, problemText, outcome, outcomeText, scope, budgetCells, scopeText, criteria, criteriaList, policy, commandList, candidateText, extension, extensionText, plan, planText, form, history, historyContent, verificationPanel };
 }
 
 function rememberFields() {
@@ -351,6 +353,7 @@ function renderForm(run) {
   if (key === state.formKey) { updateButtons(); return; }
   rememberFields(); state.formKey = key;
   const container = state.refs.form;
+  if (run.run_closure?.record || run.run_closure?.limits.absolute_ceiling) { container.replaceChildren(); return; }
   if (run.status === "awaiting_dependencies" || (run.dependency_update?.can_resume && action === "resume")) { container.replaceChildren(); return; }
   if ((run.verification_task?.configured || run.browser_verification?.available) && run.status === "blocked" && run.blocked_kind === "prerequisite") {
     container.replaceChildren(); return;
@@ -400,6 +403,7 @@ function renderDetail(run) {
   if (!state.refs) buildDetail();
   state.detail = run;
   const refs = state.refs;
+  if (typeof renderRunClosure === "function") renderRunClosure(refs.closure, run);
   const readiness = run.execution_readiness; const gap = run.qa_evidence_gate;
   refs.reliability.hidden = !gap && !(readiness && !readiness.ready);
   setText(refs.reliabilityMessage, gap?.message || [readiness?.message, readiness?.remediation].filter(Boolean).join(" "));
@@ -493,6 +497,11 @@ function renderJob() {
     setNotice("job-notice", job.error || (job.status === "running" ? `${labels[job.action]}…` : "The handoff step finished. Review its result in the accepted version panel."), job.error ? "error" : "");
     if (state.refs?.dependencies && typeof updateDependencyButtons === "function") updateDependencyButtons(state.refs.dependencies);
     if (state.refs?.acceptedHandoff && typeof updateAcceptedButtons === "function") updateAcceptedButtons(state.refs.acceptedHandoff);
+    return;
+  }
+  if (["close-unaccepted", "create-follow-up"].includes(job.action)) {
+    setNotice("job-notice", job.error || (job.status === "running" ? (job.action === "close-unaccepted" ? "Recording closure without acceptance…" : "Saving the separate follow-up draft…") : "Decision saved. Review the closure and follow-up section."), job.error ? "error" : "");
+    if (state.refs?.closure && typeof updateClosureButtons === "function") updateClosureButtons(state.refs.closure);
     return;
   }
   const setup = Boolean(job.intake_id);
@@ -885,6 +894,11 @@ function renderTask(task) {
   const dirty = memory && ["title", "problem", "outcome", "priority"].some((key) => memory[key] !== task.fields[key]);
   const saveNote = node("p", "save-note", dirty ? "Unsaved changes. Save before planning." : task.id ? "Saved task. Planning is a separate step." : "This idea stays in your backlog until you plan it.");
   form.append(actions, saveNote); form.addEventListener("submit", (event) => { event.preventDefault(); saveTask(task); });
+  if (task.source_closure) {
+    const origin = task.source_closure; const reference = section("Follow-up reference");
+    reference.append(node("p", "body-text", `This draft follows run ${origin.run_id}, closed without acceptance. It references the historical candidate; it copies no source or old approval.`), node("code", "identifier", origin.candidate), taskButton("Open original closure", () => selectRun(origin.run_id)));
+    panel.append(reference);
+  }
   panel.append(form); state.taskRefs = { signature, form, saveNote, task };
   if (task.id) {
     const guidance = buildGuidance(() => {
