@@ -2,8 +2,8 @@
 
 function browserPlanVisible(run) {
   const plan = run.browser_verification; const host = run.verification_task;
-  if (!plan?.available || run.status !== "blocked" || run.blocked_kind !== "prerequisite" || run.phase !== "qa") return false;
-  if (["running", "reserved", "passed", "continued"].includes(host?.status) && plan.status !== "stale") return false;
+  if (!plan?.available || run.status !== "blocked" || !["prerequisite", "execution_readiness"].includes(run.blocked_kind) || run.phase !== "qa") return false;
+  if (!run.qa_evidence_gate && ["running", "reserved", "passed", "continued"].includes(host?.status) && plan.status !== "stale") return false;
   if (host?.can_run && plan.status === "missing") return false;
   return true;
 }
@@ -12,13 +12,14 @@ function buildBrowserVerification() {
   const status = node("p", "task-current"); status.setAttribute("role", "status");
   const help = node("p", "body-text"); const error = node("p", "form-error"); error.setAttribute("role", "alert"); error.hidden = true;
   const effects = node("details", "browser-effects"); effects.append(node("summary", "", "What this browser check will do")); const effectList = node("ul", "check-list"); effects.append(effectList);
+  const coverage = node("div", "browser-coverage");
   const cases = node("ol", "browser-cases");
   const identity = node("code", "identifier");
   const actorLabel = node("label", "field", "Your name for this browser-check review"); const actor = node("input"); actor.type = "text"; actor.maxLength = 200; actor.autocomplete = "off"; actorLabel.append(actor);
   const controls = node("div", "browser-controls");
-  const refs = { panel, status, help, error, effects, effectList, cases, identity, actorLabel, actor, controls, run: null };
+  const refs = { panel, status, help, error, effects, effectList, cases, identity, actorLabel, actor, controls, coverage, run: null };
   actor.addEventListener("input", () => { if (refs.run) state.verificationActors.set(`${state.project}/${refs.run.id}`, actor.value); });
-  panel.append(status, help, error, effects, cases, identity, actorLabel, controls); return refs;
+  panel.append(status, help, error, coverage, effects, cases, identity, actorLabel, controls); return refs;
 }
 function browserStepText(step) {
   const target = step.target ? `${step.target.by}${step.target.role ? ` ${step.target.role}` : ""}: ${step.target.name}` : "";
@@ -39,8 +40,13 @@ function renderBrowserVerification(refs, run) {
   const key = `${state.project}/${run.id}`;
   const localError = state.verificationErrors.get(key);
   setText(refs.error, localError || plan.error || ""); refs.error.hidden = !refs.error.textContent;
-  const signature = JSON.stringify([plan.plan_hash, plan.cases, plan.effects]);
+  const signature = JSON.stringify([plan.plan_hash, plan.cases, plan.effects, plan.coverage]);
   if (refs.cases.dataset.signature !== signature) {
+    refs.coverage.replaceChildren(node("h4", "", "What this plan covers"));
+    const list = node("ul", "check-list");
+    if (!plan.coverage) list.append(node("li", "body-text", "Legacy plan: criterion coverage is unknown. A passing run proves only its listed steps."));
+    else for (const item of plan.coverage) list.append(node("li", "body-text", `${item.criterion} — ${item.case_ids.length ? `Planned cases: ${item.case_ids.join(", ")}` : `Not covered: ${item.not_covered_reason}`}`));
+    refs.coverage.append(list);
     refs.cases.replaceChildren();
     for (const item of plan.cases || []) {
       const li = node("li"); const details = node("details"); details.append(node("summary", "", item.title));

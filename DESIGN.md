@@ -45,3 +45,7 @@ Keep the accepted-version panel ahead of long historical scope text. Use ruled s
 ## Dependency review
 
 Extend the same Review desk identity with a readable dependency section in the task workspace. Lead with the package purpose and who acts next. Separate public-registry graph preparation from feature-scope approval, exact install approval and resuming engineering; each action states its network, project-file or model effect. Direct additions are immediately legible, with full graph/integrity details and immutable identities under stable disclosure. Show the original suggestion separately from an operator-selected exact version. Receipt, refusal and interrupted-recovery states use observed text, not estimated percentages. Preserve package/version/reviewer inputs, focus, disclosure and scroll across polling. Unsupported profiles and existing-package upgrades/removals explain the boundary rather than exposing an arbitrary install form.
+
+## Runtime and evidence attention
+
+Use the existing ruled attention section for a runtime failure or current-candidate evidence gap. State the actual diagnostic, recovery and model effect of Retry readiness check. Keep the saved provider/harness/model route under History. Browser review lists exact criterion coverage and explicit omissions before execution; a passed subset never implies complete verification. Suppress stale Continue QA controls when evidence cannot answer the blocker. Keep these operational states static and readable at narrow widths.

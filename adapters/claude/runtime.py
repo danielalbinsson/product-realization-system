@@ -14,6 +14,7 @@ import math
 import os
 from pathlib import Path
 import pwd
+import re
 import select
 import secrets
 import shutil
@@ -467,6 +468,14 @@ print(json.dumps(ok))
                                      'Use a supported macOS version. This attempt cannot run outside verified confinement.')
 
 
+def _probe_failed(result, fallback_code, fallback_message, fallback_remediation):
+    from delivery.execution.failures import runtime_failure
+    diagnostic = runtime_failure(result.stderr)
+    if diagnostic['code'] == 'runtime_cli_failed':
+        raise RuntimeBlocked(fallback_code, fallback_message, fallback_remediation)
+    raise RuntimeBlocked(diagnostic['code'], diagnostic['message'], diagnostic['remediation'])
+
+
 def runtime_status(binary, settings, environment):
     """Model-free, sanitized diagnostics. All Claude probes are confined."""
     status = {'status': 'blocked', 'code': 'runtime_unverified', 'account_type': 'unknown',
@@ -480,18 +489,24 @@ def runtime_status(binary, settings, environment):
         with confined_session(settings, environment, readable=(Path(binary).resolve(),), lifetime=15) as session:
             status['account_type'] = session['account_type']
             verify_confinement(session)
+            version = run_confined(session, [binary, '--version'])
+            if version.returncode or len(version.stdout) > 16384 or not re.search(rb'\b\d+\.\d+\.\d+', version.stdout):
+                _probe_failed(version, 'confined_version_failed', 'Claude could not complete its model-free version command inside confinement.', 'Review the native CLI/runtime with your administrator. The factory will not retry outside the required boundary.')
             help_result = run_confined(session, [binary, '--help'])
             required = ('--output-format', '--json-schema', '--tools', '--disallowedTools',
                         '--strict-mcp-config', '--mcp-config', '--permission-mode',
                         '--setting-sources', '--settings', '--no-session-persistence', '--disable-slash-commands')
-            if help_result.returncode or len(help_result.stdout) > 131072 or any(flag.encode() not in help_result.stdout for flag in required):
+            if help_result.returncode:
+                _probe_failed(help_result, 'cli_unsupported', 'The installed Claude CLI could not report bounded execution capabilities.', 'Update native Claude Code to a supported version, then retry.')
+            if len(help_result.stdout) > 131072 or any(flag.encode() not in help_result.stdout for flag in required):
                 raise RuntimeBlocked('cli_unsupported', 'The installed Claude CLI lacks required bounded execution capabilities.',
                                      'Update native Claude Code to a supported version, then retry.')
             result = run_confined(session, [binary, 'auth', 'status', '--json'])
             status['confinement'] = 'verified'
-            if result.returncode or len(result.stdout) > 65536:
-                raise RuntimeBlocked('confined_auth_failed', 'Claude authentication could not complete inside the required boundary.',
-                                     'Review company policy and required paths/domains with your administrator. The factory will not retry outside confinement.')
+            if result.returncode:
+                _probe_failed(result, 'confined_auth_failed', 'Claude authentication could not complete inside the required boundary.', 'Review company policy and required paths/domains with your administrator. The factory will not retry outside confinement.')
+            if len(result.stdout) > 65536:
+                raise RuntimeBlocked('confined_auth_failed', 'Claude authentication returned oversized local diagnostics.', 'Review the native CLI/runtime with your administrator; no model was requested.')
             value = json.loads(result.stdout)
             if not isinstance(value, dict) or value.get('loggedIn') is not True:
                 raise RuntimeBlocked('confined_auth_missing', 'Claude did not report a usable login inside confinement.',

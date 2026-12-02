@@ -301,6 +301,9 @@ function buildDetail() {
   const criteria = section("Acceptance criteria"); const criteriaList = node("ol", "criteria"); criteria.append(criteriaList);
   const extension = section("Proposed limit extension"); const extensionText = node("pre"); extension.append(extensionText);
   const form = node("div", "action-panel");
+  const reliability = section("What needs attention"); reliability.hidden = true;
+  const reliabilityMessage = node("p", "body-text"); const reliabilityList = node("ul", "check-list"); reliability.append(reliabilityMessage, reliabilityList);
+  const route = section("Saved execution route"); const routeText = node("p", "body-text"); route.append(routeText);
   const hostCheck = buildHostVerification();
   const activityCheck = buildHostVerification();
   const browserCheck = typeof buildBrowserVerification === "function" ? buildBrowserVerification() : { panel: node("div") };
@@ -314,13 +317,13 @@ function buildDetail() {
   table.append(head, tbody); budgets.append(table);
   const checks = section("Frozen checks"); const policy = node("p", "meta-line"); const commandList = node("ul", "check-list"); checks.append(policy, commandList);
   const candidate = section("Source candidate"); const candidateText = node("code", "identifier"); candidate.append(candidateText);
-  history.append(budgets, checks, candidate);
+  history.append(route, budgets, checks, candidate);
   const dependencies = typeof buildDependencyReview === "function" ? buildDependencyReview() : { panel: node("div") };
   const acceptedHandoff = typeof buildAcceptedHandoff === "function" ? buildAcceptedHandoff() : { panel: node("div") };
-  const review = node("div", "run-review"); review.append(browserCheck.panel, hostCheck.panel, dependencies.panel, reason, problem, outcome, scope, criteria, extension, form, plan, history); overview.append(acceptedHandoff.panel, review);
+  const review = node("div", "run-review"); review.append(reliability, browserCheck.panel, hostCheck.panel, dependencies.panel, reason, problem, outcome, scope, criteria, extension, form, plan, history); overview.append(acceptedHandoff.panel, review);
   const activity = buildActivity(); activityPanel.append(activityBrowserCheck.panel, activityCheck.panel, activity.panel);
   detail.replaceChildren(top, title, historyNotice, guidance.panel, summary, tabs.nav, overview, activityPanel, verificationPanel);
-  state.refs = { dependencies, acceptedHandoff, status, title, summary, reason, historyNotice, activity, hostCheck, activityCheck, browserCheck, activityBrowserCheck, review, tabs, guidance, problem, problemText, outcome, outcomeText, scope, budgetCells, scopeText, criteria, criteriaList, policy, commandList, candidateText, extension, extensionText, plan, planText, form, history, historyContent, verificationPanel };
+  state.refs = { reliability, reliabilityMessage, reliabilityList, routeText, dependencies, acceptedHandoff, status, title, summary, reason, historyNotice, activity, hostCheck, activityCheck, browserCheck, activityBrowserCheck, review, tabs, guidance, problem, problemText, outcome, outcomeText, scope, budgetCells, scopeText, criteria, criteriaList, policy, commandList, candidateText, extension, extensionText, plan, planText, form, history, historyContent, verificationPanel };
 }
 
 function rememberFields() {
@@ -358,6 +361,7 @@ function renderForm(run) {
   }
   const labels = { approve: ["Review this scope", "Approve scope and run", "Approval starts the bounded engineer, check and QA workflow. Read the scope and frozen checks before proceeding."], accept: ["Accept this candidate", "Record acceptance", "Acceptance records your decision for this exact source candidate. It does not commit, merge or deploy."], resume: ["Continue saved work", "Resume work", "Resume uses the saved scope, check policy and cumulative approved limits."], extend: ["Request additional capacity", "Prepare extension for review", "Propose absolute cumulative totals, not extra counts. Hard ceilings remain 20 role calls and 5 fixes. Preparing a review starts no work."], "approve-extension": ["Review this extension", "Approve extension", "Approval records additional capacity for the exact proposal below. Resume is a separate step and does not happen automatically."] };
   if (action === "approve" && run.dependency_update) labels.approve = ["Review this scope", "Approve scope", "Scope approval pauses before engineering. Dependency installation needs its own exact review and approval above."];
+  if (action === "resume" && run.blocked_kind === "execution_readiness") labels.resume = ["Retry the selected runtime", "Retry readiness check", "Recheck the saved execution route and runtime before reserving a role call. Work continues only if the check passes."];
   const [heading, buttonText, help] = labels[action];
   const form = node("form"); form.append(node("h3", "", heading), node("p", "action-help", help));
   const identity = action === "approve" ? run.scope.scope_hash : action === "accept" ? run.candidate : action === "approve-extension" ? run.extension.extension_hash : null;
@@ -396,6 +400,14 @@ function renderDetail(run) {
   if (!state.refs) buildDetail();
   state.detail = run;
   const refs = state.refs;
+  const readiness = run.execution_readiness; const gap = run.qa_evidence_gate;
+  refs.reliability.hidden = !gap && !(readiness && !readiness.ready);
+  setText(refs.reliabilityMessage, gap?.message || [readiness?.message, readiness?.remediation].filter(Boolean).join(" "));
+  const missing = (gap?.coverage || []).filter((item) => item.status !== "declared");
+  const gapKey = JSON.stringify(missing);
+  if (refs.reliabilityList.dataset.signature !== gapKey) { refs.reliabilityList.dataset.signature = gapKey; refs.reliabilityList.replaceChildren(...missing.map((item) => node("li", "body-text", `${item.criterion}: ${item.reason || "No observed browser case covers this criterion."}`))); }
+  const route = run.execution_profile;
+  setText(refs.routeText, route ? `Provider: ${route.provider}. Harness: ${route.harness}. Model: ${route.model || "CLI default"}. Check runner: ${route.check_runner}. This route is fixed for this run.` : "Legacy run: no stored execution profile. Choose the intended route explicitly; the original scope remains unchanged.");
   if (typeof renderDependencyReview === "function") renderDependencyReview(refs.dependencies, run);
   if (typeof renderAcceptedHandoff === "function") renderAcceptedHandoff(refs.acceptedHandoff, run);
   renderHostVerification(refs.hostCheck, run);

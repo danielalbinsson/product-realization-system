@@ -23,7 +23,7 @@ import subprocess
 import jsonschema
 
 from adapters.codex.executor import CodexExecutor, _POLICY, _private_write, _process_record, _stop
-from delivery.execution.port import ExecutionRequest, ExecutionResult
+from delivery.execution.port import ExecutionRequest, ExecutionResult, ExecutionNotStarted
 from delivery.execution.settings import ExecutionSettings, SettingsError
 from delivery.work import source_fingerprint
 from adapters.claude.runtime import RuntimeBlocked, confined_session, runtime_status as _runtime_status, verify_confinement
@@ -365,6 +365,19 @@ class ClaudeExecutor:
             raise SettingsError('The Claude adapter requires a validated Claude profile.')
         self.check_executor = check_executor if check_executor is not None else CodexExecutor()
 
+    def execution_binding(self):
+        return self.settings.binding_view()
+
+    def preflight(self, *, checks_only=False):
+        hook = getattr(self.check_executor, 'preflight', None)
+        checks = hook(checks_only=True) if hook else {'ready': callable(getattr(self.check_executor, 'check_command', None)),
+            'code': 'custom_check_runtime', 'message': 'Custom check runtime must uphold its declared boundary.', 'remediation': '', 'model_verified': False}
+        if not checks.get('ready') or checks_only:
+            return checks
+        runtime = runtime_status(self.binary, self.settings)
+        return {'ready': runtime['status'] == 'ready', 'code': runtime['code'], 'message': runtime['message'],
+                'remediation': runtime['remediation'], 'model_verified': False}
+
     def check_command(self, argv, target, started_marker, *, network_mode='none'):
         return self.check_executor.check_command(argv, target, started_marker, network_mode=network_mode)
 
@@ -432,6 +445,7 @@ class ClaudeExecutor:
         _private_write(output / 'command.json', json.dumps(command))
         raw_path = output / 'raw-result.json'
         timed_out = False
+        process = None
         try:
             git_metadata = Path(_git(target, 'rev-parse', '--path-format=absolute', '--git-dir').stdout.decode().strip())
             with confined_session(self.settings, environment, readable=(Path(resolved_binary),),
@@ -460,13 +474,21 @@ class ClaudeExecutor:
                         process.stdin.close()
                 returncode = process.returncode
         except RuntimeBlocked as error:
+            if process is None:
+                raise ExecutionNotStarted(str(error), code=error.code, remediation=error.remediation) from None
             return result('blocked', str(error) + ' ' + error.remediation)
         except OSError:
-            return result('blocked', 'Claude CLI could not be launched; check its installation and login.')
+            if process is None:
+                raise ExecutionNotStarted('Claude CLI could not be launched; no model process was started.', code='cli_launch_failed', remediation='Check the selected native CLI installation and run delivery doctor.') from None
+            return result('blocked', 'Claude runtime bookkeeping failed after process startup; inspect private attempt evidence.')
         if timed_out:
             return result('timed_out', 'Execution exceeded the configured timeout; its process group was stopped.')
         if returncode != 0:
-            return result('blocked', 'Claude could not complete inside confinement. Review private attempt logs and company policy requirements with your administrator; no unrestricted retry is allowed.')
+            from delivery.execution.failures import runtime_failure
+            try:
+                with stderr_path.open('rb') as stream: diagnostic = runtime_failure(stream.read(65536), model_started=True)
+            except OSError: diagnostic = runtime_failure(b'', model_started=True)
+            return result('blocked', diagnostic['message'] + ' ' + diagnostic['remediation'])
         try:
             if raw_path.stat().st_size > MAX_RESULT_BYTES:
                 raise ValueError('Oversized Claude result.')

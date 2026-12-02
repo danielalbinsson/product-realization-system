@@ -69,10 +69,12 @@ class Dashboard:
             self.projects[project.id] = project
         self.execution_info = dict(execution_info) if execution_info else None
         def checked_executor(target):
-            runtime = (self.execution_info or {}).get('runtime')
-            if runtime and runtime.get('status') != 'ready':
-                raise WorkError('Claude setup needs attention. ' + runtime.get('remediation', 'Run delivery doctor, then restart the dashboard.'))
-            return executor_factory(target)
+            # Startup diagnostics are informative snapshots; dispatch performs a
+            # fresh model-free probe so a repaired runtime can resume safely.
+            executor = executor_factory(target)
+            if self.execution_info is not None and hasattr(executor, 'execution_binding'):
+                executor.execution_explicit = True
+            return executor
         self.executor_factory = checked_executor if executor_factory else None
         self.browser_recipe_factory = browser_recipe_factory
         self.factory_store = factory_store
@@ -259,7 +261,7 @@ class Dashboard:
         if state["status"] == "ready":
             return ["resume"]
         if state["status"] == "blocked":
-            if state.get("blocked_kind") == "prerequisite":
+            if state.get("blocked_kind") in {"prerequisite", "execution_readiness"}:
                 return ["resume"]
             if state.get("blocked_kind") == "limit" and state.get("limit_pending"):
                 records = state.get("extensions", [])
@@ -608,6 +610,11 @@ class Dashboard:
                   "budgets": {"original": {k: state["definition"][k] for k in ("max_invocations", "fix_limit")},
                               "effective": effective, "consumed": {"max_invocations": len(state["attempts"]), "fix_limit": state["fix_rounds"]}},
                   "approved_extensions": sum(item["approval"] is not None for item in state.get("extensions", []))}
+        result['execution_profile'] = state['definition'].get('execution_profile')
+        result['execution_readiness'] = state.get('execution_readiness')
+        saved_gate = state.get('qa_evidence_gate') or {}
+        result['qa_evidence_gate'] = saved_gate if (state['status'] == 'blocked' and state['phase'] == 'qa'
+            and saved_gate.get('candidate') == state['expected_fingerprint']) else None
         host = HostVerification(coordinator, active=lambda: verification_active)
         host_brief = host.view()
         browser_active = bool(job_active and self._job.get('action') == 'prepare-browser')
@@ -658,6 +665,18 @@ class Dashboard:
                 presentation.update(status_label=label, next_action=next_action, current_activity=happened)
                 presentation['guidance'].update(state=label, owner=owner, happened=happened, action=next_action, target='browser',
                                                consequence='Preparing consumes one approved role call. Running observed checks starts no model; continuing to QA remains explicit.')
+        if result.get('qa_evidence_gate'):
+            message = result['qa_evidence_gate']['message']
+            host_brief.update(can_continue=False, can_run=False, error=message)
+            presentation.update(status_label='QA needs different evidence', next_action='Review missing coverage', current_activity=message)
+            presentation['guidance'].update(state='Missing evidence', owner='You', target='browser' if browser.get('available') else 'verification',
+                action='Review missing coverage', happened=message,
+                consequence='Prepare relevant observed checks or correct the candidate. Rerunning the same receipt spends no additional QA call.')
+        elif state.get('blocked_kind') == 'execution_readiness':
+            presentation.update(status_label='Execution needs attention', next_action='Retry readiness check', current_activity=state.get('reason') or 'The selected runtime is not ready.')
+            presentation['guidance'].update(state='Runtime not ready', owner='You', target='browser' if (state.get('execution_readiness') or {}).get('action') == 'browser_plan' else 'review',
+                action='Review execution readiness', happened=state.get('reason') or 'Readiness stopped execution before a role call.',
+                consequence='Correct the named runtime/profile issue, then explicitly retry. Readiness is checked again before work starts.')
         dependencies = self.dependency_view(coordinator, state)
         if dependencies is not None:
             result['dependency_update'] = dependencies

@@ -139,6 +139,13 @@ class CodexExecutor:
         if not isinstance(self.settings, ExecutionSettings):
             raise SettingsError('Execution settings must be a validated immutable profile.')
 
+    def execution_binding(self):
+        return self.settings.binding_view()
+
+    def preflight(self, *, checks_only=False):
+        from adapters.codex.readiness import runtime_preflight
+        return runtime_preflight(self, checks_only=checks_only)
+
     def check_command(self, argv: list[str], target: Path, started_marker: Path, *, network_mode: str = "none") -> list[str]:
         """Wrap operator-approved argv; never execute an agent-proposed command.
 

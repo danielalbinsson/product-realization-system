@@ -165,9 +165,15 @@ jobs:
 
       - name: Real work coordinator preserves approvals, checks, recovery and bounded fixes
         run: python tools/test_work_coordinator.py
+      - name: First-run reliability preserves readiness, dispatch accounting and browser bounds
+        run: python tools/test_first_run_reliability.py
 
       - name: Local agent executor validates structured output and enforces process limits
         run: python tools/test_codex_executor.py
+      - name: Selected execution is pinned and preflight cannot consume a role call
+        run: python tools/test_execution_readiness.py
+      - name: Claude startup probes remain confined and model-free
+        run: python -m unittest adapters.claude.test_readiness
 
       - name: Local dashboard preserves coordinator authority and rejects unsafe HTTP access
         run: python tools/test_dashboard.py

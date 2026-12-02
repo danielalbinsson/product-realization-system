@@ -72,6 +72,12 @@ class ExecutionSettings:
     def model_binary(self) -> str:
         return 'claude' if self.harness == 'claude-code' else 'codex'
 
+    def binding_view(self) -> dict:
+        """Stable credential-free routing authority for a newly created run."""
+        return {'schema_version': 1, 'provider': self.provider, 'model': self.model,
+                'api_key_env': self.credential_env_name(), 'base_url': _BASE_URLS.get(self.provider),
+                'harness': self.harness, 'check_runner': 'codex'}
+
     def public_view(self) -> dict:
         result = {'schema_version': 1, 'provider': self.provider, 'model': self.model,
                 'api_key_env': self.credential_env_name(), 'base_url': _BASE_URLS.get(self.provider),

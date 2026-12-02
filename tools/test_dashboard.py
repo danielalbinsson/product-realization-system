@@ -405,20 +405,34 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
         self.assertNotIn("Access-Control-Allow-Origin", headers)
 
-    def test_startup_runtime_snapshot_is_read_only_and_blocks_unready_execution(self):
-        self.server.dashboard.execution_info = dict(provider='claude-login', harness='claude-code', runtime=dict(
-            status='blocked', account_type='team', auth='ready', confinement='failed', code='admin_incompatible',
+    def test_startup_runtime_snapshot_is_read_only_and_dispatch_rechecks_current_runtime(self):
+        from delivery.execution.settings import ExecutionSettings
+        class RuntimeFixture(FixtureExecutor):
+            def __init__(self,target):
+                super().__init__(target);self.ready=False;self.probes=[];self.settings=ExecutionSettings(provider='claude-login')
+            def execution_binding(self):return self.settings.binding_view()
+            def preflight(self,*,checks_only=False):
+                self.probes.append(checks_only)
+                return {'ready':self.ready,'code':'ready' if self.ready else 'admin_incompatible',
+                        'message':'Fixture runtime ready.' if self.ready else 'A required organization integration is incompatible with confinement.',
+                        'remediation':'' if self.ready else 'Review the factory boundary with your administrator.','model_verified':False}
+        self.executor=RuntimeFixture(self.target)
+        self.server.dashboard.execution_info=dict(provider='claude-login',harness='claude-code',runtime=dict(
+            status='blocked',account_type='team',auth='ready',confinement='failed',code='admin_incompatible',
             message='A required organization integration is incompatible with confinement.',
-            remediation='Ask your administrator to review the factory boundary; restart after setup changes.', model_verified=False))
+            remediation='Ask your administrator to review the factory boundary; restart after changes.',model_verified=False))
         for _ in range(3):
-            status, view, _ = self.request('/api/factory')
-            self.assertEqual(status, 200)
-            self.assertEqual(view['execution']['runtime']['account_type'], 'team')
-        self.assertEqual(self.executor.calls, [])
-        with self.assertRaisesRegex(WorkError, 'administrator'):
-            self.server.dashboard.coordinator('project-1', 'feature-1', execute=True)
-        self.assertEqual(self.executor.calls, [])
-        self.assertFalse((self.target / '.git' / 'delivery-work' / 'feature-1').exists())
+            status,view,_=self.request('/api/factory');self.assertEqual(status,200);self.assertEqual(view['execution']['runtime']['account_type'],'team')
+        self.assertEqual(self.executor.calls,[]);self.assertEqual(self.executor.probes,[])
+        coordinator=self.server.dashboard.coordinator('project-1','feature-1',execute=True)
+        self.assertFalse(coordinator.directory.exists())
+        state=coordinator.create('Fixture readiness check',self.checks)
+        self.assertEqual(state['blocked_kind'],'execution_readiness');self.assertEqual(state['attempts'],[]);self.assertEqual(self.executor.calls,[])
+        self.executor.ready=True
+        status,body=self.action(action='resume');self.assertEqual(status,202,body);self.assertEqual(self.wait_job()['status'],'completed')
+        self.assertEqual(self.detail()['status'],'awaiting_scope');self.assertEqual(self.executor.calls,['product_lead'])
+        # GET remains an honest startup snapshot; only dispatch established new readiness.
+        self.assertEqual(self.request('/api/factory')[1]['execution']['runtime']['status'],'blocked')
 
     def test_curated_scope_projection_excludes_raw_private_data(self):
         state = self.start()

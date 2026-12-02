@@ -394,6 +394,10 @@ class Coordinator:
             definition = {"request": request, "checks": checks, "fix_limit": fix_limit,
                           "max_invocations": max_invocations, "timeout_seconds": timeout_seconds,
                           "check_network": check_network}
+            from delivery.execution.readiness import execution_binding
+            binding = execution_binding(self.executor)
+            if binding is not None:
+                definition['execution_profile'] = binding
             state = {"schema_version": 1, "run_id": self.run_id, "target": str(self.target),
                      "created_at": now(), "definition": definition, "definition_digest": digest(definition),
                      "phase": "lead", "status": "ready", "events": [], "attempts": [],
@@ -575,6 +579,11 @@ class Coordinator:
             lines.extend(["", "## Project check network", "",
                           f"`{network_mode}`: " + ("loopback sockets allowed; external traffic blocked by the managed sandbox."
                                                   if network_mode == "loopback" else "network disabled, including loopback sockets.")])
+        if definition.get('execution_profile'):
+            profile = definition['execution_profile']
+            lines += ['', '## Saved execution route', '',
+                      f"Provider: {profile['provider']}; harness: {profile['harness']}; model: {profile['model'] or 'CLI default'}; check runner: {profile['check_runner']}.",
+                      'This route is fixed for this run. Credentials are not stored in the definition.']
         lines += ["", "## Bounds", "",
                   f"At most {definition['max_invocations']} role calls and {definition['fix_limit']} fix rounds; "
                   f"each process has a {definition['timeout_seconds']}-second timeout.", "",
@@ -615,6 +624,10 @@ class Coordinator:
                 return state
             self._assert_source(state)
             if state["status"] == "blocked":
+                if state.get('blocked_kind') == 'execution_readiness':
+                    state.update(status='ready', reason=None, blocked_kind=None)
+                    self.save(state, 'execution.retry_requested', {'note': 'Repeat the model-free readiness check before any reservation.'})
+                    return self._advance(state)
                 if state.get("blocked_kind") == "prerequisite":
                     from delivery.host_verification import HostVerification
                     verification = HostVerification(self)
@@ -635,7 +648,7 @@ class Coordinator:
                         state['browser_failure_pending'] = None
                         state['browser_failure_review_active'] = None
                         unblock_reason = "Host verification passed: " + receipt["report"]["summary"][:1000]
-                if not unblock_reason or state["blocked_kind"] != "prerequisite":
+                if state["status"] == "blocked" and (not unblock_reason or state["blocked_kind"] != "prerequisite"):
                     return state
                 state.update(status="ready", reason=None, blocked_kind=None)
                 self.save(state, "prerequisite.operator_resolved", {"reason": unblock_reason})
@@ -667,7 +680,7 @@ class Coordinator:
         if (attempt.get('role') != 'product_lead' or attempt.get('status') not in {'blocked', 'failed', 'timed_out'}
                 or attempt.get('source_before') != state['expected_fingerprint']
                 or attempt.get('source_after') != state['expected_fingerprint']
-                or attempt.get('directory') != f"attempts/{len(state['attempts']):02d}-product_lead"):
+                or attempt.get('directory') != f"attempts/{attempt['number']:02d}-product_lead"):
             return False
         process_path = self.directory / attempt['directory'] / 'process.json'
         if process_path.is_symlink() or not process_path.is_file():
@@ -745,11 +758,19 @@ class Coordinator:
         elif state.get("host_verification_receipt"):
             from delivery.host_verification import HostVerification
             context["host_verification_evidence"] = HostVerification(self).context(state)
+            from delivery.qa_evidence import snapshot
+            context['observed_browser_evidence'] = snapshot(self, state)['context']
         task = {
             "product_lead": "Return a concrete brief, scope, implementation plan and unique observable acceptance criteria. Read the existing project. Do not edit sources. Current task is PLANNING ONLY: status=ready means a proposal is ready for HUMAN SCOPE REVIEW, not that implementation or live validation passed. Put later requirements (private feed access, signed device, live comparison) in execution_prerequisites. Those are not blockers to planning. The coordinator itself pauses for scope approval; do not mark lack of that future approval as a planning blocker. Use status=blocked/blockers only when you cannot produce the scope proposal at all. Do not widen the request.",
             "engineer": "Implement only the approved scope in this target. Preserve unrelated work. Do not commit, push, merge, deploy, create accounts or use credentials. Report blocked if necessary access is missing. A fixture is not a live integration. Use prior QA/check results for targeted fixes.",
             "qa": "Independently review the actual candidate against EVERY approved acceptance criterion, using the observed host-check logs and source. Do not edit the target. Return exact criterion strings, pass/fail/blocked and concrete evidence. Return accept only when all criteria are satisfied and no findings/blockers remain. Never infer live service access from fixtures or from the engineer's claim.",
         }[role]
+        if role == 'product_lead':
+            from delivery.browser_verification import ACTIONS
+            context['verification_capabilities'] = {'browser_actions': ACTIONS, 'viewports': [1440, 320],
+                'not_supported': ['clock advance or long timer assertions', 'system clipboard reads or disabled-clipboard simulation',
+                                  'arbitrary viewport widths', 'attribute, minimum-size and focused-element assertion actions'],
+                'policy': 'Preserve the user requirements. Mark unavailable runtime proof as a later execution prerequisite, not a passed check or weakened criterion.'}
         if role == 'product_lead' and self.dependency_profile():
             task += (" For this JavaScript starter, include dependency_changes (empty when unnecessary). "
                      "Declare at most four NEW npm packages with name, kind runtime/dev, purpose reason, and a suggested exact version if known (otherwise an empty version). "
@@ -769,6 +790,46 @@ class Coordinator:
                 "No host check is run interactively by this invocation.\n\n"
                 f"PROJECT CONTEXT:\n{json.dumps(context, ensure_ascii=False)}\n\nROLE GUIDANCE:\n{roles}\n\nARTIFACT FORMATS:\n{formats}")
 
+    @staticmethod
+    def next_attempt_number(state):
+        records = state['attempts'] + state.get('not_started_attempts', [])
+        return max((item['number'] for item in records), default=0) + 1
+
+    def _prepare_execution(self, state, *, checks_only=False, executor=None):
+        from delivery.execution.readiness import check_execution
+        from delivery.execution.port import ExecutionNotStarted
+        selected = self.executor if executor is None else executor
+        expected = state['definition'].get('execution_profile')
+        try:
+            if selected is None:
+                raise ExecutionNotStarted('No execution adapter is configured. Select the saved AI profile before continuing.', code='execution_missing')
+            value = check_execution(selected, expected, legacy=expected is None, checks_only=checks_only)
+        except ExecutionNotStarted as failure:
+            state['execution_readiness'] = {'ready': False, 'code': failure.code, 'message': str(failure)[:2000],
+                                            'remediation': failure.remediation[:2000], 'model_verified': False}
+            self._block(state, str(failure)[:2000], 'execution_readiness')
+            return False
+        if value['binding'] is not None:
+            state['execution_readiness'] = dict(value['diagnostic'], legacy_unbound=value['legacy_unbound'])
+        return True
+
+    def _not_started(self, state, attempt, failure):
+        # Only the trusted adapter's positive nondispatch signal qualifies.
+        # Missing PID/files alone never supplies that evidence.
+        process = self.directory / attempt['directory'] / 'process.json'
+        if process.exists() or process.is_symlink() or source_fingerprint(self.target) != attempt['source_before']:
+            attempt.update(status='dispatch_uncertain', error='Nondispatch signal conflicts with source/process evidence; the call remains charged.')
+            self._block(state, attempt['error'], 'execution')
+            return False
+        state['attempts'].remove(attempt)
+        attempt.update(status='not_started', charged=False, error=str(failure)[:2000], code=failure.code, finished_at=now())
+        state.setdefault('not_started_attempts', []).append(attempt)
+        state['execution_readiness'] = {'ready': False, 'code': failure.code, 'message': str(failure)[:2000],
+                                        'remediation': failure.remediation[:2000], 'model_verified': False}
+        self._block(state, 'Execution did not start: ' + str(failure)[:1800], 'execution_readiness')
+        self.save(state, 'execution.not_started', {'attempt': attempt['number'], 'role': attempt['role'], 'charged': False})
+        return True
+
     def _execute_role(self, state: dict, role: str) -> dict | None:
         if len(state["attempts"]) >= self.effective_limits(state)["max_invocations"]:
             state["limit_pending"] = {"action": "role", "role": role, "phase": state["phase"]}
@@ -776,18 +837,33 @@ class Coordinator:
             return None
         if self.executor is None:
             raise WorkError("No execution adapter is configured.")
-        number = len(state["attempts"]) + 1
+        if not self._prepare_execution(state):
+            return None
+        prompt = self._prompt(state, role)
+        self._assert_source(state)
+        number = self.next_attempt_number(state)
         relative = f"attempts/{number:02d}-{role}"
         attempt = {"number": number, "role": role, "directory": relative, "started_at": now(),
                    "source_before": state["expected_fingerprint"]}
         state["attempts"].append(attempt)
         state.update(status="running", inflight=attempt)
         self.save(state, "execution.started", {"role": role, "attempt": number})
-        result = self.executor.execute(ExecutionRequest(
-            role=role, prompt=self._prompt(state, role), target=self.target,
-            output_schema=LEAD_DEPENDENCY_SCHEMA if role == 'product_lead' and self.dependency_profile() else SCHEMAS[role], output_dir=self.directory / relative,
-            timeout_seconds=state["definition"]["timeout_seconds"],
-        ))
+        try:
+            result = self.executor.execute(ExecutionRequest(
+                role=role, prompt=prompt, target=self.target,
+                output_schema=LEAD_DEPENDENCY_SCHEMA if role == 'product_lead' and self.dependency_profile() else SCHEMAS[role], output_dir=self.directory / relative,
+                timeout_seconds=state["definition"]["timeout_seconds"],
+            ))
+        except Exception as failure:
+            from delivery.execution.port import ExecutionNotStarted
+            if isinstance(failure, ExecutionNotStarted):
+                self._not_started(state, attempt, failure)
+            else:
+                attempt.update(status='dispatch_uncertain', error='Executor stopped without confirmed nondispatch; the reserved call remains charged.')
+                state['reason'] = attempt['error'] + ' Inspect the saved attempt before retrying.'
+                self.save(state, 'execution.uncertain', {'attempt': number, 'charged': True})
+                raise
+            return None
         after = source_fingerprint(self.target)
         attempt.update(status=result.status, returncode=result.returncode, thread_id=result.thread_id,
                        error=result.error, source_after=after,
@@ -813,6 +889,8 @@ class Coordinator:
         return report
 
     def _checks(self, state: dict) -> bool:
+        if not self._prepare_execution(state, checks_only=True):
+            return False
         state["check_results"] = []
         for index, argv in enumerate(state["definition"]["checks"]):
             relative = f"checks/{len(state['events']):04d}-{index}"
@@ -999,7 +1077,7 @@ class Coordinator:
                         return self._block(state, 'QA review of the failed browser check needs an approved capacity extension.', 'limit')
                     atomic_json(self.directory / 'browser-plan' / f'failure-{failure_hash}.consumed.json',
                                 {'failure_hash': failure_hash, 'candidate': state['expected_fingerprint'],
-                                 'qa_attempt': len(state['attempts']) + 1, 'at': now()})
+                                 'qa_attempt': self.next_attempt_number(state), 'at': now()})
                     state['browser_failure_review_active'] = failure_hash
                     state['browser_failure_pending'] = None
                     self.save(state, 'browser.failure.review_started', {'failure_hash': failure_hash})
@@ -1010,6 +1088,13 @@ class Coordinator:
                         HostVerification(self).context(state)
                     except (WorkError, OSError, ValueError, KeyError):
                         return self._block(state, "Host verification evidence no longer matches this candidate. Review and run verification again before QA.", "prerequisite")
+                from delivery.qa_evidence import snapshot, gate, checkpoint
+                evidence = snapshot(self, state)
+                blocked = gate(state, evidence)
+                if blocked:
+                    state['qa_evidence_gate'] = {'message': blocked, 'coverage': evidence['coverage'], 'candidate': evidence['candidate']}
+                    return self._block(state, blocked, 'prerequisite')
+                state.pop('qa_evidence_gate', None)
                 report = self._execute_role(state, "qa")
                 if report is None:
                     break
@@ -1021,6 +1106,10 @@ class Coordinator:
                         return self._block(state, 'Failed browser evidence changed during review; inspect and run verification again.', 'prerequisite')
                     if report['verdict'] == 'accept':
                         return self._block(state, 'Failed browser observations cannot authorize handoff. Correct the source or plan and run a passing browser check.', 'prerequisite')
+                if report['verdict'] == 'blocked' or report['blockers'] or any(item['verdict'] == 'blocked' for item in report.get('acceptance', [])):
+                    state['qa_evidence_checkpoint'] = checkpoint(evidence, report)
+                else:
+                    state.pop('qa_evidence_checkpoint', None)
                 if report["verdict"] == "blocked" or report["blockers"]:
                     return self._block(state, "QA requires: " + "; ".join(report["blockers"]))
                 expected = state["proposal"]["acceptance_criteria"]

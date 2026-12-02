@@ -33,6 +33,8 @@ The development-machine verification used Codex 0.172.0 and Claude Code 2.1.316.
 
 Project-specific tools are separate from these factory requirements. Python web needs no extra tools; Rust CLI needs Rust/Cargo 1.85+, rustfmt, Clippy and a working native linker/SDK; JavaScript profiles need Node.js 22.12+ and npm 10+. You can choose a setup first and follow its **Required tools** checklist in the dashboard. The factory does not install global tools. See [setup choices and installation guidance](project-profiles.md).
 
+The selected runtime's bounded confinement preflight makes no model request. A successful preflight establishes that its introspection and required boundary worked on this machine, not that a future paid request will succeed. Resolve runtime errors through their concrete setup guidance; never disable the sandbox to get past a failed probe. See [first-run reliability and evidence limits](first-run-reliability.md) for the current implementation/verification status.
+
 ## 2. Choose your AI connection and sign in
 
 A CLI login authenticates you. The factory's AI choice selects which CLI/provider to use. It does not create another login or store credentials in a JSON profile.
@@ -134,16 +136,22 @@ A role call is one bounded AI execution by the product lead, engineer or QA. Sav
 
 The factory does not silently increase role/fix limits. If a capacity review appears, inspect its exact cumulative totals and reason. Approval records that decision; resume is a separate action. A failed or interrupted attempt stays in history, and refreshing the page never replays it.
 
+New runs bind their nonsecret execution route so continuation cannot silently switch from Claude to the Codex default. Continue using the same selected route from CLI/chat; a conflicting override must be corrected before dispatch. Older unpinned runs retain their original definitions and require an explicit route selection rather than an invented historical account. Secret values are not stored in the binding.
+
+Only a positively confirmed not-started invocation avoids consuming a role-call slot; it remains visible in a separate audit with a unique identity. Missing process/log files do not establish that no model execution started. Started or ambiguous failures stay charged, and no retry is automatically replayed or made free.
+
 ## 7. Supply browser evidence when QA asks
 
 For a supported Python, React/Vite or Next.js web app, QA may stop because keyboard or layout behavior has not been observed. That is a request for evidence, not proof the app failed.
 
-1. Choose **Prepare browser check**. This explicitly spends one role call from the approved run limit.
-2. Review the proposed cases, candidate and local effects. Enter your reviewer name and choose **Run reviewed browser check**.
+1. Choose **Prepare browser check**. This explicitly requests one role call from the approved run limit; only positive proof that it never started avoids a charge.
+2. Review the proposed cases, exact criterion mappings, uncovered/manual reasons, candidate and local effects. New generated plans use a structural limit of 12 cases × 8 steps, at most 96 total actions. Enter a reviewer name and choose **Run reviewed browser check**. A rejected reply shows its specific safe validation error; invalid output that consumed a model call is not a free retry.
 3. Wait for the worker to finish. The trusted runner tests isolated app copies at desktop and 320px widths, records assertions/screenshots/layout/focus measurements, and stops its owned processes. It does not use your real saved app data or call a model during execution.
-4. After a matching passing result, choose **Continue to QA**. This spends the next approved QA role call.
+4. After matching evidence passes, choose **Continue to QA** when the evidence gate allows it. This requests the next approved QA role call. If the same candidate and substantive observations have already left QA blocked, another receipt ID/timestamp or repeated “passed” summary does not justify another call. Read the missing coverage and obtain genuinely new observations or review a suitable new plan first.
 
 On an observed assertion failure, **Send failed check to QA** requests a bounded review/fix; failure is not passing evidence. If source changes, use **Review for this candidate** and run fresh checks. If no calls remain, review the explicit capacity request rather than assuming a retry is free. See [browser-check details](browser-self-service.md).
+
+Passing browser checks means only the planned assertions passed. The current action vocabulary still lacks virtual-clock, clipboard, attribute/focus/size-assertion and configurable-width actions; it does not automatically cover a 375px criterion by testing 320px. Unsupported criteria remain explicit omissions/manual requirements. QA receives bounded verified observation excerpts and omissions, not unrestricted artifact access or an invented claim to have visually inspected every screenshot.
 
 Do not invent a prerequisite-resolution statement or accept missing evidence just to make the status change. Follow the specific next action shown for the saved run.
 
@@ -249,6 +257,9 @@ OpenRouter API usage is billed separately from ChatGPT/Claude subscriptions. Ope
 | Dependency transaction interrupted or needs inspection | Inspect the saved transaction and use only its exact offered recovery/recording action. Do not remove backups, reset manifests or rerun a manual install; uncertain work is never replayed on refresh. |
 | Setup changed or approval is stale | Review the current setup and exact hash again. Do not reuse an old approval. |
 | Save changes before planning | Save the current task edits, wait for the save acknowledgement, then choose Plan task. |
+| Runtime preflight fails or the selected execution route conflicts | Follow the specific no-model runtime/profile guidance. Keep the run's selected route; do not switch providers implicitly or relax confinement. Legacy unpinned runs require an explicit selection. |
+| Browser plan exceeds the action limit or is invalid | Read the specific count/schema/action error. Review a new bounded plan only as an explicit further role call; the factory does not silently trim cases or give free model repair rounds. |
+| QA says the same evidence still leaves criteria uncovered | Do not keep rerunning the same plan or typing a success summary. Review the named omissions and obtain a genuinely relevant observation, supported configured verification or new reviewed plan. Missing capabilities need separately scoped work. |
 | Blocked/interrupted run | Read its recorded next action. No restart resets limits or replays work. Ask the coordinating operator to inspect uncertain execution before using recovery. |
 | Your app is not running after acceptance | Start it from its own README, as in step 8. The dashboard and app are separate processes. |
 

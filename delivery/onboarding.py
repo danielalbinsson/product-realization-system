@@ -107,7 +107,7 @@ def _sandbox_probe(check_executor):
                 and not (target / '.git' / 'delivery-write-must-fail').exists())
 
 
-def doctor(settings, workspace: Path | None, check_sandbox=False, *, port=8765, binary='codex', check_executor=None, check_browser=False, runtime_preflight=None):
+def doctor(settings, workspace: Path | None, check_sandbox=False, *, port=8765, binary='codex', check_executor=None, check_browser=False, runtime_preflight=None, execution_preflight=None):
     """Return safe, machine-readable readiness; never invoke a model or log in."""
     checks = []
 
@@ -218,6 +218,18 @@ def doctor(settings, workspace: Path | None, check_sandbox=False, *, port=8765, 
         add('browser', 'Managed browser toolkit', 'passed' if browser['available'] and browser['verified'] else 'failed', browser['message'], browser['remediation'])
     else:
         add('browser', 'Managed browser toolkit', 'not_run', 'No browser was launched.', 'Use --check-browser to verify the managed Chromium installation.')
+    if execution_preflight is not None:
+        try:
+            startup = execution_preflight()
+            if (not isinstance(startup, dict) or type(startup.get('ready')) is not bool
+                    or any(not isinstance(startup.get(key), str) or len(startup[key]) > 2000
+                           or any(ord(char) < 32 or ord(char) == 127 for char in startup[key])
+                           for key in ('code', 'message', 'remediation'))):
+                raise ValueError('Unsafe runtime diagnostic')
+        except (ValueError, OSError):
+            startup = {'ready': False, 'message': 'Model-free protected runtime startup could not be verified.',
+                       'remediation': 'Review the selected CLI installation and run doctor again.'}
+        add('execution-startup', 'Model-free protected startup', 'passed' if startup['ready'] else 'failed', startup['message'], startup['remediation'])
     failed = any(check['status'] == 'failed' for check in checks)
     limited = any(check['status'] == 'warning' for check in checks)
     return {'ready': not failed and not limited, 'status': 'blocked' if failed else 'limited' if limited else 'ready',

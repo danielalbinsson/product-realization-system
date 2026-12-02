@@ -47,6 +47,18 @@ QA must evaluate each exact approved acceptance-criterion string once. Missing, 
 
 Definition/check changes invalidate integrity. Scope approval is bound to the proposal and frozen definition. Candidate fingerprinting includes relevant uncommitted target content; source drift prevents stale QA/acceptance reuse. A single target lock prevents competing mutating coordinator calls.
 
+## First-run reliability and evidence-aware QA
+
+The selected execution runtime performs bounded no-model readiness before paid role dispatch. New run definitions bind nonsecret effective harness/provider/model settings; CLI and dashboard continuation must preserve that route and construct the protected check runtime even for a checks-only phase. Legacy definitions/digests are not migrated to an inferred profile: an unpinned run needs explicit route selection. Readiness is an observed setup/confinement probe, not proof of future live-provider success.
+
+Charged attempts and positively confirmed not-started audits are distinct. A trusted no-start result retains a unique audit identity without consuming a role-call slot. Missing process metadata or logs cannot establish no-start; ambiguous and started execution remain charged. History is never deleted/renumbered to refund a call, and no automatic replay/free repair is added. Existing role/fix ceilings and explicit extension authority stay unchanged.
+
+Fresh browser generation uses version-2 structural bounds of 12 cases × 8 steps, exact acceptance-criterion/case mapping and explicit uncovered reasons. Legacy valid reviewed plans keep their hashes. Specific bounded validation diagnostics survive a failed planning reply; a genuinely spent call remains consumed and no case is silently dropped.
+
+Before repeat QA, a substantive evidence fingerprint compares the current candidate, frozen checks, validated host/browser observations and coverage with the context QA previously saw. New receipt IDs/timestamps alone do not establish new evidence. A same-evidence retry refuses before dispatch and preserves the budget, with explicit missing/unknown coverage guidance. Candidate-specific observation excerpts are bounded and integrity-checked, and omissions/truncation remain visible. Proposed coverage is not proof and passing planned steps cannot waive a criterion. Text evidence does not establish visual model inspection of screenshots.
+
+No acceptance with exceptions, silent budget increase, arbitrary source adoption, new timer/clipboard browser verbs or relaxed sandbox is included. See [reliability usage and limits](first-run-reliability.md), [scope](first-run-reliability-scope.md) and [current status](current-status.md). Final independent verification of this new slice is tracked separately from the earlier pilot results below.
+
 ## Host-observed project checks
 
 Checks are JSON argument arrays supplied by the operator at `start`, not shell strings or commands selected from agent reports. They and the selected check-network policy are frozen in the run definition and its digest. A model cannot silently replace them with an easier command.

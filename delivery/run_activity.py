@@ -18,6 +18,10 @@ ROLES = {"product_lead": "Product lead", "engineer": "Engineer", "qa": "Independ
 STAGES = (("planning", "Planning"), ("scope", "Scope approval"), ("engineering", "Engineering"),
           ("checks", "Project checks"), ("qa", "Independent QA"), ("acceptance", "Candidate acceptance"))
 EVENTS = {
+    "execution.not_started": "Execution did not start; no role call charged",
+    "execution.uncertain": "Dispatch uncertain; reserved role call remains charged",
+    "execution.retry_requested": "Runtime readiness retry requested",
+    "browser.preflight_blocked": "Browser planning stopped at runtime readiness",
     "dependencies.requested": "Dependency review needed before engineering",
     "dependencies.review_prepared": "Exact dependency review prepared",
     "dependencies.install_requested": "Reviewed dependency installation requested",

@@ -344,13 +344,16 @@ def cmd_run(args: argparse.Namespace) -> int:
     return exit_code
 
 
-def make_executor(settings):
-    """The composition root alone selects a concrete model harness."""
+def make_executor(settings, *, explicit_route=False):
+    """The composition root alone selects the model and protected check harness."""
     if getattr(settings, 'harness', 'codex') == 'claude-code':
         from adapters.claude.executor import ClaudeExecutor
-        return ClaudeExecutor(settings=settings)
-    from adapters.codex.executor import CodexExecutor
-    return CodexExecutor(settings=settings)
+        executor = ClaudeExecutor(settings=settings)
+    else:
+        from adapters.codex.executor import CodexExecutor
+        executor = CodexExecutor(settings=settings)
+    executor.execution_explicit = bool(explicit_route)
+    return executor
 
 
 def cmd_work(args: argparse.Namespace) -> int:
@@ -365,7 +368,7 @@ def cmd_work(args: argparse.Namespace) -> int:
     except (WorkError, OSError, ValueError):
         print('work: execution settings are invalid or unavailable. Check the operator-selected file.', file=sys.stderr)
         return 3
-    return handle_work(args, make_executor(settings))
+    return handle_work(args, make_executor(settings, explicit_route=getattr(args, 'execution_config', None) is not None))
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:
@@ -378,7 +381,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     try:
         settings = load_settings(args.execution_config)
         report = doctor(settings, args.workspace, args.check_sandbox, port=args.port,
-                        check_executor=CodexExecutor() if args.check_sandbox else None, check_browser=args.check_browser, runtime_preflight=runtime_status)
+                        check_executor=CodexExecutor() if args.check_sandbox else None, check_browser=args.check_browser, runtime_preflight=runtime_status, execution_preflight=lambda: make_executor(settings, explicit_route=True).preflight(checks_only=True))
     except (WorkError, OSError, ValueError):
         print('doctor: execution settings or workspace are invalid or unavailable.', file=sys.stderr)
         return 3
@@ -413,7 +416,7 @@ def cmd_dashboard(args: argparse.Namespace) -> int:
             from delivery.execution.readiness import runtime_diagnostic
             execution_info['runtime'] = runtime_diagnostic(shutil.which(settings.model_binary), settings, runtime_status)
         server = DashboardServer(parse_projects(args.project), port=args.port,
-                                 executor_factory=lambda target: make_executor(settings), factory_store=factory_store,
+                                 executor_factory=lambda target: make_executor(settings, explicit_route=True), factory_store=factory_store,
                                  execution_info=execution_info, browser_recipe_factory=lambda record: browser_recipe(record, python=sys.executable),
                                  preview_manager_factory=lambda authorize: PreviewManager(state_dir / 'previews', authorize))
     except (WorkError, OSError, ValueError) as exc:

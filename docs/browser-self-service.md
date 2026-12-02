@@ -10,7 +10,19 @@ Read the proposed cases and effects, enter your name, then choose **Run reviewed
 
 React/Vite and Next.js checks use the frozen starter serving interface, verify and copy the approved installed dependencies, then build each isolated candidate copy without installing or fetching packages. Missing or changed dependencies must be repaired through the reviewed setup; browser verification cannot authorize a new installation. Rust CLI and Node API starters use CLI/HTTP checks rather than browser plans. See [project profiles](project-profiles.md).
 
-A successful current receipt allows the normal QA continuation. On a genuine assertion failure, **Send failed check to QA** submits that exact failure for a bounded fix review. A failed result cannot authorize candidate acceptance. After code changes, **Review for this candidate** explicitly rebinds the plan, and a fresh run must produce new passing evidence. **Prepare another plan** makes another explicit model call if the plan needs to change. Native/other project types keep their existing host-verification paths.
+A successful current receipt is necessary for normal QA continuation; the evidence gate also checks whether it supplies substantively new information after a previous blocked review. On a genuine assertion failure, **Send failed check to QA** submits that exact failure for a bounded fix review. A failed result cannot authorize candidate acceptance. After code changes, **Review for this candidate** explicitly rebinds the plan, and a fresh run must produce new passing evidence. **Prepare another plan** makes another explicit model call if the plan needs to change. Native/other project types keep their existing host-verification paths.
+
+## Plan bounds, coverage and repeated QA
+
+New generated plans use schema version 2 with at most **12 cases and 8 steps per case**, so the schema itself cannot request more than 96 actions. Existing valid reviewed version-1 plans remain readable with their original hashes; their total-action limit remains 96. A specific validation failure is shown safely, including the observed step count and limit for an oversized plan. Cases are never silently dropped, and a model reply that actually consumed a role call remains charged even if its plan is invalid.
+
+The plan must map exact approved acceptance criteria to case IDs or explicitly state why they are not covered. Review these declarations before execution. Planned coverage is not observed proof, and a passing plan does not establish requirements that its steps never exercised. Legacy plans without declarations have unknown coverage rather than inferred success.
+
+QA receives bounded, integrity-checked browser/machine observation excerpts and coverage omissions, labelled when truncated or unavailable. These are untrusted evidence text, not instructions. The model's receipt of text observations is not proof that it visually inspected screenshot artifacts.
+
+Before another QA call, the coordinator compares the substantive candidate/check/host/browser/coverage context with what QA already saw. Repeating the same observation under a new receipt ID, timestamp or actor does not answer the same blocked criterion. Such a retry stops before model dispatch and explains the outstanding or unknown coverage. A genuinely changed candidate or relevant observed evidence can permit the next bounded review through the existing receipt and source checks.
+
+This slice does not add virtual-clock or clipboard actions, attribute/focus/minimum-size assertions or configurable viewport widths. The current runner's desktop/narrow observations are not substitute evidence for a specifically required untested width, timer, clipboard failure path or security property. Use a supported configured verification path or separately scoped capability work; source implementation and an operator's success statement cannot supply the missing observation. No acceptance with exceptions or automatic budget increase is added. See [first-run reliability](first-run-reliability.md) for status and limitations.
 
 ## Select Claude Code
 

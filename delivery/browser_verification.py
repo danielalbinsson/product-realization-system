@@ -41,7 +41,7 @@ STEP_SCHEMA = {'type': 'object', 'additionalProperties': False,
         'value': {'anyOf': [{'type': 'null'}, {'type': 'string', 'maxLength': 2000}]},
         'path': {'anyOf': [{'type': 'null'}, {'type': 'string', 'maxLength': 500}]},
         'count': {'anyOf': [{'type': 'null'}, {'type': 'integer', 'minimum': 0, 'maximum': 1000}]}}}
-PLAN_SCHEMA = {'type': 'object', 'additionalProperties': False,
+LEGACY_PLAN_SCHEMA = {'type': 'object', 'additionalProperties': False,
     'required': ['schema_version', 'summary', 'cases'], 'properties': {
         'schema_version': {'type': 'integer', 'const': 1},
         'summary': {'type': 'string', 'minLength': 1, 'maxLength': 2000},
@@ -50,6 +50,20 @@ PLAN_SCHEMA = {'type': 'object', 'additionalProperties': False,
             'properties': {'id': {'type': 'string', 'pattern': '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,59}$'},
                 'title': {'type': 'string', 'minLength': 1, 'maxLength': 300},
                 'steps': {'type': 'array', 'minItems': 1, 'maxItems': MAX_ACTIONS, 'items': STEP_SCHEMA}}}}}}
+# New generation has a structural 12 x 8 bound. Stored version-one plans
+# retain their original schema, payload and review identity.
+PLAN_SCHEMA = copy.deepcopy(LEGACY_PLAN_SCHEMA)
+PLAN_SCHEMA['properties']['schema_version']['const'] = 2
+PLAN_SCHEMA['properties']['cases']['maxItems'] = 12
+PLAN_SCHEMA['properties']['cases']['items']['properties']['steps']['maxItems'] = 8
+PLAN_SCHEMA['required'].append('coverage')
+PLAN_SCHEMA['properties']['coverage'] = {'type': 'array', 'maxItems': 64, 'items': {
+    'type': 'object', 'additionalProperties': False,
+    'required': ['criterion', 'case_ids', 'not_covered_reason'], 'properties': {
+        'criterion': {'type': 'string', 'minLength': 1, 'maxLength': 8000},
+        'case_ids': {'type': 'array', 'maxItems': 12, 'items': {'type': 'string', 'maxLength': 60}},
+        'not_covered_reason': {'type': 'string', 'maxLength': 1200}}}}
+
 EFFECTS = [
     'Copy bounded candidate source and, when needed, reviewed starter recipes and verified dependencies into disposable runtimes; never copy original user data, credentials, agent configuration or other Git state.',
     'Build only copied JavaScript sources when required, then run the copied app on owned loopback ports and Chromium in separate protected local-only sandboxes. No dependency downloads occur during verification.',
@@ -58,14 +72,33 @@ EFFECTS = [
     'Record immutable screenshots and machine observations, reap owned children, and leave the original source/data unchanged.']
 
 
-def validate_plan(plan):
+def validate_plan(plan, *, generating=False, criteria=None):
+    if isinstance(plan, dict) and isinstance(plan.get('cases'), list):
+        total = sum(len(case.get('steps', [])) for case in plan['cases'] if isinstance(case, dict) and isinstance(case.get('steps'), list))
+        if total > MAX_ACTIONS:
+            raise WorkError(f'Browser plan has {total} steps; limit is {MAX_ACTIONS}. No steps were dropped. Prepare a smaller plan explicitly.')
+    schema = PLAN_SCHEMA if generating or not isinstance(plan, dict) or plan.get('schema_version') != 1 else LEGACY_PLAN_SCHEMA
     try:
-        jsonschema.Draft202012Validator(PLAN_SCHEMA).validate(plan)
-    except (jsonschema.ValidationError, TypeError):
-        raise WorkError('Browser plan does not match the bounded declarative schema.') from None
+        jsonschema.Draft202012Validator(schema).validate(plan)
+    except (jsonschema.ValidationError, TypeError) as error:
+        if isinstance(error, jsonschema.ValidationError):
+            location = '.'.join(str(part) for part in error.absolute_path) or 'plan'
+            message = ' '.join(error.message.split())[:400]
+            raise WorkError(f'Invalid browser plan at {location}: {message}') from None
+        raise WorkError('Browser plan must be a bounded declarative JSON object.') from None
     cases = plan['cases']
-    if len({case['id'] for case in cases}) != len(cases) or sum(len(case['steps']) for case in cases) > MAX_ACTIONS:
-        raise WorkError('Browser check IDs must be unique and the plan must contain at most 96 actions.')
+    if len({case['id'] for case in cases}) != len(cases):
+        raise WorkError('Browser check IDs must be unique.')
+    if plan['schema_version'] == 2:
+        coverage = plan['coverage']
+        names = [item['criterion'] for item in coverage]
+        if len(set(names)) != len(names) or (criteria is not None and sorted(names) != sorted(criteria)):
+            raise WorkError('Browser coverage must list every exact approved criterion once; omissions are not waivers.')
+        case_ids = {case['id'] for case in cases}
+        for item in coverage:
+            if (len(set(item['case_ids'])) != len(item['case_ids']) or not set(item['case_ids']) <= case_ids
+                    or (bool(item['case_ids']) == bool(item['not_covered_reason'].strip()))):
+                raise WorkError('Each criterion needs known browser case IDs or an explicit not-covered reason, never both.')
     restarts = 0
     for case in cases:
         if not case['title'].strip():
@@ -212,7 +245,7 @@ class BrowserVerification:
         return record
 
     def _eligible_state(self, state):
-        if not self.eligible() or state['status'] != 'blocked' or state.get('blocked_kind') != 'prerequisite' or state.get('inflight') or state.get('phase') != 'qa':
+        if not self.eligible() or state['status'] != 'blocked' or state.get('blocked_kind') not in {'prerequisite', 'execution_readiness'} or state.get('inflight') or state.get('phase') != 'qa':
             raise WorkError('Browser planning is available only for a supported local-web candidate waiting at QA.')
         self.work._assert_source(state)
         self.work._assert_approval(state)
@@ -220,7 +253,7 @@ class BrowserVerification:
     def view(self, active=False):
         state = self.work.load()
         available = self.eligible() and self.recipe_factory is not None
-        waiting = state['status'] == 'blocked' and state.get('blocked_kind') == 'prerequisite' and state.get('phase') == 'qa'
+        waiting = state['status'] == 'blocked' and state.get('blocked_kind') in {'prerequisite', 'execution_readiness'} and state.get('phase') == 'qa'
         remaining = max(0, self.work.effective_limits(state)['max_invocations'] - len(state['attempts']))
         view = {'available': available, 'status': 'missing', 'plan_hash': None, 'candidate': None,
                 'current_candidate': state['expected_fingerprint'], 'summary': '', 'cases': [],
@@ -242,6 +275,7 @@ class BrowserVerification:
             stale = binding['candidate'] != state['expected_fingerprint'] or binding['definition_digest'] != state['definition_digest']
             view.update(status='stale' if stale else 'review', plan_hash=record['plan_hash'], candidate=binding['candidate'],
                         summary=binding['plan']['summary'], cases=binding['plan']['cases'],
+                        coverage=binding['plan'].get('coverage'),
                         can_review=bool(waiting and not stale and not state.get('inflight')),
                         can_rebind=bool(waiting and stale and binding['definition_digest'] == state['definition_digest'] and not state.get('inflight')))
             if waiting and not stale and not state.get('inflight'):
@@ -324,15 +358,17 @@ class BrowserVerification:
                     continue
                 source.append({'path': entry['path'], 'content': content})
                 size += len(data)
-            number = len(state['attempts']) + 1
+            if not self.work._prepare_execution(state, executor=executor):
+                state['execution_readiness']['action'] = 'browser_plan'
+                self.work.save(state, 'browser.preflight_blocked')
+                raise WorkError(state['reason'])
+            number = self.work.next_attempt_number(state)
             relative = f'attempts/{number:02d}-browser-plan'
             attempt = {'number': number, 'role': 'product_lead', 'purpose': 'browser_plan', 'directory': relative,
                        'started_at': now(), 'source_before': state['expected_fingerprint']}
-            state['attempts'].append(attempt)
-            state['inflight'] = attempt
-            self.work.save(state, 'execution.started', {'role': 'product_lead', 'purpose': 'browser_plan', 'attempt': number})
-            atomic_json(self.path, {'status': 'preparing', 'candidate': state['expected_fingerprint'], 'error': None})
             prompt = ('Prepare browser evidence for the approved local web app. The trusted runtime handles the selected starter and verifies at desktop1440px and narrow320px. Use only a bounded DECLARATIVE plan; '
+                      'HARD LIMIT: schema_version 2; 12 cases maximum, 8 steps per case maximum, 96 total steps maximum. '
+                      'Coverage must list each exact approved criterion once: known case_ids, or an explicit not_covered_reason. Unknown/manual evidence is never a pass. '
                       'never edit files, run commands, call tools, request secrets or invent passing observations. '
                       'All cases execute sequentially against a fresh copied app per desktop/narrow viewport. '
                       'Each case opens a fresh page at /. Data persists between cases. Use semantic label/role/text targets. '
@@ -347,6 +383,11 @@ class BrowserVerification:
                       'No external URLs, arbitrary selectors/code, unsupported tool or dependency installation.\n'
                       + json.dumps({'criteria': state['proposal']['acceptance_criteria'], 'qa': state.get('reports', {}).get('qa'),
                                     'source': source, 'source_truncated': len(source) < len(manifest)}, ensure_ascii=False))
+            self.work._assert_source(state)
+            state['attempts'].append(attempt)
+            state['inflight'] = attempt
+            self.work.save(state, 'execution.started', {'role': 'product_lead', 'purpose': 'browser_plan', 'attempt': number})
+            atomic_json(self.path, {'status': 'preparing', 'candidate': state['expected_fingerprint'], 'error': None})
             error, plan, result = None, None, None
             try:
                 result = executor.execute(ExecutionRequest(role='product_lead', prompt=prompt, target=self.work.target,
@@ -354,11 +395,19 @@ class BrowserVerification:
                     timeout_seconds=min(180, state['definition']['timeout_seconds'])))
                 if result.status != 'completed' or result.returncode != 0:
                     raise WorkError('The browser-plan reply did not complete. Its reserved role call remains consumed.')
-                plan = validate_plan(result.report)
-            except Exception:
-                error = 'Browser planning did not return a valid declarative plan. Inspect its saved attempt; no call is replayed.'
+                plan = validate_plan(result.report, generating=True, criteria=state['proposal']['acceptance_criteria'])
+            except WorkError as failure:
+                error = str(failure)[:1500]
+            except Exception as failure:
+                from delivery.execution.port import ExecutionNotStarted
+                if isinstance(failure, ExecutionNotStarted):
+                    self.work._not_started(state, attempt, failure)
+                    error = state['reason']
+                    if state.get('execution_readiness'): state['execution_readiness']['action'] = 'browser_plan'
+                else:
+                    error = 'Browser planner dispatch failed without proof it never started. The reserved call remains charged; inspect its saved attempt before retrying.'
             after = source_fingerprint(self.work.target)
-            attempt.update(status='completed' if plan else 'failed', source_after=after,
+            attempt.update(status=attempt.get('status') if attempt.get('status') in {'not_started', 'dispatch_uncertain'} else 'completed' if plan else 'failed', source_after=after,
                            returncode=result.returncode if result else None, thread_id=result.thread_id if result else None,
                            stdout_path=str(result.stdout_path) if result else None, stderr_path=str(result.stderr_path) if result else None,
                            error=error)

@@ -188,6 +188,10 @@ Configured verification blockers offer **Run verification**, guided **Check this
 
 See [usage and boundaries](docs/local-dashboard.md), [task planning](docs/project-backlog.md), [dashboard verification](docs/local-dashboard-qa.md) and the [accepted second-product pilot](docs/family-calendar-reuse-pilot.md).
 
+## First-run reliability
+
+First-run reliability work adds selected-runtime no-model preflight, credential-free execution-route binding for new runs, specific browser-plan errors and an evidence-aware QA retry gate. New generated browser plans use 12 cases × 8 steps, map exact criteria to observed cases and list omissions; legacy reviewed plans keep their identities. A repeated passing receipt alone cannot establish new coverage. Only positively confirmed not-started work avoids a charged role call; ambiguous execution remains charged. Implementation and final QA status are tracked in [first-run reliability](docs/first-run-reliability.md).
+
 ## After acceptance
 
 Accepted tasks offer managed temporary previews for supported web/API starters, bounded logs and owned Stop/Restart controls. **Review changes** shows the full accepted candidate against HEAD; **Create local commit** saves an exactly reviewed version without pushing or changing historical acceptance. Existing staged work is preserved through refusal. See [the handoff guide](docs/accepted-handoff.md).

@@ -10,6 +10,17 @@ from pathlib import Path
 from typing import Protocol
 
 
+class ExecutionNotStarted(ValueError):
+    """Positive evidence that model/role dispatch did not begin.
+
+    Host validation and model-free probes may have run. Never use this for an
+    ambiguous exception or for failure after starting a model CLI process.
+    """
+    def __init__(self, message, *, code='execution_not_started', remediation=''):
+        super().__init__(message)
+        self.code, self.remediation = code, remediation
+
+
 @dataclass(frozen=True)
 class ExecutionRequest:
     role: str

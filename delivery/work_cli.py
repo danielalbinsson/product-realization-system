@@ -155,6 +155,12 @@ def handle_work(args, executor: ExecutionPort | None) -> int:
         print(f"target: {state['target']}")
         print(f"saved records: {coordinator.directory}")
         print(f"project check network: {state['definition'].get('check_network', 'none')}")
+        profile = state['definition'].get('execution_profile')
+        if profile:
+            print(f"execution profile: {profile['harness']} / {profile['provider']} / {profile.get('model') or 'CLI default model'}; check runner: {profile['check_runner']}")
+        else:
+            print('execution profile: legacy/unbound. Continue with the intended --execution-config explicitly; historical run metadata is unchanged.')
+
         limits = coordinator.effective_limits(state)
         print(f"original limits: {state['definition']['max_invocations']} role calls; {state['definition']['fix_limit']} fix rounds")
         print(f"role calls: {len(state['attempts'])}/{limits['max_invocations']}; "
