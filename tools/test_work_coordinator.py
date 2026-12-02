@@ -95,6 +95,89 @@ class CoordinatorTests(unittest.TestCase):
         state = self.work.load()
         return self.work.approve(self.work.scope_digest(state), "contract-test-fixture")
 
+    def test_completed_engineer_handoff_runs_checks_while_pending_verification_stays_unverified(self):
+        from delivery.work import ENGINEER_HANDOFF_SCHEMA
+        import jsonschema
+        pending = [dict(kind='frozen_checks', detail='The exact host checks have not run.'),
+                   dict(kind='host_verification', detail='Native clipboard behavior is unobserved.')]
+        report = dict(ENGINEER, verification_pending=pending)
+        self.executor.overrides['engineer'] = report
+        self.executor.overrides['qa'] = dict(QA, verdict='blocked', blockers=['Native clipboard proof remains unavailable.'],
+            acceptance=[dict(criterion=CRITERION, verdict='blocked', evidence='A pending engineer note is not observed native evidence.')])
+        requests = []
+        self.executor.on_role = requests.append
+        self.start()
+        state = self.approve()
+        self.assertEqual(self.executor.calls, ['product_lead', 'engineer', 'qa'])
+        self.assertEqual(state['phase'], 'qa')
+        self.assertEqual((state['status'], state['blocked_kind']), ('blocked', 'prerequisite'))
+        self.assertEqual(state['check_results'][0]['returncode'], 0)
+        self.assertEqual(state['reports']['engineer'], report)
+        self.assertEqual(state['fix_rounds'], 0)
+        engineer_request = next(request for request in requests if request.role == 'engineer')
+        self.assertEqual(engineer_request.output_schema, ENGINEER_HANDOFF_SCHEMA)
+        jsonschema.Draft202012Validator(engineer_request.output_schema).validate(report)
+        with self.assertRaises(jsonschema.ValidationError):
+            jsonschema.Draft202012Validator(engineer_request.output_schema).validate(ENGINEER)
+        qa_prompt = next(prompt for role, prompt in self.executor.prompts if role == 'qa')
+        self.assertIn('verification_pending', qa_prompt)
+        self.assertIn('Native clipboard behavior is unobserved.', qa_prompt)
+
+    def test_contradictory_engineer_report_is_protocol_stop_for_legacy_and_new_contract(self):
+        for number, additional in enumerate(({}, {'verification_pending': []})):
+            with self.subTest(contract=additional):
+                executor = FixtureExecutor(self.target)
+                report = dict(ENGINEER, blockers=['Frozen checks and native proof are still pending.'], **additional)
+                executor.overrides['engineer'] = report
+                work = Coordinator(self.target, 'contradictory-' + str(number), executor)
+                planned = work.create('Build one fixture feature.', self.checks)
+                state = work.approve(work.scope_digest(planned), 'contract-test-fixture')
+                self.assertEqual(executor.calls, ['product_lead', 'engineer'])
+                self.assertEqual((state['phase'], state['status'], state['blocked_kind']), ('engineer', 'blocked', 'handoff'))
+                self.assertIn('contradicts itself', state['reason'])
+                self.assertIn('fresh reviewed engineer call', state['reason'])
+                self.assertEqual(state['check_results'], [])
+                self.assertEqual(state['fix_rounds'], 0)
+                self.assertEqual(len(state['attempts']), 2)
+                self.assertEqual(state['reports']['engineer'], report)
+                before = (work.directory/'reports/02-engineer.json').read_bytes()
+                work.resume()
+                work.resume('   ')
+                self.assertEqual(executor.calls, ['product_lead', 'engineer'])
+                self.assertEqual((work.directory/'reports/02-engineer.json').read_bytes(), before)
+
+    def test_explicit_handoff_correction_waits_for_exact_capacity_and_preserves_history(self):
+        contradictory = dict(ENGINEER, blockers=['Frozen checks are still pending.'])
+        self.executor.overrides['engineer'] = contradictory
+        planned = self.start(max_invocations=2, fix_limit=1)
+        state = self.approve()
+        original_approval = copy.deepcopy(state['approval'])
+        original_definition = copy.deepcopy(state['definition'])
+        original_report = (self.work.directory/'reports/02-engineer.json').read_bytes()
+        corrected = dict(ENGINEER, verification_pending=[dict(kind='frozen_checks', detail='Run the frozen host check.')])
+        self.executor.overrides['engineer'] = corrected
+        state = self.work.resume('Request a corrected structured handoff, preserving all acceptance criteria.')
+        self.assertEqual((state['blocked_kind'], len(state['attempts']), state['fix_rounds']), ('limit', 2, 0))
+        self.assertEqual(self.executor.calls, ['product_lead', 'engineer'])
+        self.assertEqual(state['check_results'], [])
+        state = self.work.extend(max_invocations=4, fix_limit=1, reason='One reviewed corrected engineer handoff and independent QA; no waiver.')
+        self.work.approve_extension(self.work.extension_digest(state), 'contract-test-fixture')
+        self.assertEqual(self.executor.calls, ['product_lead', 'engineer'])
+        state = self.work.resume()
+        self.assertEqual(state['status'], 'awaiting_acceptance')
+        self.assertEqual(self.executor.calls, ['product_lead', 'engineer', 'engineer', 'qa'])
+        self.assertEqual((len(state['attempts']), state['fix_rounds']), (4, 0))
+        self.assertEqual(state['approval'], original_approval)
+        self.assertEqual(state['definition'], original_definition)
+        self.assertEqual((self.work.directory/'reports/02-engineer.json').read_bytes(), original_report)
+        self.assertEqual(state['reports']['engineer'], corrected)
+        corrected_prompt = [prompt for role, prompt in self.executor.prompts if role == 'engineer'][-1]
+        self.assertIn('operator_resolution', corrected_prompt)
+        self.assertIn('approved_capacity_context', corrected_prompt)
+        self.assertIn('Untrusted operator explanation', corrected_prompt)
+        self.assertIn('One reviewed corrected engineer handoff', corrected_prompt)
+        self.assertEqual(state['check_results'][0]['returncode'], 0)
+
     def test_real_checks_and_independent_role_context_handoff(self):
         state = self.start()
         self.assertEqual(state["status"], "awaiting_scope")

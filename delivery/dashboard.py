@@ -323,7 +323,7 @@ class Dashboard:
         if state["status"] == "ready":
             return ["resume"]
         if state["status"] == "blocked":
-            if state.get("blocked_kind") in {"prerequisite", "execution_readiness"}:
+            if state.get("blocked_kind") in {"prerequisite", "execution_readiness", "handoff"}:
                 return ["resume"]
             if state.get("blocked_kind") == "limit" and state.get("limit_pending"):
                 pending = state.get('limit_pending') or {}
@@ -737,6 +737,11 @@ class Dashboard:
             presentation['guidance'].update(state='Missing evidence', owner='You', target='browser' if browser.get('available') else 'verification',
                 action='Review missing coverage', happened=message,
                 consequence='Prepare relevant observed checks or correct the candidate. Rerunning the same receipt spends no additional QA call.')
+        elif state.get('blocked_kind') == 'handoff':
+            presentation.update(status_label='Engineer handoff needs review', next_action='Review handoff report', current_activity=state.get('reason') or 'The engineer report needs a corrected handoff.')
+            presentation['guidance'].update(state='Handoff needs review', owner='You', target='review', action='Review handoff report',
+                happened=state.get('reason') or 'Implementation and verification were not separated correctly.',
+                consequence='Review the saved engineer report, then explicitly request a corrected report within the existing scope and approved call limit. No checks are treated as passed.')
         elif state.get('blocked_kind') == 'execution_readiness':
             presentation.update(status_label='Execution needs attention', next_action='Retry readiness check', current_activity=state.get('reason') or 'The selected runtime is not ready.')
             presentation['guidance'].update(state='Runtime not ready', owner='You', target='browser' if (state.get('execution_readiness') or {}).get('action') == 'browser_plan' else 'review',
@@ -868,7 +873,7 @@ class Dashboard:
             raise WorkError("That action is not available for the current saved state. Refresh and review it again.")
         if action in {"approve", "resume"} and coordinator.executor is None:
             raise WorkError("No execution adapter is configured for this dashboard.")
-        if action == "resume" and state.get("blocked_kind") == "prerequisite" and not body.get("unblock_reason", "").strip():
+        if action == "resume" and state.get("blocked_kind") in {"prerequisite", "handoff"} and not body.get("unblock_reason", "").strip():
             raise WorkError("Explain which prerequisite was resolved before resuming.")
         if action == "resume" and state.get("blocked_kind") == "prerequisite" and HostVerification(coordinator).required:
             raise WorkError("Use Run verification and Continue to QA for this configured prerequisite.")

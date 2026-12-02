@@ -140,6 +140,12 @@ New runs bind their nonsecret execution route so continuation cannot silently sw
 
 Only a positively confirmed not-started invocation avoids consuming a role-call slot; it remains visible in a separate audit with a unique identity. Missing process/log files do not establish that no model execution started. Started or ambiguous failures stay charged, and no retry is automatically replayed or made free.
 
+### Implementation complete, verification still pending
+
+The engineer now separates real implementation blockers from `verification_pending` host-check, native-observation and QA items. An implemented report with no real blockers proceeds to the factory's frozen checks and existing evidence gates; pending verification is not reported as passed.
+
+If **Review handoff report** appears, inspect the latest engineer report, explain what it should clarify and explicitly choose **Request corrected handoff**. That is another approved engineer call, not a free retry or source-adoption action. No correction starts automatically, and exhausted capacity still needs its separate exact extension decision. Real implementation obstacles remain real blockers. Historical reports and spent calls are preserved. See [engineer handoff guidance](engineer-handoff.md); the new correction flow's browser verification and broad regression gate are tracked there separately.
+
 ## 7. Supply browser evidence when QA asks
 
 For a supported Python, React/Vite or Next.js web app, QA may stop because keyboard or layout behavior has not been observed. That is a request for evidence, not proof the app failed.
@@ -267,6 +273,7 @@ OpenRouter API usage is billed separately from ChatGPT/Claude subscriptions. Ope
 | Browser plan exceeds the action limit or is invalid | Read the specific count/schema/action error. Review a new bounded plan only as an explicit further role call; the factory does not silently trim cases or give free model repair rounds. |
 | QA says the same evidence still leaves criteria uncovered | Do not keep rerunning the same plan or typing a success summary. Review the named omissions and obtain a genuinely relevant observation, supported configured verification or new reviewed plan. Missing capabilities need separately scoped work. |
 | Blocked/interrupted run | Read its recorded next action. No restart resets limits or replays work. Ask the coordinating operator to inspect uncertain execution before using recovery. |
+| Engineer handoff needs review | Read the report and distinguish real implementation blockers from pending host/native/QA verification. Provide a correction reason before Request corrected handoff; it uses approved capacity and cannot turn an unobserved check into a pass. |
 | Approved role-call limit exhausted | Inspect the stopped run and choose Close without acceptance if you want to end it honestly. A separately saved linked follow-up draft is optional; neither action waives missing criteria, resets the old budget or starts a model. |
 | Timer/clipboard criterion needs evidence | Review a version-3 timed/simulated-clipboard case and run it explicitly. Virtual time is browser-only and clipboard state is in-memory; these controls do not verify native clipboard permissions or arbitrary real-time interval behavior. |
 | Your app is not running after acceptance | Start it from its own README, as in step 8. The dashboard and app are separate processes. |

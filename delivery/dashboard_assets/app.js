@@ -1,4 +1,5 @@
 "use strict";
+const resumeReasonContexts = new Map();
 
 const $ = (id) => document.getElementById(id);
 const state = { projects: [], project: null, runs: [], run: null, detail: null, job: null, lastJob: null, busy: false, polling: false, formKey: null, fields: new Map(), refs: null, view: "project", viewRevision: 0, factory: null, intakes: [], intake: null, intakeId: null, intakeMode: "edit", intakeRefs: null, intakeRequest: false, intakeMemory: new Map(), tasks: [], unlinkedRuns: [], profile: null, selection: "run", taskId: null, taskRefs: null, taskMemory: new Map(), taskRequest: false, overview: null, workspaceTabs: new Map() };
@@ -349,9 +350,19 @@ function addField(form, name, label, { multiline = false, type = "text", value =
 function renderForm(run) {
   const action = run.actions[0] || "";
   const project = state.project;
-  const key = JSON.stringify([action, run.scope?.scope_hash, run.candidate, run.extension?.extension_hash, run.blocked_kind, Boolean(run.verification_task?.configured)]);
+  const reasonContext = action === "resume" ? JSON.stringify([run.phase, run.blocked_kind, run.candidate, run.reason]) : null;
+  const key = JSON.stringify([action, run.scope?.scope_hash, run.candidate, run.extension?.extension_hash, run.blocked_kind, Boolean(run.verification_task?.configured), reasonContext]);
   if (key === state.formKey) { updateButtons(); return; }
   rememberFields(); state.formKey = key;
+  if (reasonContext !== null) {
+    const runKey = `${state.project}/${run.id}`;
+    const previous = resumeReasonContexts.get(runKey);
+    if (previous !== undefined && previous !== reasonContext) {
+      const saved = state.fields.get(runKey);
+      if (saved) state.fields.set(runKey, { ...saved, unblock_reason: "" });
+    }
+    resumeReasonContexts.set(runKey, reasonContext);
+  }
   const container = state.refs.form;
   if (run.run_closure?.record || run.run_closure?.limits.absolute_ceiling) { container.replaceChildren(); return; }
   if (run.status === "awaiting_dependencies" || (run.dependency_update?.can_resume && action === "resume")) { container.replaceChildren(); return; }
@@ -365,11 +376,13 @@ function renderForm(run) {
   const labels = { approve: ["Review this scope", "Approve scope and run", "Approval starts the bounded engineer, check and QA workflow. Read the scope and frozen checks before proceeding."], accept: ["Accept this candidate", "Record acceptance", "Acceptance records your decision for this exact source candidate. It does not commit, merge or deploy."], resume: ["Continue saved work", "Resume work", "Resume uses the saved scope, check policy and cumulative approved limits."], extend: ["Request additional capacity", "Prepare extension for review", "Propose absolute cumulative totals, not extra counts. Hard ceilings remain 20 role calls and 5 fixes. Preparing a review starts no work."], "approve-extension": ["Review this extension", "Approve extension", "Approval records additional capacity for the exact proposal below. Resume is a separate step and does not happen automatically."] };
   if (action === "approve" && run.dependency_update) labels.approve = ["Review this scope", "Approve scope", "Scope approval pauses before engineering. Dependency installation needs its own exact review and approval above."];
   if (action === "resume" && run.blocked_kind === "execution_readiness") labels.resume = ["Retry the selected runtime", "Retry readiness check", "Recheck the saved execution route and runtime before reserving a role call. Work continues only if the check passes."];
+  if (action === "resume" && run.blocked_kind === "handoff") labels.resume = ["Review the engineer handoff", "Request corrected handoff", "Review the latest engineer report in Activity or History. This uses one approved engineer call to clarify implementation blockers and pending verification. Scope, evidence requirements and spent calls stay unchanged."];
   const [heading, buttonText, help] = labels[action];
   const form = node("form"); form.append(node("h3", "", heading), node("p", "action-help", help));
   const identity = action === "approve" ? run.scope.scope_hash : action === "accept" ? run.candidate : action === "approve-extension" ? run.extension.extension_hash : null;
   if (identity) { const code = node("code", "identifier action-id", identity); code.title = "Exact reviewed identifier"; form.append(code); }
   if (["approve", "accept", "approve-extension"].includes(action)) addField(form, "actor", "Your name (local attribution)");
+  if (action === "resume" && run.blocked_kind === "handoff") addField(form, "unblock_reason", "What should the corrected handoff clarify?", { multiline: true });
   if (action === "resume" && run.blocked_kind === "prerequisite") addField(form, "unblock_reason", "What prerequisite has been resolved?", { multiline: true });
   if (action === "extend") {
     const limits = node("div", "limit-inputs");

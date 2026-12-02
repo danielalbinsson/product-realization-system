@@ -25,10 +25,14 @@ The coordinator supplies actual request/target context, existing role prompts/te
 | Role | Report content |
 |---|---|
 | Product lead | `status` (`ready`/`blocked`), `summary`, `brief`, `scope`, `implementation_plan`, `acceptance_criteria`, `execution_prerequisites`, `blockers` |
-| Engineer | `status` (`implemented`/`blocked`), `summary`, `changed_files`, `blockers` |
+| Engineer | `status` (`implemented`/`blocked`), `summary`, `changed_files`, implementation `blockers`, typed `verification_pending` |
 | Independent QA | `verdict` (`accept`/`changes_requested`/`blocked`), `summary`, `findings` with severity/description/path, per-criterion `acceptance` with criterion/verdict/evidence, `blockers` |
 
 Lead `ready` means **proposal ready for human review**, not implementation or integration complete. Future credentials or scope approval belong in `execution_prerequisites`; they are not planning blockers if a concrete scope can still be proposed. Lead `blocked`/`blockers` are for an inability to produce that proposal at all.
+
+New engineer calls must separate implementation prerequisites from unobserved verification. A complete implementation returns `status=implemented`, `blockers=[]`, and `verification_pending` containing up to 24 `{kind, detail}` objects. Allowed kinds are `frozen_checks`, `host_verification` and `independent_qa`; each detail is 1–2,000 characters. The coordinator then runs the unchanged frozen checks and enforces the existing host-verification and QA gates. A pending item is an explicit unknown, never a pass, waiver, recipe registration or permission to access the native clipboard. `status=blocked` with concrete implementation blockers still stops for prerequisites. Saved legacy four-field reports keep their original payload and validation; old blocker prose is never reclassified by text matching.
+
+An engineer report combining `status=implemented` with nonempty `blockers`, reporting blocked without a concrete blocker, or supplying blank pending details stops with `blocked_kind=handoff`. No checks, QA, automatic correction or fix round starts. An operator may explicitly request a fresh engineer handoff with a nonblank correction reason; normal scope, source, execution-readiness and remaining-capacity gates still apply. The previous report and charged attempts remain intact. Missing remaining capacity requires the ordinary exact extension review. The next engineer sees bounded operator-resolution and approved-extension explanations as untrusted context, without evidence or additional authority.
 
 The engineer writes only the approved change and preserves unrelated work. QA is a separate invocation with a fresh role context and read-only target access. Both use the same user's credential; separate invocations provide process/context independence, not separate authenticated identities.
 
