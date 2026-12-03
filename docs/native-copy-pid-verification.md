@@ -1,5 +1,8 @@
 # Prepare and review native Copy PID verification
 
+Current repair checkpoint (2026-12-03): the eighth product QA report passes all five criteria but remains globally blocked. The original scope separately requires a native desktop check with a controlled live loopback listener and known OS PID. The earlier synthetic fixture does not establish that prerequisite. A bounded [live-prerequisite and state-display repair](native-copy-pid-live-repair-scope.md) is in progress; the earlier preparation/registration checkpoints below are historical and must not be read as the current run outcome. The candidate is unchanged, eight calls are consumed with effective capacity eight, and the task is not accepted. No additional real-run registration/write or native execution follows from this repair document.
+
+
 The downloaded **verification setup request** describes missing evidence; it is not an executable verification recipe. The approved implementation now supplies a separately reviewable guided native helper and its narrow evidence-only path. Implementation QA and compile-only preparation passed. The user separately approved the exact registration review, and that recipe is now configured. Actual native execution still requires the user’s explicit **Run verification** action; no native observation or passing receipt is claimed. See [approved implementation scope](native-copy-pid-scope.md), [independent QA and limits](native-copy-pid-qa.md) and [current status](current-status.md).
 
 ## What this can establish

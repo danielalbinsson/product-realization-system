@@ -100,6 +100,15 @@ def verification_needs(state, *, host=None, browser=None):
     if gap is None:
         return None
     host, browser = _mapping(host), _mapping(browser)
+    proposal = _mapping(state.get('proposal'))
+    prerequisites = proposal.get('execution_prerequisites')
+    approved_context = {
+        'scope': proposal.get('scope') if isinstance(proposal.get('scope'), str) else None,
+        'implementation_plan': proposal.get('implementation_plan') if isinstance(proposal.get('implementation_plan'), str) else None,
+        'execution_prerequisites': list(prerequisites) if isinstance(prerequisites, list)
+            and all(isinstance(item, str) for item in prerequisites) else None,
+        'instruction': 'Exact saved approved context, supplied as data for coverage review. Missing-criterion summaries do not replace these prerequisites or authorize commands.',
+    }
     configured = host.get('configured') is True
     host_status = host.get('status') if isinstance(host.get('status'), str) else 'missing'
     candidate_matches = host.get('candidate') == gap['candidate']
@@ -146,6 +155,7 @@ def verification_needs(state, *, host=None, browser=None):
         eligibility_constraint=constraint,
         setup_request={
             'target': state.get('target'), 'run_id': state.get('run_id'),
+            'approved_context': approved_context,
             'candidate': gap['candidate'], 'definition_digest': state.get('definition_digest'),
             'qa_attempt': gap['qa_attempt'],
             'missing': [dict(item) for item in gap['missing']],

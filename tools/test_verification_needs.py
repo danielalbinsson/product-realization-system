@@ -54,6 +54,20 @@ class VerificationNeedsTests(unittest.TestCase):
         self.assertEqual(view['setup_request']['missing'], view['missing'])
         self.assertEqual(view['setup_request']['candidate'], CANDIDATE)
 
+    def test_setup_packet_preserves_full_approved_context_without_executing_or_rewriting_it(self):
+        state = state_fixture()
+        state['proposal'].update(scope='Copy the PID; preserve other actions.',
+            implementation_plan='Use event tests and real native observation.',
+            execution_prerequisites=['A native desktop run with a controlled live loopback listener and known OS PID.'])
+        context = verification_needs(state)['setup_request']['approved_context']
+        self.assertEqual(context['scope'], state['proposal']['scope'])
+        self.assertEqual(context['implementation_plan'], state['proposal']['implementation_plan'])
+        self.assertEqual(context['execution_prerequisites'], state['proposal']['execution_prerequisites'])
+        context['execution_prerequisites'].clear()
+        self.assertEqual(len(state['proposal']['execution_prerequisites']), 1)
+        state['proposal']['execution_prerequisites'] = {'command': 'not executable context'}
+        self.assertIsNone(verification_needs(state)['setup_request']['approved_context']['execution_prerequisites'])
+
     def test_no_candidate_or_latest_recorded_report_binding_means_no_projection(self):
         for field in ('source_before', 'source_after'):
             state = state_fixture(); state['attempts'][0][field] = 'c' * 64

@@ -1,0 +1,35 @@
+# Repair the live Copy PID prerequisite
+
+The original approved scope required native clipboard paste and visible confirmation with a controlled loopback listener and known OS PID. Passing the five product criteria with the earlier synthetic native fixture did not fulfill that separate prerequisite. The eighth QA report therefore passed the criteria while leaving the run blocked. The candidate, source, scope and eight consumed/effective calls remain unchanged.
+
+This repair implements the missing verification route and corrects the stale verification view. It is not a new product feature or a change to the original QA requirements. See the [bounded repair scope](native-copy-pid-live-repair-scope.md).
+
+## Live route and earlier evidence
+
+The new `live_copy_pid.py` helper and `live_copy_pid_recipe.py` recipe generator prepare the actual `sherlock` binary from exact candidate Cargo/lock/source inputs, using locked offline dependencies. They do not use the synthetic constructor wrapper. At runtime, the route owns controlled target/control loopback listeners, requires both children to remain alive, establishes their real OS process identities, and uses actual CLI/native filtered-owner observations before paste and feedback checks. The guided instructions explicitly select the Processes view, and capture remains guarded to the owned window throughout. The expected paste PID comes from the owned child handle, never from untrusted clipboard content or a synthetic fixture constant.
+
+The receiver retains the original unchanged-change-count refusal before content read, stable-metadata comparison and unexpected-payload redaction. Its default remains compatible with the earlier `991102` fixture; the live route supplies the trusted expected OS PID explicitly. No unrelated clipboard content is logged, seeded, backed up or restored.
+
+Prior proof is bound to the actual protected current run and full definition digest. Actual native execution additionally requires a fresh protected running attempt with the matching frozen live recipe and binding hash; it cannot overwrite the old proof. Earlier evidence is retained under its actual identity: the reviewed recipe/receipt/executable/helper and twelve artifact hashes are bound explicitly, earlier artifacts are copied beneath `prior/`, and the two earlier observations remain attributed to the fixture. The live route adds owner/paste/feedback observations with at most ten new artifacts, for a maximum of twenty-two artifacts. Prior fixture evidence does not become live evidence through copying.
+
+These are implementation facts and intended observation paths, not successful live results. Offline compilation, pure guards and preparation cannot establish native paste or timing behavior.
+
+## Preserve the complete approved context
+
+The proposal already carries typed execution prerequisites, but the earlier downloaded setup request omitted them. It exposed the two missing criteria and generic requirements without the complete approved context. The reusable repair adds read-only `approved_context` containing the exact saved scope, implementation plan and execution prerequisites, plus a prerequisite disclosure in the review UI. It changes no approval semantics and cannot waive a requirement. Independent QA must verify that the downloaded packet and UI retain the full original context.
+
+## What the corrected view must show
+
+A recorded earlier receipt must remain visible as earlier evidence. When the current prerequisite is missing, the current panel must state that gap and lead to the applicable verification review instead of implying that the older recipe completed the task. Preparing or reviewing a recipe starts no native work, consumes no delivery model call and grants no capacity or acceptance.
+
+## Separate review before real use
+
+The repaired helper must finish offline checks and independent QA before a concrete review names its exact candidate, recipe and helper hashes, prior-proof binding, listener/window ownership, clipboard/capture effects, time bounds and cleanup. New real-run metadata writes and actual native execution require their applicable explicit decisions. This document does not register or execute the helper.
+
+Engineer checks: ten live-adapter tests and eleven existing Copy PID tests passed; read-only validation of candidate, definition, prior recipe/receipt/executable/helper and all twelve prior artifacts succeeded. The corrected final offline preparation compiled the unmodified actual `sherlock` entrypoint and Swift tools, records `prepared_not_verified` with no provenance errors, and deliberately leaves the report blocked. Its version-two prepared review/recipe and provenance supersede the first preparation; the earlier binary hashes must not be used for final review. The exact candidate/source, helper/build binaries, prior receipt and all twelve prior artifacts are recorded in the prepared review; sixteen independent attribution checks approved that mapping for the implementation, without authorizing runtime effects. Prepared binary hashes attribute that preparation only: an approved runtime rebuild may differ in debug-path bytes and must record/check its own executable hashes. This remains compile-only evidence: no native app, listener socket, clipboard action or capture was executed. Independent QA and actual live native behavior are not inferred from these checks.
+
+Core checks: all 75 CI commands passed on their initial run, without reruns. Independent QA passed 29 native tests (ten live-adapter, eleven existing Copy PID and eight independent contracts), four history/HTTP tests, and sixteen version-two source/build attribution checks. Desktop/narrow GUI QA passed 32 initial assertions plus nine bounded header-fix confirmation assertions at 1440/320. A long badge compressed the Back button; a minimal wrapping/no-shrink correction restored readability, confirmed with inspected screenshots. The initial defect and correction are retained in the [independent QA report](native-copy-pid-live-qa.md). These are implementation/static/fixture checks, not actual live native proof.
+
+Read-only preservation matched all 2,940 current-run snapshot files, the unchanged candidate/source, eight calls and the valid prior receipt. The idle primary dashboard restarted safely with its existing Codex connection, three projects and registry. The current next actor is the factory operator preparing the verifier; the user is not directed to an unavailable action.
+
+Current state: implementation and independent QA are complete. The exact six-file registration-only review is prepared but not yet approved. No new recipe has been registered and no new native app/socket/capture/clipboard work has run. After the later applicable review and registration, explicit user execution remains separate. The task is still blocked and unaccepted. No new live native result is claimed, and the task remains blocked and unaccepted. The final handoff will record observed checks, limitations and the exact later review rather than infer a pass from the mechanism.

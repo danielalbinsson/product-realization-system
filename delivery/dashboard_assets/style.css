@@ -231,3 +231,5 @@
 .verification-setup { margin-top: 24px; }
 .verification-setup > p, .verification-setup > ul, .verification-setup > button { margin-top: 18px; }
 .evidence-secondary > .detail-section:first-of-type { margin-top: 18px; }
+.detail-top { flex-wrap: wrap; }
+.detail-top > .back-button { flex-shrink: 0; white-space: nowrap; }

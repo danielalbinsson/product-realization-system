@@ -82,6 +82,7 @@ function statusLabel(run) {
   if (run.verification_needs?.status === "ready_for_review") return "Evidence ready for review";
   const check = run.verification_task;
   if (check?.configured && run.status === "blocked" && run.blocked_kind === "prerequisite") {
+    if (check.status === "additional_required") return "Additional verification needed";
     if (check.can_continue) return "Verification passed";
     if (check.progress?.status === "action_required") return "Your action needed";
     if (["running", "started"].includes(check.status)) return "Verifying prerequisite";
@@ -1232,11 +1233,13 @@ function renderHostVerification(refs, run) {
   const progress = check.progress || {}; const key = `${state.project}/${run.id}`;
   setText(refs.title, check.title || "Desktop verification"); setText(refs.description, check.description || "Run the missing check and record evidence before continuing to QA.");
   if (!check.evidence_only && typeof browserPlanVisible === "function" && browserPlanVisible(run) && ["unavailable", "review"].includes(check.status)) { refs.panel.hidden = true; return; }
-  const labels = { review: "Ready to verify", reserved: "Preparing verification", running: "Verification is running", passed: "Verification passed", recorded: "Evidence recorded; QA is paused", failed: "Verification failed", blocked: "Verification needs attention", cancelled: "Verification cancelled", interrupted: "Saved verification needs inspection", unavailable: "Verification is unavailable" };
+  const labels = { review: "Ready to verify", reserved: "Preparing verification", running: "Verification is running", passed: "Verification passed", recorded: "Evidence recorded; QA is paused", additional_required: "Saved evidence is valid; another check is needed", failed: "Verification failed", blocked: "Verification needs attention", cancelled: "Verification cancelled", interrupted: "Saved verification needs inspection", unavailable: "Verification is unavailable" };
   setText(refs.status, progress.label || labels[check.status] || "Verification needed");
   const instructions = progress.instructions || progress.instruction || check.instructions || check.instruction;
   const waitingForWorker = check.can_continue && state.job?.status === "running";
-  setText(refs.instruction, check.notice || (check.can_record ? "The observations passed. Record this evidence without running QA or changing the approved call limit." : check.evidence_only && check.can_run ? "Review and run this evidence-only check. No delivery role call or capacity approval occurs." : null) || (waitingForWorker ? "The evidence is recorded. Continue to QA becomes available when the active factory job has finished." : Array.isArray(instructions) ? instructions.join("\n") : instructions || (check.can_continue ? "The required observations are recorded. Continue to QA to have the candidate reviewed again." : check.can_run ? "Review the local effects below, then run verification. The check will guide you through any native-app actions it needs." : "Inspect the recorded result below before retrying this check.")));
+  const capacityExhausted = check.can_continue && Number.isInteger(run.budgets?.consumed?.max_invocations) && run.budgets.consumed.max_invocations >= run.budgets.effective.max_invocations;
+  const capacityNotice = capacityExhausted ? "Record the passing result first. QA remains paused because all approved calls are used; review additional QA capacity separately." : "";
+  setText(refs.instruction, check.notice || capacityNotice || (check.can_record ? "The observations passed. Record this evidence without running QA or changing the approved call limit." : check.evidence_only && check.can_run ? "Review and run this evidence-only check. No delivery role call or capacity approval occurs." : null) || (waitingForWorker ? "The evidence is recorded. Continue to QA becomes available when the active factory job has finished." : Array.isArray(instructions) ? instructions.join("\n") : instructions || (check.can_continue ? "The required observations are recorded. Continue to QA to have the candidate reviewed again." : check.can_run ? "Review the local effects below, then run verification. The check will guide you through any native-app actions it needs." : "Inspect the recorded result below before retrying this check.")));
   const facts = progress.details && typeof progress.details === "object" ? progress.details : {};
   setText(refs.feedback, facts.last_check ? `Step not verified yet: ${facts.last_check}` : ""); refs.feedback.hidden = !facts.last_check;
   const factSignature = JSON.stringify(facts);
@@ -1261,7 +1264,7 @@ function renderHostVerification(refs, run) {
     if (flags[1]) add("Check this step", "capture", false);
     if (flags[2]) add("Next verification step", "next", false);
     if (flags[3]) add("Cancel verification", "cancel", false, true);
-    if (flags[4]) add("Continue to QA", "continue-verified", state.job?.status === "running");
+    if (flags[4]) add(capacityExhausted ? "Record result; review QA capacity" : "Continue to QA", "continue-verified", state.job?.status === "running");
     if (flags[5]) add("Record evidence; keep QA paused", "record-verification", state.job?.status === "running");
     refs.controls.dataset.signature = controlSignature; if (focused) refs.controls.querySelector(`[data-host-action="${focused}"]`)?.focus({ preventScroll: true });
   }

@@ -496,8 +496,8 @@ class HostVerification:
             raise WorkError("Verification receipt changed.")
         if receipt["candidate"] != state["expected_fingerprint"] or receipt["recipe_hash"] != recipe["recipe_hash"] or receipt["definition_digest"] != state["definition_digest"]:
             raise WorkError("Verification receipt belongs to an earlier candidate or recipe.")
-        attachment = self._attachment(state, receipt_hash, receipt)
-        if require_blocker and receipt["blocker_hash"] != blocker_digest(state) and attachment is None:
+        self._attachment(state, receipt_hash, receipt)
+        if require_blocker and receipt["blocker_hash"] != blocker_digest(state):
             raise WorkError("Verification receipt belongs to an earlier blocker.")
         attempt = self._attempt(journal["attempt_id"])
         for item in receipt["report"]["artifacts"]:
@@ -533,7 +533,26 @@ class HostVerification:
             result["actor_suggestion"] = (state.get("approval") or {}).get("actor", "")
             journal_path = self.directory / "journal.json"
             journal = self._read_json(journal_path) if journal_path.exists() or journal_path.is_symlink() else None
-            if (journal and journal.get("status") == "passed" and state.get("host_verification_receipt") == journal.get("receipt_hash")
+            # A later QA prerequisite is not evidence that an attached receipt
+            # changed. Validate its immutable lineage and show it as historical
+            # proof, without authorizing the old helper or QA continuation.
+            if (journal and journal.get('status') == 'passed'
+                    and journal.get('recipe_hash') == recipe['recipe_hash']
+                    and state.get('host_verification_receipt') == journal.get('receipt_hash')
+                    and state['status'] == 'blocked' and state.get('blocked_kind') == 'prerequisite'):
+                receipt = self.receipt(state, journal['receipt_hash'], require_blocker=False)
+                self.work._assert_source(state)
+                self.work._assert_approval(state)
+                result.update({key: journal.get(key) for key in ('attempt_id', 'actor', 'started_at', 'finished_at', 'report', 'receipt_hash')})
+                result.update(status='additional_required', can_run=False, can_continue=False, can_record=False,
+                    evidence_directory=str(self._attempt(journal['attempt_id'])),
+                    additional_requirements=[state.get('reason') or 'Review the current saved prerequisite.'],
+                    notice='Your recorded verification remains valid for the same candidate. QA requires an additional observation: '
+                           + (state.get('reason') or 'Review the current saved prerequisite.')
+                           + ' Prepare a separately reviewed check for that requirement; repeating the old check does not resolve it.')
+                return result
+            if (journal and journal.get("status") == "passed" and journal.get('recipe_hash') == recipe['recipe_hash']
+                    and state.get("host_verification_receipt") == journal.get("receipt_hash")
                     and not (state["status"] == "blocked" and state.get("blocked_kind") == "prerequisite")):
                 receipt = self.receipt(state, journal["receipt_hash"], require_blocker=False)
                 result.update({key: journal.get(key) for key in ("attempt_id", "actor", "started_at", "finished_at", "report", "receipt_hash")})
