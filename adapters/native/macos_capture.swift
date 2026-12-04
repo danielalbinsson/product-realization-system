@@ -56,9 +56,10 @@ case "ocr":
         query.recognitionLevel = .accurate
         query.recognitionLanguages = ["en-US"]
         query.usesLanguageCorrection = false
-        // The magnifier sits left of the input text and OCR can read it as Q.
-        // Crop it out instead of accepting extra characters in the query value.
-        query.regionOfInterest = CGRect(x: 0.246, y: 0.875, width: 0.606, height: 0.08)
+        // Keep the entire first glyph in shadowless window captures. The text
+        // starts near x=.240; x=.246 clipped its leading character. Preserve
+        // the right edge and retain exact query matching in the adapter.
+        query.regionOfInterest = CGRect(x: 0.236, y: 0.875, width: 0.616, height: 0.08)
         try VNImageRequestHandler(url: URL(fileURLWithPath: arguments[1])).perform([query])
         let queryLines = (query.results ?? []).prefix(8).compactMap { $0.topCandidates(1).first?.string }
         emit(["lines": rows, "query_lines": queryLines])
