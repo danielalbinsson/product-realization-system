@@ -65,7 +65,7 @@ class GitHubIndependentTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
         self.target = Path(self.temp.name).resolve()/'app'; self.target.mkdir()
-        self.git('init','-q'); self.git('config','user.name','Independent QA'); self.git('config','user.email','qa@example.test')
+        self.git('init','-q','-b','main'); self.git('config','user.name','Independent QA'); self.git('config','user.email','qa@example.test')
         (self.target/'README.md').write_text('Synthetic baseline\n')
         self.git('add','README.md'); self.git('commit','-qm','Baseline')
         self.base = self.git('rev-parse','HEAD')
