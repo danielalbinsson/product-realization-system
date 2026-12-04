@@ -1,6 +1,8 @@
 """Read-only, plain-language project and run presentation from recorded evidence."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 CHECK_LIMIT = 64
 TEXT_LIMIT = 1200
 
@@ -190,7 +192,9 @@ def present_run(state, *, live=False, task=None):
     return {'title': run_title(state, task), 'status_label': label, 'summary': summary or role,
             'summary_source': outcome_source if status in {'accepted', 'awaiting_acceptance'} else 'coordinator',
             'current_activity': role, 'next_action': action, 'consequence': consequence,
-            'updated_at': state.get('updated_at', state.get('created_at')), 'verification_summary': verified['summary'],
+            'updated_at': state.get('updated_at', state.get('created_at')),
+            'completed_at': mapping(state.get('acceptance')).get('at') if status == 'accepted' else None,
+            'verification_summary': verified['summary'],
             'section': section, 'run_id': state.get('run_id')}
 
 
@@ -289,6 +293,20 @@ def run_guidance(state, presentation, *, live=False, host=None, actions=(), job_
     return guide
 
 
+def _completion_order(item):
+    """Recorded completion leads history; unknown dates follow without reordering ties."""
+    value = item.get('completed_at') or item.get('updated_at')
+    if not isinstance(value, str):
+        return (0, 0)
+    try:
+        stamp = datetime.fromisoformat(value.replace('Z', '+00:00'))
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        return (1, stamp.timestamp())
+    except (ValueError, OverflowError, OSError):
+        return (0, 0)
+
+
 def project_groups(tasks, unlinked_runs, profile):
     groups = []
     for key, label in [('needs_decision', 'Needs you'), ('in_progress', 'Working now'), ('up_next', 'Up next'), ('done', 'Completed'), ('closed', 'Closed without acceptance')]:
@@ -304,6 +322,8 @@ def project_groups(tasks, unlinked_runs, profile):
         for run in unlinked_runs:
             if mapping(run.get('presentation')).get('section') == key:
                 items.append(dict(run['presentation'], kind='run', id=run['id']))
+        if key in {'done', 'closed'}:
+            items.sort(key=_completion_order, reverse=True)
         if key == 'closed' and not items:
             continue
         groups.append({'id': key, 'label': label, 'items': items})

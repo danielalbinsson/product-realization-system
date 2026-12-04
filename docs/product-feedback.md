@@ -152,3 +152,19 @@ Evidence: after accepting NoShitSherlock's Copy PID feature, the operator could 
 Implemented within the approved [scope](github-handoff-scope.md): a separate accepted-work GitHub handoff, model-free CLI actions, exact destination/history/visibility/PR review, explicit create-only feature-branch publication and draft PR receipt, existing-fork support, and read-only interruption reconciliation. The original read-only forge port and delivery acceptance remain unchanged. The local commit step is preserved. Missing setup is explained instead of selecting a repository from a username. See [flow and boundaries](github-handoff.md) and [independent verification](github-handoff-qa.md).
 
 Still separate: reviewed creation/connection of a first product repository, publishing its initial baseline, and creating a contributor fork. Observable acceptance for that follow-up: a no-remote product can review the actual repository identity/visibility and baseline contents/history before separately authorizing its creation and initial publication, then prepare a feature PR against that baseline without any inferred profile destination, permission escalation or automatic release. This setup gap is not complete merely because existing-repository PR publication is implemented.
+
+
+### 2026-12-04 — Completed history must lead with the latest accepted version
+
+Evidence: the operator opened the first Completed row expecting the latest NoShitSherlock task, but priority/creation order put old accepted tasks first. Those tasks correctly refused a current-source commit, making the handoff appear broken.
+
+Implemented: combine linked and unlinked completed history, sort by recorded acceptance time descending (legacy update-time fallback, unknown dates last), preserve stable ties and pending priority order, and label both Completed surfaces “newest first”. Focused tests cover mixed history, timezone offsets, later metadata updates and unchanged pending recommendations. The source-match safeguard and old acceptance records remain unchanged.
+
+
+### 2026-12-04 — Close the GitHub loop with reviewed local updates
+
+Evidence: after completing the local commit/PR handoff, the operator asked how to pull the latest project after a PR merges. Publication alone left no reviewable source-update path. The earlier stale-acceptance message also obscured that completed tasks are historical versions.
+
+Implemented under [the sync scope](github-sync-scope.md): explicit GitHub/default-branch/PR checks, isolated fetches, exact incoming commit/file review and a separate clean fast-forward confirmation, with durable old/new sync receipts. Dirty/diverged/squashed/stale/active-work cases stop; no reset, rebase, stash or automatic pull is introduced. Historical acceptance stays original and cannot authorize changed source. See [usage and limits](github-sync.md) and [independent verification](github-sync-qa.md).
+
+The NoShitSherlock repository was separately created and connected after explicit user approval: its original baseline is public on `noshitsherlock/sherlock`, while the accepted feature commit remained local for the separate dashboard PR decision. This was an operator action, not an implemented automatic first-repository catalog. Generic reviewed repository/fork/bootstrap setup and safe divergence reconciliation remain separate gaps; do not mark them complete merely because one setup was performed manually.

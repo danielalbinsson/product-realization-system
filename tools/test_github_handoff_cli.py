@@ -23,7 +23,10 @@ class GitHubCLITests(unittest.TestCase):
             ('review-github', ['--upstream', 'owner/app', '--push-repository', 'contributor/app',
                 '--branch', 'factory/feature', '--title', 'Feature', '--body-file', '/outside/body.txt']),
             ('publish-github', ['--review-hash', 'a'*64, '--candidate', 'b'*64, '--actor', 'Reviewer']),
-            ('reconcile-github', ['--review-hash', 'a'*64, '--actor', 'Reviewer'])]
+            ('reconcile-github', ['--review-hash', 'a'*64, '--actor', 'Reviewer']),
+            ('github-sync-status', []), ('github-sync-check', []), ('github-sync-review', []),
+            ('github-sync-update', ['--review-hash', 'a'*64, '--actor', 'Reviewer']),
+            ('github-sync-reconcile', ['--actor', 'Reviewer'])]
         for action, extra in actions:
             with self.subTest(action=action):
                 args = self.parser().parse_args(['work', action, '--target', '/product', '--id', 'feature-1', *extra])

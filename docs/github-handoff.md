@@ -64,3 +64,8 @@ These actions are model-free. Store PR text outside the product source so it doe
 ## Supported bounds
 
 The first adapter supports ordinary `github.com` HTTPS/SSH remotes, the current GitHub CLI account, an existing local upstream-base ancestor, at most 100 unpublished commits, 4,096 reachable commits and a 128 MiB transfer pack. Unsupported/custom transports, unrelated or ahead-of-local bases and larger histories need manual Git handling. It does not create repositories/forks, initialize remote baselines, change permissions, or infer a product destination. Tests use disposable local repositories and scripted GitHub responses; a successful actual remote publication remains a separately authorized observation.
+
+
+## After the PR merges
+
+Use the separate [GitHub sync flow](github-sync.md) to check actual merged/default-branch state and review incoming changes. Only an explicit clean fast-forward update changes local source; PR publication or merge never pulls automatically. Old acceptance stays historical.

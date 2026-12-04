@@ -215,6 +215,10 @@ Inspect the commit range, visibility, exact base and proposed PR. Explicitly con
 
 If the app has no configured remote, stop at the setup guidance. Creating a GitHub repository, publishing an initial baseline and configuring existing remotes are separate reviewed setup steps; a username/profile repository is not an inferred product destination. See [setup, recovery and CLI details](github-handoff.md).
 
+### After the pull request merges
+
+Choose **GitHub updates** in the project toolbar, then explicitly **Check GitHub**. This observes the actual PR/default-branch state and fetches into separate storage without changing your project. For a clean same-history update, choose **Review update**, inspect the incoming files/commits, then confirm **Update local project**. A merge on GitHub alone never pulls source automatically. Dirty or diverged/squashed history needs manual reconciliation. Historical task acceptance remains readable and cannot verify newly fetched changes. See [sync, interruption handling and CLI commands](github-sync.md).
+
 ## 9. Add the next feature
 
 Return to the project's **Recommended next step** or work queue. Choose **Add task** to discuss an idea or ask what could be built next. You can also choose **Write task myself**.

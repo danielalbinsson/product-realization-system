@@ -236,6 +236,8 @@ The wizard recommends a setup from your saved idea and explains its choice. You 
 
 After **Create local commit**, the dashboard offers **Share for review**. Review the existing GitHub repository or fork, exact commit range, target branch and draft PR contents, then separately confirm **Publish branch and open draft PR**. No direct push access to the upstream is required when using an existing writable fork. Projects without an app remote get setup guidance; the factory never infers a repository from a username or creates one automatically. Interrupted publication uses read-only reconciliation before another explicit action. See [the GitHub handoff guide](docs/github-handoff.md) for setup boundaries, permissions and CLI commands.
 
+After a PR merges, choose **GitHub updates → Check GitHub → Review update → Update local project**. This separately reviewed sync only fast-forwards a clean local project; inspection fetches into isolated storage. Dirty or diverged history stops for manual handling. Old acceptance remains historical and remote changes do not inherit its QA result. See [the sync guide](docs/github-sync.md).
+
 ## Running the lifecycle: `delivery run`
 
 Every lifecycle demonstration before PRO-43 was a hand-written, uncommitted Python script, and

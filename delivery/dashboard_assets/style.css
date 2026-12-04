@@ -249,3 +249,8 @@
 .github-receipt { margin-top: 16px; }
 .handoff-github .field, .handoff-github input, .handoff-github textarea { min-width: 0; max-width: 100%; }
 .handoff-github [hidden] { display: none; }
+
+.sync-review { margin-top: 24px; }
+.sync-review h5 { font-size: 15px; line-height: 1.5; margin: 0 0 12px; }
+.sync-receipt { margin-top: 20px; }
+.github-sync .handoff-actions { flex-wrap: wrap; }

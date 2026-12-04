@@ -13,7 +13,7 @@ def register_work_parser(subparsers, handler):
     parser = subparsers.add_parser("work", help="real local lead/engineer/QA coordination with saved human gates")
     actions = parser.add_subparsers(dest="work_action", required=True)
     for action in ("start", "status", "resume", "approve", "accept", "recover", "extend", "approve-extension",
-                   "verify-register", "verify", "verification-status", "verification-step", "verification-recover", "continue-verified", "record-verification", "handoff-status", "review-commit", "create-commit", "github-status", "review-github", "publish-github", "reconcile-github", "dependencies-status", "dependencies-prepare", "dependencies-install", "dependencies-record", "dependencies-recover", "close-unaccepted", "create-follow-up"):
+                   "verify-register", "verify", "verification-status", "verification-step", "verification-recover", "continue-verified", "record-verification", "handoff-status", "review-commit", "create-commit", "github-status", "review-github", "publish-github", "reconcile-github", "github-sync-status", "github-sync-check", "github-sync-review", "github-sync-update", "github-sync-reconcile", "dependencies-status", "dependencies-prepare", "dependencies-install", "dependencies-record", "dependencies-recover", "close-unaccepted", "create-follow-up"):
         help_text = {"extend": "prepare a limit-only continuation review; executes nothing",
                      "approve-extension": "approve an exact extension; use resume to execute"}.get(action)
         command = actions.add_parser(action, help=help_text)
@@ -52,6 +52,10 @@ def register_work_parser(subparsers, handler):
             command.add_argument('--actor', required=True)
             if action == 'publish-github':
                 command.add_argument('--candidate', required=True)
+        elif action in {'github-sync-update', 'github-sync-reconcile'}:
+            command.add_argument('--actor', required=True)
+            if action == 'github-sync-update':
+                command.add_argument('--review-hash', required=True)
         elif action == 'create-commit':
             command.add_argument('--review-hash', required=True)
             command.add_argument('--candidate', required=True)
@@ -133,6 +137,16 @@ def handle_work(args, executor: ExecutionPort | None) -> int:
             state = coordinator.load()
             result = {'status': state['status'], 'declared': coordinator.dependency_declarations(state),
                       'recorded': bool(state.get('dependency_updates')), 'update': DependencyUpdates(coordinator).status()}
+            print(json.dumps(result, indent=2, ensure_ascii=False))
+            return 0
+        if action in {'github-sync-status', 'github-sync-check', 'github-sync-review', 'github-sync-update', 'github-sync-reconcile'}:
+            from delivery.github_sync import GitHubSync
+            sync = GitHubSync(coordinator)
+            if action == 'github-sync-check': result = sync.check()
+            elif action == 'github-sync-review': result = sync.review()
+            elif action == 'github-sync-update': result = sync.update(args.review_hash, args.actor)
+            elif action == 'github-sync-reconcile': result = sync.reconcile(args.actor)
+            else: result = sync.view()
             print(json.dumps(result, indent=2, ensure_ascii=False))
             return 0
         if action in {'github-status', 'review-github', 'publish-github', 'reconcile-github'}:

@@ -58,3 +58,8 @@ Keep Closed without acceptance distinct from Completed. Explain the actual capac
 ## GitHub handoff
 
 Extend the existing accepted-version panel with a ruled Share for review section after local save. Show an honest missing-remote setup state; never imply that acceptance or local commit published anything. Keep destination/title/body inputs stable through polling, bind confirmation to the visible reviewed facts and invalidate it after edits. Put commit history and exact identities under stable disclosures. Read-only review, explicit branch/PR publication and read-only interruption reconciliation need different action labels. Use an actual verified GitHub PR link for recorded outcomes, with historical rather than current-state wording. Keep the operational surface static; status updates do not need decorative motion.
+
+
+## GitHub sync
+
+A project-level GitHub updates button opens the newest completed task's sync section. Keep saved publication receipts separate from explicitly checked current PR state. Check, review, update and interruption inspection have distinct labels; all network or source effects are explained next to their controls. Preserve actor input, checkbox consent, diffs and commit disclosures across polling. Show old/new commits before a local update, retain history after it, and call older accepted tasks historical without implying that remote changes passed their QA. Reuse the ruled review desk sections and instant operational status changes.

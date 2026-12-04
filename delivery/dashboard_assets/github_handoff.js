@@ -63,9 +63,9 @@ function updateGitHubButtons(refs) {
   if (!refs?.value) return;
   const busy = state.busy || state.job?.status === "running";
   refs.review.disabled = Boolean(busy || !refs.value.can_review);
-  const changed = githubDraftChanged(refs); refs.warning.hidden = !changed;
+  const changed = githubDraftChanged(refs); refs.warning.hidden = !changed || Boolean(refs.value.receipt || refs.value.can_reconcile || !refs.value.can_review);
   if (refs.confirm) {
-    refs.confirm.disabled = Boolean(busy || changed || !refs.value.can_publish);
+    refs.confirm.disabled = Boolean(busy || (refs.value.can_review && changed) || !refs.value.can_publish);
     const branchPublished = refs.value.status === "branch_published";
     setText(refs.confirm, branchPublished ? "Create draft pull request" : "Publish branch and open draft PR");
     if (refs.confirmCopy) setText(refs.confirmCopy, branchPublished

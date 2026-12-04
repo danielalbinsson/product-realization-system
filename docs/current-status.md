@@ -190,3 +190,8 @@ This completes additive packages only. Existing-package upgrades/removals/catego
 ## Reviewed GitHub handoff after acceptance
 
 The approved [GitHub handoff](github-handoff.md) extends accepted local commits with read-only destination review, explicit create-only feature publication/draft PR creation, existing writable-fork support and durable read-only reconciliation after uncertainty. It does not widen the existing read-only forge port or turn acceptance into release. Missing product remotes require separate setup; new repository/fork creation and initial baseline publication are outside this slice. Verification and actual-publication limits are recorded in [the QA report](github-handoff-qa.md).
+
+
+## Reviewed local GitHub updates
+
+The approved [sync flow](github-sync.md) adds explicit PR/default-branch inspection, isolated fetch, incoming-file/commit review and a separate clean fast-forward confirmation. Original acceptance stays historical; dirty, diverged, unsupported, stale and interrupted work cannot be silently pulled or repaired. [ADR-0011](adr/0011-reviewed-local-github-updates.md) records the local transition/evidence boundary and [independent QA](github-sync-qa.md) records actual tested limits. The operator separately approved and observed initial NoShitSherlock baseline publication and a read-only authenticated local-ahead check; no feature PR or local source update was inferred from that setup.

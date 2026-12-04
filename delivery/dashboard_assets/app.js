@@ -129,6 +129,7 @@ function openBoardItem(item) {
 }
 function renderQueue() {
   const groups = boardGroups();
+  $("github-updates").disabled = !groups.some((group) => group.id === "done" && group.items.some((item) => item.run_id || item.kind === "run"));
   $("project-overview").setAttribute("aria-current", String(state.selection === "project"));
   const signature = JSON.stringify([groups, state.unlinkedRuns, state.selection, state.taskId, state.run]);
   if ($("queue").dataset.signature === signature) return;
@@ -136,7 +137,7 @@ function renderQueue() {
   const focused = document.activeElement?.dataset.queueKey;
   const children = [];
   for (const group of groups) {
-    const sectionNode = node("section", "queue-section"); sectionNode.append(node("h3", "queue-group", group.label));
+    const sectionNode = node("section", "queue-section"); sectionNode.append(node("h3", "queue-group", group.id === "done" ? `${group.label} · newest first` : group.label));
     for (const item of group.items) {
       const selected = item.kind === "task" ? state.taskId === item.id : item.kind === "run" ? state.run === (item.run_id || item.id) : state.selection === "profile";
       const button = queueButton(item.title, item.summary || item.current_activity, item.next_action, `${item.kind}:${item.id}`, selected);
@@ -178,7 +179,7 @@ function renderProjectOverview() {
     next.append(action, node("p", "guidance-consequence", recommendation.consequence)); content.append(next);
   }
   for (const group of groups) {
-    const block = node("section", `overview-group overview-${group.id}`); block.append(node("h3", "", group.label));
+    const block = node("section", `overview-group overview-${group.id}`); block.append(node("h3", "", group.id === "done" ? `${group.label} · newest first` : group.label));
     if (!group.items.length) block.append(node("p", "overview-empty", boardEmpty(group.id)));
     for (const item of group.items) {
       const row = node("article", "overview-row");
@@ -479,6 +480,7 @@ function renderDetail(run) {
   renderForm(run);
 }
 async function selectProject(id) {
+  $("github-updates").disabled = true;
   rememberDiscussion();
   $("project-overview").disabled = false; $("add-task").disabled = false; $("review-profile").disabled = false;
   rememberTaskFields(); rememberIntakeFields(); state.selection = "project"; state.taskId = null; state.taskRefs = null; state.tasks = []; state.unlinkedRuns = []; state.profile = null; state.overview = null; state.view = "project"; state.viewRevision += 1;
@@ -522,8 +524,8 @@ function renderJob() {
     }
     return;
   }
-  if (["preview-start", "preview-stop", "preview-restart", "review-commit", "create-commit", "review-github", "publish-github", "reconcile-github"].includes(job.action)) {
-    const labels = { "preview-start": "Starting the preview", "preview-stop": "Stopping the preview", "preview-restart": "Restarting the preview", "review-commit": "Preparing the change review", "create-commit": "Creating the local commit", "review-github": "Reviewing the GitHub destination", "publish-github": "Publishing the reviewed draft pull request", "reconcile-github": "Checking the saved GitHub outcome" };
+  if (["preview-start", "preview-stop", "preview-restart", "review-commit", "create-commit", "review-github", "publish-github", "reconcile-github", "check-github-sync", "review-github-sync", "update-github-sync", "reconcile-github-sync"].includes(job.action)) {
+    const labels = { "preview-start": "Starting the preview", "preview-stop": "Stopping the preview", "preview-restart": "Restarting the preview", "review-commit": "Preparing the change review", "create-commit": "Creating the local commit", "review-github": "Reviewing the GitHub destination", "publish-github": "Publishing the reviewed draft pull request", "reconcile-github": "Checking the saved GitHub outcome", "check-github-sync": "Checking GitHub and the merged pull request", "review-github-sync": "Preparing the exact local update", "update-github-sync": "Updating the reviewed local project", "reconcile-github-sync": "Inspecting the saved local update" };
     setNotice("job-notice", job.error || (job.status === "running" ? `${labels[job.action]}…` : "The handoff step finished. Review its result in the accepted version panel."), job.error ? "error" : "");
     if (state.refs?.dependencies && typeof updateDependencyButtons === "function") updateDependencyButtons(state.refs.dependencies);
     if (state.refs?.acceptedHandoff && typeof updateAcceptedButtons === "function") updateAcceptedButtons(state.refs.acceptedHandoff);
@@ -597,6 +599,7 @@ async function start() {
   $("add-task").addEventListener("click", () => openDiscussion());
   $("project-overview").addEventListener("click", showProjectOverview);
   $("review-profile").addEventListener("click", openProfile);
+  $("github-updates").addEventListener("click", openProjectGitHubSync);
   if (!token) { connectionFailure({ status: 401 }); return; }
   await connect(); setInterval(() => { if (!document.hidden) poll(); }, 2500);
 }
