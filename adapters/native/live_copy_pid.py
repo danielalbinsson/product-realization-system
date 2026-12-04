@@ -241,10 +241,27 @@ def feedback_diagnosis(samples, *, started=None, deadline=None):
 
 
 class LiveCopyPIDVerification(CopyPIDVerification):
-    def prepare(self):
-        if sys.platform != 'darwin': raise VerificationBlocked('Native preparation requires macOS.')
+    feedback_step = 'live-native-feedback'
+    feedback_prefix = 'live'
+    feedback_subject = 'Owned live row'
+
+    def load_binding(self):
         self.binding = json.loads(read_regular(self.args.prior_binding, 1024 * 1024))
         self.prior = validate_prior(self.binding, self.args.target)
+
+    def feedback_pid(self):
+        return self.target.pid
+
+    def feedback_identity(self):
+        return dict(owned_pid=self.target.pid, assigned_port=self.target_port)
+
+    def classify_feedback(self, ocr):
+        return classify_live(ocr['lines'], pid=self.target.pid, port=self.target_port,
+            control_pid=self.control.pid, marker=self.query_marker, query_lines=ocr['query_lines'])
+
+    def prepare(self):
+        if sys.platform != 'darwin': raise VerificationBlocked('Native preparation requires macOS.')
+        self.load_binding()
         self.build_root = self.output/'live-build'; self.build_root.mkdir()
         source = self.args.target.resolve()
         entries = [source/'Cargo.toml', source/'Cargo.lock', *sorted((source/'src').rglob('*'))]
@@ -304,7 +321,7 @@ class LiveCopyPIDVerification(CopyPIDVerification):
         self.query_lines = ocr.get('query_lines', [])
         return self.last_observation
 
-    def execute_native(self):
+    def begin_native(self):
         expected = Path(self.binding['attempt_directory']).parent
         if self.output.parent != expected or not re.fullmatch(r'[a-f0-9]{24}', self.output.name):
             raise VerificationBlocked('Native execution requires this run’s protected reviewed verification attempt.')
@@ -325,6 +342,8 @@ class LiveCopyPIDVerification(CopyPIDVerification):
         carried = validate_prior(self.binding, self.args.target, copy_to=self.output)
         self.observations.extend(carried['observations'])
         self.artifacts.extend(dict(path=item['path'], description=item['description']) for item in carried['artifacts'])
+    def execute_native(self):
+        self.begin_native()
         capabilities = self.helper('preflight'); self.provenance['desktop_capabilities'] = capabilities
         if not capabilities.get('screen_capture'): raise VerificationBlocked('Existing macOS screenshot permission is required; no permission is requested or granted.')
         self.target, self.target_port = self.server(); self.control, self.control_port = self.server()
@@ -369,9 +388,9 @@ class LiveCopyPIDVerification(CopyPIDVerification):
                 for sample in take['samples']:
                     sample.pop('ocr', None)
             diagnostics['diagnostic_error'] = 'OCR exceeded the bounded diagnostic size; no passing timing decision is permitted.'
-            atomic(self.output/'live-feedback-observations.json', diagnostics)
+            atomic(self.output/(self.feedback_prefix+'-feedback-observations.json'), diagnostics)
             raise VerificationBlocked(diagnostics['diagnostic_error'])
-        atomic(self.output/'live-feedback-observations.json', diagnostics)
+        atomic(self.output/(self.feedback_prefix+'-feedback-observations.json'), diagnostics)
 
     def _feedback_ocr(self, sample):
         raw = self.helper('ocr', self.output/sample['path'])
@@ -386,8 +405,7 @@ class LiveCopyPIDVerification(CopyPIDVerification):
                 diagnostic['lines'].pop()
         sample['ocr'] = diagnostic
         sample['ocr_status'] = 'recorded'
-        sample['state'] = classify_live(ocr['lines'], pid=self.target.pid, port=self.target_port,
-            control_pid=self.control.pid, marker=self.query_marker, query_lines=ocr['query_lines'])
+        sample['state'] = self.classify_feedback(ocr)
 
     def _timing_details(self, take):
         details = {'capture_mode':'timed', 'take':take['number'], 'max_takes':FEEDBACK_TAKES,
@@ -398,33 +416,33 @@ class LiveCopyPIDVerification(CopyPIDVerification):
         return details
 
     def wait_timed_feedback(self, take):
-        expected = str(self.target.pid)
-        self.progress('live-native-feedback', f'{"Start" if take["number"] == 1 else "Retry"} feedback recording ({take["number"]}/{FEEDBACK_TAKES})',
+        expected = str(self.feedback_pid())
+        self.progress(self.feedback_step, f'{"Start" if take["number"] == 1 else "Retry"} feedback recording ({take["number"]}/{FEEDBACK_TAKES})',
             f'When ready, start timing recording. The recorder confirms Copy PID is ready, then tells you to click Copy PID on owned row {expected} once. '
             'No countdown or paste step is needed. Leave Processes view, filters and window unchanged.',
             extra=self._timing_details(take))
         while True:
             command = self.checkpoint()
-            if command and command.get('step') == 'live-native-feedback' and command.get('action') == 'capture':
+            if command and command.get('step') == self.feedback_step and command.get('action') == 'capture':
                 return
             if self.app and self.app.poll() is not None:
                 raise VerificationBlocked('The owned application exited before timing recording.')
             time.sleep(.10)
 
     def _feedback_take(self, take, diagnostics):
-        expected = str(self.target.pid)
+        expected = str(self.feedback_pid())
         try:
             # Let the already-verified paste feedback settle automatically, before
             # offering Start. This wait reads no clipboard and captures no frame.
-            self.progress('live-native-feedback', 'Preparing the feedback recorder',
-                'The previous owner and paste checks are retained. Letting the previous label settle before recording.', running=True, extra=self._timing_details(take))
+            self.progress(self.feedback_step, 'Preparing the feedback recorder',
+                'Previously completed checks are retained. Letting the previous label settle before recording.', running=True, extra=self._timing_details(take))
             take['settle_before'] = time.monotonic()
             until = take['settle_before'] + 2.1
             while time.monotonic() < until:
                 self.checkpoint(); time.sleep(min(.10, max(0, until-time.monotonic())))
             take['settle_after'] = time.monotonic(); self.live_identity()
             owned = self.window(self.app)
-            setup = self.frame(f'live-feedback-a{take["number"]:02}-setup', owned)
+            setup = self.frame(f'{self.feedback_prefix}-feedback-a{take["number"]:02}-setup', owned)
             setup['ocr_status'] = 'pending'; take['setup_sample'] = setup
             self._save_feedback(diagnostics)
             self._feedback_ocr(setup); self._save_feedback(diagnostics)
@@ -443,7 +461,7 @@ class LiveCopyPIDVerification(CopyPIDVerification):
                 if started+FEEDBACK_SECONDS-time.monotonic() < largest_cycle: break
                 cycle_started = time.monotonic()
                 self.checkpoint(); self.live_identity()
-                sample = self.frame(f'live-feedback-a{take["number"]:02}-f{len(take["samples"]):02}', owned)
+                sample = self.frame(f'{self.feedback_prefix}-feedback-a{take["number"]:02}-f{len(take["samples"]):02}', owned)
                 sample['ocr_status'] = 'pending'
                 take['samples'].append(sample); next_due = cycle_started + FEEDBACK_PERIOD
                 self._save_feedback(diagnostics)
@@ -453,7 +471,7 @@ class LiveCopyPIDVerification(CopyPIDVerification):
                     # No Vision/OCR process runs inside the timed sampler. The
                     # separate confirmed-normal setup and this fresh captured
                     # baseline both precede the click-now instruction.
-                    self.progress('live-native-feedback', 'Recording — click Copy PID now',
+                    self.progress(self.feedback_step, 'Recording — click Copy PID now',
                         f'Recording {take["number"]}/{FEEDBACK_TAKES} is already running. Click Copy PID on {expected} once now, then leave the app visible. Do not paste or click again.', running=True, extra=self._timing_details(take))
             take['captured_until'] = time.monotonic(); take['status'] = 'reading_frames'
             self._save_feedback(diagnostics)
@@ -474,10 +492,10 @@ class LiveCopyPIDVerification(CopyPIDVerification):
             self._save_feedback(diagnostics)
 
     def verify_live_feedback(self):
-        diagnostics = dict(schema_version=1, owned_pid=self.target.pid, assigned_port=self.target_port,
+        diagnostics = dict(schema_version=1, **self.feedback_identity(),
             contract=dict(seconds=FEEDBACK_SECONDS, max_frames=FEEDBACK_FRAMES, setup_frames=1, max_timed_frames=FEEDBACK_FRAMES-1, period_seconds=FEEDBACK_PERIOD, end_reserve_floor_seconds=.5,
                           max_explicit_takes=FEEDBACK_TAKES, acceptance='Original feedback_interval predicate, unchanged'), attempts=[])
-        path = self.output/'live-feedback-observations.json'
+        path = self.output/(self.feedback_prefix+'-feedback-observations.json')
         self.artifact(path, 'All bounded feedback takes: actual capture times, frame hashes, OCR and unchanged timing decisions')
         self._save_feedback(diagnostics)
         for number in range(1, FEEDBACK_TAKES+1):
@@ -492,9 +510,9 @@ class LiveCopyPIDVerification(CopyPIDVerification):
                 interval = result['interval']; self.live_identity()
                 diagnostics['selected_attempt'] = number; self._save_feedback(diagnostics)
                 for index in interval['frames']:
-                    self.artifact(self.output/take['samples'][index]['path'], 'Observed actual live Copy PID label transition')
-                self.observations.append(dict(id='live-native-feedback', status='passed', evidence=
-                    f'Owned live row {self.target.pid} changed Copy PID → Copied → Copy PID. Capture bounds bracket two seconds: '
+                    self.artifact(self.output/take['samples'][index]['path'], f'Observed {self.feedback_subject.lower()} Copy PID label transition')
+                self.observations.append(dict(id=self.feedback_step, status='passed', evidence=
+                    f'{self.feedback_subject} {self.feedback_pid()} changed Copy PID → Copied → Copy PID. Capture bounds bracket two seconds: '
                     f'{interval["lower_seconds"]:.3f}–{interval["upper_seconds"]:.3f}s on explicit take {number}; unchanged timing predicate, no synthetic clock proof.'))
                 return
             if not result['retry']:
@@ -502,7 +520,7 @@ class LiveCopyPIDVerification(CopyPIDVerification):
                 raise VerificationBlocked('A tightly observed feedback interval does not match the required two seconds; review the saved native diagnostics. '
                     f'Bounds: {interval.get("lower_seconds")}–{interval.get("upper_seconds")} seconds. No threshold was relaxed.')
             if number < FEEDBACK_TAKES:
-                self.progress('live-native-feedback', 'Timing needs another explicit take',
+                self.progress(self.feedback_step, 'Timing needs another explicit take',
                     f'Take {number} did not provide a complete precise timing observation. The same app, listeners and verified owner/paste remain available. '
                     f'Choose Retry timing recording for another take; {FEEDBACK_TAKES-number} takes remain. No automatic retry, paste or clipboard read occurs.',
                     running=True, extra={'last_check': result['error']})

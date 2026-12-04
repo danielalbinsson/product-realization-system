@@ -236,6 +236,9 @@ class CopyPIDVerification(GuidedPortVerification):
         self.observations.append(dict(id='native-paste', status='passed', evidence='User-initiated native paste from the unmodified candidate GUI fixture produced exactly six UTF-8 bytes for 991102, with no prefix/space/newline. Native synthetic fixture, not an OS process with that PID.'))
         self.stop(self.app)
         self.app = self.launch([str(self.fixture_binary), str(self.output/'feedback-fixture.json')])
+        self.verify_fixture_feedback()
+
+    def verify_fixture_feedback(self):
         owned = self.window(self.app)
         last_feedback_check = ''
         while True:

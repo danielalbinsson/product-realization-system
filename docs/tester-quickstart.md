@@ -175,6 +175,10 @@ For Copy PID, native paste and visible two-second feedback remain unobserved eve
 
 **Capacity and closure options** stay available as secondary details, with unchanged authority; they cannot supply missing observations. A successful background action is not feature acceptance. See [evidence-first next steps](evidence-first-next-step.md), including the current verification status.
 
+### Copy PID verification after the app changes
+
+If the dashboard says **Verification receipt belongs to an earlier candidate or recipe**, your previous check is saved, but the engineer has changed the version under review. An operator must register a fresh setup; retrying the old helper or adding AI calls cannot fix that mismatch. Once **Verify Copy PID in the updated app** is registered, refresh and explicitly choose **Run verification**. Follow the fixture paste/timing steps and then the real-process steps in the [fresh verification guide](native-copy-pid-refresh.md). Both timing checks use the click-now recorder; there is no one-second countdown. After passing, continue to QA through the offered action. Acceptance remains a separate decision.
+
 ### Native Copy PID preparation is a separate review
 
 The approved native Copy PID implementation prepares a labelled debug fixture using unchanged candidate GUI code and explicit synthetic fixture records, an owned paste destination and bounded captured feedback. It is not a packaged-app or live process-discovery test. Its final offline build/pure receiver checks and independent implementation QA passed, but real native execution has not occurred.
