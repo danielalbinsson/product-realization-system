@@ -233,3 +233,19 @@
 .evidence-secondary > .detail-section:first-of-type { margin-top: 18px; }
 .detail-top { flex-wrap: wrap; }
 .detail-top > .back-button { flex-shrink: 0; white-space: nowrap; }
+
+/* GitHub handoff extends the accepted-version review desk. Polling is instant. */
+.handoff-github { border-top: 1px solid var(--line, #d9ddd2); margin-top: 28px; padding-top: 24px; max-width: 860px; }
+.handoff-github h4 { margin: 0 0 10px; }
+.github-draft, .github-confirm, .github-recovery { display: grid; gap: 14px; margin-top: 18px; }
+.github-draft .button, .github-confirm .button, .github-recovery .button { justify-self: start; }
+.github-review { margin-top: 24px; }
+.github-review h5 { font-size: 15px; line-height: 1.5; margin: 0 0 12px; }
+.github-body { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; margin: 0; max-height: 320px; overflow: auto; }
+.github-description { border-block: 1px solid var(--line, #d9ddd2); padding-block: 18px; margin-block: 18px; }
+.github-history { margin-block: 18px; }
+.github-history summary { cursor: pointer; }
+.github-commits { padding-left: 20px; font-size: 13px; line-height: 1.7; max-height: 240px; overflow: auto; }
+.github-receipt { margin-top: 16px; }
+.handoff-github .field, .handoff-github input, .handoff-github textarea { min-width: 0; max-width: 100%; }
+.handoff-github [hidden] { display: none; }

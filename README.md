@@ -232,6 +232,10 @@ Configure an existing workspace, then use **New project** to save an idea, revie
 
 The wizard recommends a setup from your saved idea and explains its choice. You can override it with Python web, Rust CLI, React/TypeScript with Vite, Next.js/TypeScript, or a Node.js/TypeScript API. **Check requirements** shows installed tools, missing versions and official installation guidance; missing requirements block creation. The factory installs only the reviewed project dependencies after exact setup approval. Each starter has a protected build/unit/smoke recipe. See [choosing a setup and prerequisites](docs/project-profiles.md). Saved ideas, setup progress and registered projects survive restart; startup does not replay work. Existing destinations are never overwritten. See [the flow and configuration](docs/project-intake.md) and [verification/live-pilot status](docs/project-intake-qa.md).
 
+## Publish an accepted change as a draft pull request
+
+After **Create local commit**, the dashboard offers **Share for review**. Review the existing GitHub repository or fork, exact commit range, target branch and draft PR contents, then separately confirm **Publish branch and open draft PR**. No direct push access to the upstream is required when using an existing writable fork. Projects without an app remote get setup guidance; the factory never infers a repository from a username or creates one automatically. Interrupted publication uses read-only reconciliation before another explicit action. See [the GitHub handoff guide](docs/github-handoff.md) for setup boundaries, permissions and CLI commands.
+
 ## Running the lifecycle: `delivery run`
 
 Every lifecycle demonstration before PRO-43 was a hand-written, uncommitted Python script, and

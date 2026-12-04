@@ -18,6 +18,7 @@ from delivery.work import Coordinator, RUN_ID, WorkError, git, now, target_root
 from delivery.project_setup import FactoryStore, LIMITS
 from delivery.project_tasks import TaskStore
 from delivery.accepted_handoff import AcceptedHandoff
+from delivery.github_handoff import GitHubHandoff
 from delivery.dependency_updates import DependencyUpdates
 from delivery.task_discussions import DiscussionStore
 from delivery.host_verification import HostVerification
@@ -102,6 +103,7 @@ class Dashboard:
 
     def handoff(self, project_id, run_id, coordinator):
         value = AcceptedHandoff(coordinator).view()
+        value['github'] = GitHubHandoff(coordinator).view()
         preview = {'status': 'unsupported', 'supported': False, 'url': None,
                    'reason': 'Managed preview is not configured. Use the project README to run it manually.'}
         if value['accepted'] and self.previews is not None:
@@ -264,6 +266,45 @@ class Dashboard:
             job = self._job.copy()
             self._future = self._pool.submit(self._perform_handoff, project_id, work, body.copy(), job['id'])
             return job
+
+    def submit_github(self, project_id, run_id, body):
+        fields = {'review-github': {'action', 'upstream', 'push_repository', 'base', 'branch', 'title', 'body'},
+                  'publish-github': {'action', 'candidate', 'review_hash', 'actor'},
+                  'reconcile-github': {'action', 'review_hash', 'actor'}}
+        action = body.get('action')
+        if (action not in fields or set(body) != fields[action]
+                or any(not isinstance(value, str) or len(value.encode()) > (10000 if key == 'body' else 1000)
+                       or (not value.strip() and key not in {'base', 'body'}) for key, value in body.items())):
+            raise WorkError('Unknown GitHub handoff action or unsupported fields.')
+        work = self.coordinator(project_id, run_id)
+        if self._preview_busy(project_id):
+            raise WorkError('Stop the managed preview before reviewing or publishing accepted work.')
+        with self._lock:
+            if self._future is not None and not self._future.done():
+                raise WorkError('Another dashboard action is still running. Wait for it to finish.')
+            self._job = {'id': secrets.token_hex(8), 'project_id': project_id, 'run_id': run_id,
+                         'action': action, 'status': 'running', 'started_at': now(), 'error': None}
+            job = self._job.copy()
+            self._future = self._pool.submit(self._perform_github, work, body.copy(), job['id'])
+        return job
+
+    def _perform_github(self, work, body, job_id):
+        error = None
+        try:
+            handoff = GitHubHandoff(work)
+            if body['action'] == 'review-github':
+                handoff.review(*(body[key] for key in ('upstream', 'push_repository', 'base', 'branch', 'title', 'body')))
+            elif body['action'] == 'publish-github':
+                handoff.publish(body['review_hash'], body['candidate'], body['actor'])
+            else:
+                handoff.reconcile(body['review_hash'], body['actor'])
+        except (WorkError, OSError, ValueError, TypeError, KeyError) as failure:
+            error = str(failure) if isinstance(failure, WorkError) else 'GitHub handoff stopped. Inspect the saved state before another action; nothing is replayed automatically.'
+        except Exception:
+            error = 'GitHub handoff stopped unexpectedly. Inspect the saved operation before another action.'
+        with self._lock:
+            if self._job and self._job['id'] == job_id:
+                self._job.update(status='failed' if error else 'completed', error=error, finished_at=now())
 
     def _perform_handoff(self, project_id, work, body, job_id):
         error = None
@@ -813,6 +854,14 @@ class Dashboard:
             if handoff['status'] == 'matches_head':
                 guide['delivery'][1]['status'] = 'Already matches HEAD'
             if saved: guide.update(state='Accepted and committed locally', happened='The accepted candidate has a recorded local Git commit.')
+            github = handoff.get('github') or {}
+            if github.get('receipt'):
+                guide['delivery'][2]['status'] = 'Draft pull request recorded'
+                guide.update(state='Accepted and proposed on GitHub', happened='The accepted commit has a recorded draft pull request. Merging remains separate.')
+            elif saved and github.get('configured'):
+                guide.update(action='Review GitHub handoff', target='handoff',
+                    consequence='Optionally review the exact repository and new branch before explicitly publishing a draft pull request. No merge occurs.')
+
             if summary:
                 result['accepted_handoff'] = {key: handoff[key] for key in ('accepted', 'candidate', 'status', 'can_review', 'reason', 'commit')}
         if host_brief.get('status') == 'additional_required':
@@ -913,6 +962,8 @@ class Dashboard:
             return self.submit_closure(project_id, run_id, body)
         if body.get('action') in {'dependencies-prepare', 'dependencies-install', 'dependencies-record', 'dependencies-recover'}:
             return self.submit_dependencies(project_id, run_id, body)
+        if body.get('action') in {'review-github', 'publish-github', 'reconcile-github'}:
+            return self.submit_github(project_id, run_id, body)
         if body.get('action') in {'preview-start', 'preview-stop', 'preview-restart', 'review-commit', 'create-commit'}:
             return self.submit_handoff(project_id, run_id, body)
         if self._preview_busy(project_id):
@@ -1189,6 +1240,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                   "/browser_checks.js": ("browser_checks.js", "text/javascript"),
                   "/project_setups.js": ("project_setups.js", "text/javascript"),
                   "/accepted_handoff.js": ("accepted_handoff.js", "text/javascript"),
+                      "/github_handoff.js": ("github_handoff.js", "text/javascript"),
                   "/verification_needs.js": ("verification_needs.js", "text/javascript"),
                   "/run_closure.js": ("run_closure.js", "text/javascript"),
                   "/dependency_review.js": ("dependency_review.js", "text/javascript"), "/style.css": ("style.css", "text/css")}

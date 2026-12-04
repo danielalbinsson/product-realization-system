@@ -13,7 +13,7 @@ def register_work_parser(subparsers, handler):
     parser = subparsers.add_parser("work", help="real local lead/engineer/QA coordination with saved human gates")
     actions = parser.add_subparsers(dest="work_action", required=True)
     for action in ("start", "status", "resume", "approve", "accept", "recover", "extend", "approve-extension",
-                   "verify-register", "verify", "verification-status", "verification-step", "verification-recover", "continue-verified", "record-verification", "handoff-status", "review-commit", "create-commit", "dependencies-status", "dependencies-prepare", "dependencies-install", "dependencies-record", "dependencies-recover", "close-unaccepted", "create-follow-up"):
+                   "verify-register", "verify", "verification-status", "verification-step", "verification-recover", "continue-verified", "record-verification", "handoff-status", "review-commit", "create-commit", "github-status", "review-github", "publish-github", "reconcile-github", "dependencies-status", "dependencies-prepare", "dependencies-install", "dependencies-record", "dependencies-recover", "close-unaccepted", "create-follow-up"):
         help_text = {"extend": "prepare a limit-only continuation review; executes nothing",
                      "approve-extension": "approve an exact extension; use resume to execute"}.get(action)
         command = actions.add_parser(action, help=help_text)
@@ -40,6 +40,18 @@ def register_work_parser(subparsers, handler):
             command.add_argument('--message-file', type=Path, required=True)
             command.add_argument('--author-name', required=True)
             command.add_argument('--author-email', required=True)
+        elif action == 'review-github':
+            command.add_argument('--upstream', required=True, help='existing configured GitHub owner/repository receiving the PR')
+            command.add_argument('--push-repository', required=True, help='existing configured writable repository or fork')
+            command.add_argument('--base', default='', help='target branch; default: GitHub repository default')
+            command.add_argument('--branch', required=True, help='new feature branch only')
+            command.add_argument('--title', required=True)
+            command.add_argument('--body-file', type=Path, required=True)
+        elif action in {'publish-github', 'reconcile-github'}:
+            command.add_argument('--review-hash', required=True)
+            command.add_argument('--actor', required=True)
+            if action == 'publish-github':
+                command.add_argument('--candidate', required=True)
         elif action == 'create-commit':
             command.add_argument('--review-hash', required=True)
             command.add_argument('--candidate', required=True)
@@ -121,6 +133,21 @@ def handle_work(args, executor: ExecutionPort | None) -> int:
             state = coordinator.load()
             result = {'status': state['status'], 'declared': coordinator.dependency_declarations(state),
                       'recorded': bool(state.get('dependency_updates')), 'update': DependencyUpdates(coordinator).status()}
+            print(json.dumps(result, indent=2, ensure_ascii=False))
+            return 0
+        if action in {'github-status', 'review-github', 'publish-github', 'reconcile-github'}:
+            from delivery.github_handoff import GitHubHandoff
+            from delivery.project_setup import _read
+            handoff = GitHubHandoff(coordinator)
+            if action == 'review-github':
+                result = handoff.review(args.upstream, args.push_repository, args.base, args.branch, args.title,
+                    _read(args.body_file, 10000).decode('utf-8'))
+            elif action == 'publish-github':
+                result = handoff.publish(args.review_hash, args.candidate, args.actor)
+            elif action == 'reconcile-github':
+                result = handoff.reconcile(args.review_hash, args.actor)
+            else:
+                result = handoff.view()
             print(json.dumps(result, indent=2, ensure_ascii=False))
             return 0
         if action in {'handoff-status', 'review-commit', 'create-commit'}:

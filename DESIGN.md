@@ -53,3 +53,8 @@ Use the existing ruled attention section for a runtime failure or current-candid
 ## Exhausted outcomes
 
 Keep Closed without acceptance distinct from Completed. Explain the actual capacity ceiling, preserve the saved candidate, then offer a separate editable follow-up draft with its historical reference. Closure and draft-save each require explicit attribution/confirmation; neither starts work. Keep fields/focus stable across polls. Browser review identifies virtual-time bounds and simulated clipboard effects before execution.
+
+
+## GitHub handoff
+
+Extend the existing accepted-version panel with a ruled Share for review section after local save. Show an honest missing-remote setup state; never imply that acceptance or local commit published anything. Keep destination/title/body inputs stable through polling, bind confirmation to the visible reviewed facts and invalidate it after edits. Put commit history and exact identities under stable disclosures. Read-only review, explicit branch/PR publication and read-only interruption reconciliation need different action labels. Use an actual verified GitHub PR link for recorded outcomes, with historical rather than current-state wording. Keep the operational surface static; status updates do not need decorative motion.

@@ -522,8 +522,8 @@ function renderJob() {
     }
     return;
   }
-  if (["preview-start", "preview-stop", "preview-restart", "review-commit", "create-commit"].includes(job.action)) {
-    const labels = { "preview-start": "Starting the preview", "preview-stop": "Stopping the preview", "preview-restart": "Restarting the preview", "review-commit": "Preparing the change review", "create-commit": "Creating the local commit" };
+  if (["preview-start", "preview-stop", "preview-restart", "review-commit", "create-commit", "review-github", "publish-github", "reconcile-github"].includes(job.action)) {
+    const labels = { "preview-start": "Starting the preview", "preview-stop": "Stopping the preview", "preview-restart": "Restarting the preview", "review-commit": "Preparing the change review", "create-commit": "Creating the local commit", "review-github": "Reviewing the GitHub destination", "publish-github": "Publishing the reviewed draft pull request", "reconcile-github": "Checking the saved GitHub outcome" };
     setNotice("job-notice", job.error || (job.status === "running" ? `${labels[job.action]}…` : "The handoff step finished. Review its result in the accepted version panel."), job.error ? "error" : "");
     if (state.refs?.dependencies && typeof updateDependencyButtons === "function") updateDependencyButtons(state.refs.dependencies);
     if (state.refs?.acceptedHandoff && typeof updateAcceptedButtons === "function") updateAcceptedButtons(state.refs.acceptedHandoff);

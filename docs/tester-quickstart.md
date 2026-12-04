@@ -207,6 +207,14 @@ For another setup, use the generated project's README. Rust CLI uses `cargo run 
 
 After recording acceptance, the task's **Try and save the accepted version** panel offers **Start preview** for supported web/API profiles. This runs a temporary isolated copy; data entered there is discarded on stop. Choose **Stop preview**, enter your commit message and author details, and **Review changes**. Inspect the complete accepted delta against HEAD, then explicitly **Create local commit**. Existing staging must be clean; the factory does not reset it. Local commits do not push or deploy. See [the accepted-version handoff](accepted-handoff.md) for CLI commands, unsupported profiles and interruption guidance.
 
+### Optionally propose the saved version on GitHub
+
+Under **Share for review**, select the existing app repository and a new feature branch. For read-only upstream access, use an existing writable fork as the push destination. Enter the PR title/description and choose **Review GitHub handoff**. This read-only action checks your local GitHub CLI login and the real destination/history; ordinary refresh does not contact GitHub.
+
+Inspect the commit range, visibility, exact base and proposed PR. Explicitly confirm **Publish branch and open draft PR** when ready. The saved PR link opens GitHub; merging remains separate. If the operation is interrupted, choose **Check publication outcome** before authorizing any further write. A branch-only result offers **Create draft pull request** without another push.
+
+If the app has no configured remote, stop at the setup guidance. Creating a GitHub repository, publishing an initial baseline and configuring existing remotes are separate reviewed setup steps; a username/profile repository is not an inferred product destination. See [setup, recovery and CLI details](github-handoff.md).
+
 ## 9. Add the next feature
 
 Return to the project's **Recommended next step** or work queue. Choose **Add task** to discuss an idea or ask what could be built next. You can also choose **Write task myself**.
