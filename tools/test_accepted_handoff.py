@@ -35,6 +35,17 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(self.git('log','-1','--format=%an <%ae>'),'Reviewed Author <reviewed@example.test>')
         self.assertEqual(self.perform(h,r)['commit']['commit'],v['commit']['commit']);self.assertEqual(self.git('rev-list','--count','HEAD'),'1')
         self.assertEqual(h.authorize(r['candidate'])['source_fingerprint'],source_fingerprint(self.target))
+    def test_changed_source_is_readable_history_without_reusing_acceptance(self):
+        h = self.accept(); before = h.work.state_path.read_bytes()
+        (self.target/'README.md').write_text('New remote or local work after acceptance\n')
+        view = h.view()
+        self.assertTrue(view['accepted'])
+        self.assertEqual(view['status'], 'historical')
+        self.assertFalse(view['can_review'])
+        self.assertIn('earlier accepted version', view['reason'])
+        with self.assertRaises(WorkError): h.authorize(view['candidate'])
+        self.assertEqual(h.work.state_path.read_bytes(), before)
+
     def test_existing_head_deletions_binary_executable_and_unrelated_ignored_data(self):
         (self.target/'gone.txt').write_text('remove me\n');self.git('add','.');self.git('commit','-qm','Baseline');parent=self.git('rev-parse','HEAD')
         (self.target/'gone.txt').unlink();(self.target/'image.bin').write_bytes(b'\x00\x01binary');(self.target/'run.sh').write_text('#!/bin/sh\nexit 0\n');(self.target/'run.sh').chmod(0o755)

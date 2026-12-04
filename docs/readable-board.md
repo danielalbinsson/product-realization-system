@@ -40,3 +40,6 @@ Changed paths and prose outcomes supplied by agents are labelled as reported. Th
 The same local capability, project registry, protected state and approval boundaries apply. Opening projects, tabs, history or evidence never starts an executor. Release, deployment and publication remain separate actions.
 
 See [approved scope](readable-board-scope.md), [verification](readable-board-qa.md), [task planning](project-backlog.md) and [dashboard startup](local-dashboard.md).
+
+
+Completed history is shown newest first in both the project overview and task queue. Recorded acceptance time determines completion order; older records fall back to their update time. Linked tasks and unlinked runs are ordered together, with unknown dates last and equal dates stable. Pending work keeps its priority/creation order. The Completed heading explicitly says “newest first” so historical acceptance is not mistaken for the current version.

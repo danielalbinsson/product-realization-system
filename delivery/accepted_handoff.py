@@ -38,6 +38,10 @@ def safe_path(name):
     return path
 
 
+class AcceptedSourceChanged(WorkError):
+    """The acceptance is historical; it cannot authorize the current source."""
+
+
 class AcceptedHandoff:
     def __init__(self, work: Coordinator):
         self.work, self.target = work, work.target
@@ -169,7 +173,7 @@ class AcceptedHandoff:
             head, branch = self._head()
             if (not receipt or receipt['candidate'] != accepted or receipt['commit'] != head
                     or receipt['branch'] != branch or receipt['manifest'] != manifest):
-                raise WorkError('Source or HEAD changed since acceptance. The old acceptance remains recorded; this action needs a matching current candidate.')
+                raise AcceptedSourceChanged('Source or HEAD changed since acceptance. The old acceptance remains recorded; this action needs a matching current candidate.')
             if self._text('rev-parse', head + '^{tree}') != receipt['tree']:
                 raise WorkError('Recorded local commit tree no longer matches.')
         return state, files, receipt, current
@@ -242,6 +246,10 @@ class AcceptedHandoff:
             review = self._record(self.review_path)
             if review and not receipt:
                 result['review'] = dict(review, review_hash=digest(review))
+        except AcceptedSourceChanged:
+            result.update(status='historical', can_review=False,
+                reason='This task records an earlier accepted version. Local files or Git HEAD have changed since then. '
+                       'The original acceptance is preserved; preview, commit and publication need a matching version.')
         except (WorkError, OSError, ValueError, KeyError) as error:
             result.update(can_review=False, reason=str(error), status='committed' if result['commit'] else 'unavailable')
         return result

@@ -78,7 +78,8 @@ function runPath(run = state.run, project = state.project) {
   return `/api/projects/${encodeURIComponent(project)}/runs/${encodeURIComponent(run)}`;
 }
 function statusLabel(run) {
-  if (run.status === "blocked" && run.blocked_kind === "limit") return run.verification_needs ? "Call limit reached · needs evidence" : "Call limit reached";
+  if (run.status === "running" && run.presentation?.section !== "in_progress") return run.presentation?.status_label || "Saved execution needs inspection";
+  if (run.status === "blocked" && run.blocked_kind === "limit") return run.verification_needs ? `Call limit reached · ${run.verification_needs.status === "ready_for_review" ? "evidence ready" : "needs evidence"}` : "Call limit reached";
   if (run.verification_needs?.status === "setup_needed") return "Verification setup needed";
   if (run.verification_needs?.status === "ready_for_review") return "Evidence ready for review";
   const check = run.verification_task;
@@ -104,7 +105,8 @@ function statusNode(run) { const pill = node("span", `status status-${statusTone
 // One visual vocabulary for state: working, you, blocked, done, closed, idle.
 function runKind(run) {
   if (!run) return "idle";
-  if (run.status === "running") return "working";
+  if (run.activity?.current?.live && run.activity.current.status === "running") return "working";
+  if (run.status === "running") return run.presentation?.section === "in_progress" ? "working" : "blocked";
   if (run.status === "accepted") return "done";
   if (run.status === "closed_not_accepted") return "closed";
   if (["unavailable", "interrupted"].includes(run.status) || (run.status === "blocked" && run.blocked_kind === "limit")) return "blocked";
@@ -153,6 +155,7 @@ function openBoardItem(item) {
 }
 function renderQueue() {
   const groups = boardGroups();
+  $("github-updates").disabled = !groups.some((group) => group.id === "done" && group.items.some((item) => item.run_id || item.kind === "run"));
   $("project-overview").setAttribute("aria-current", String(state.selection === "project"));
   const signature = JSON.stringify([groups, state.unlinkedRuns, state.selection, state.taskId, state.run]);
   if ($("queue").dataset.signature === signature) return;
@@ -162,7 +165,7 @@ function renderQueue() {
   for (const group of groups) {
     if (!group.items.length) continue;
     total += group.items.length;
-    const sectionNode = node("section", "queue-section"); const heading = node("h3", "queue-group", group.label); heading.append(node("span", "group-count", String(group.items.length))); sectionNode.append(heading);
+    const sectionNode = node("section", "queue-section"); const heading = node("h3", "queue-group", group.id === "done" ? `${group.label} · newest first` : group.label); heading.append(node("span", "group-count", String(group.items.length))); sectionNode.append(heading);
     for (const item of group.items) {
       const selected = item.kind === "task" ? state.taskId === item.id : item.kind === "run" ? state.run === (item.run_id || item.id) : state.selection === "profile";
       const button = queueButton(item.title, item.status_label, itemKind(item, group.id), `${item.kind}:${item.id}`, selected, item.updated_at);
@@ -198,7 +201,7 @@ function renderProjectOverview() {
   for (const group of groups) {
     if (!group.items.length) continue;
     total += group.items.length;
-    const block = node("section", `overview-group overview-${group.id}`); const heading = node("h3", "overview-group-title", group.label); heading.append(node("span", "group-count", String(group.items.length))); block.append(heading);
+    const block = node("section", `overview-group overview-${group.id}`); const heading = node("h3", "overview-group-title", group.id === "done" ? `${group.label} · newest first` : group.label); heading.append(node("span", "group-count", String(group.items.length))); block.append(heading);
     for (const item of group.items) {
       const row = node("button", "overview-row"); row.type = "button"; row.dataset.overviewKey = `${item.kind}:${item.id}`;
       if (item.kind === "task") row.dataset.task = item.id;
@@ -261,7 +264,7 @@ function budgetText(run) {
 function guidanceReason(guide, run) {
   if (run?.status === "blocked" && run.blocked_kind === "limit") {
     const budget = budgetText(run); const missing = run.verification_needs?.missing?.length;
-    return [`Call limit reached${budget ? ` (${budget.used}/${budget.limit})` : ""}`, missing ? `${missing} ${missing === 1 ? "criterion needs" : "criteria need"} evidence` : ""].filter(Boolean).join(" · ") + ".";
+    return [`Call limit reached${budget ? ` (${budget.used}/${budget.limit})` : ""}`, run.verification_needs?.status === "ready_for_review" ? "evidence ready for review" : missing ? `${missing} ${missing === 1 ? "criterion needs" : "criteria need"} evidence` : ""].filter(Boolean).join(" · ") + ".";
   }
   if (run?.verification_needs && run.verification_needs.status !== "ready_for_review") {
     const missing = run.verification_needs.missing || [];
@@ -273,8 +276,8 @@ function renderGuidance(refs, guide, updatedAt, run = null) {
   refs.panel.hidden = !guide; if (!guide) return;
   const kind = run ? runKind(run) : guide.owner === "Factory" ? "working" : "you";
   refs.icon.className = `si si-${kind}`; refs.panel.dataset.kind = kind;
-  setText(refs.heading, run ? statusLabel(run) : guide.state);
-  setText(refs.owner, kind === "working" ? "Factory" : kind === "done" || kind === "closed" ? "" : "Your move"); refs.owner.hidden = !refs.owner.textContent;
+  setText(refs.heading, run?.accepted_handoff?.status === "historical" ? "Historical accepted version" : guide.owner === "Factory" ? guide.state : run ? statusLabel(run) : guide.state);
+  setText(refs.owner, kind === "done" || kind === "closed" ? "" : guide.owner === "You" ? "Your move" : guide.owner || (kind === "working" ? "Factory" : "Your move")); refs.owner.hidden = !refs.owner.textContent;
   const reasonText = guidanceReason(guide, run);
   if (refs.happened.dataset.full !== reasonText) { refs.happened.dataset.full = reasonText; refs.happened.classList.add("is-clamped"); }
   setText(refs.happened, reasonText); setText(refs.nextAction, guide.action);
@@ -562,6 +565,7 @@ function renderDetail(run) {
   renderForm(run);
 }
 async function selectProject(id) {
+  $("github-updates").disabled = true;
   rememberDiscussion();
   $("project-overview").disabled = false; $("add-task").disabled = false; $("review-profile").disabled = false;
   rememberTaskFields(); rememberIntakeFields(); state.selection = "project"; state.taskId = null; state.taskRefs = null; state.tasks = []; state.unlinkedRuns = []; state.profile = null; state.overview = null; state.view = "project"; state.viewRevision += 1;
@@ -605,8 +609,8 @@ function renderJob() {
     }
     return;
   }
-  if (["preview-start", "preview-stop", "preview-restart", "review-commit", "create-commit"].includes(job.action)) {
-    const labels = { "preview-start": "Starting the preview", "preview-stop": "Stopping the preview", "preview-restart": "Restarting the preview", "review-commit": "Preparing the change review", "create-commit": "Creating the local commit" };
+  if (["preview-start", "preview-stop", "preview-restart", "review-commit", "create-commit", "review-github", "publish-github", "reconcile-github", "check-github-sync", "review-github-sync", "update-github-sync", "reconcile-github-sync"].includes(job.action)) {
+    const labels = { "preview-start": "Starting the preview", "preview-stop": "Stopping the preview", "preview-restart": "Restarting the preview", "review-commit": "Preparing the change review", "create-commit": "Creating the local commit", "review-github": "Reviewing the GitHub destination", "publish-github": "Publishing the reviewed draft pull request", "reconcile-github": "Checking the saved GitHub outcome", "check-github-sync": "Checking GitHub and the merged pull request", "review-github-sync": "Preparing the exact local update", "update-github-sync": "Updating the reviewed local project", "reconcile-github-sync": "Inspecting the saved local update" };
     setNotice("job-notice", job.error || (job.status === "running" ? `${labels[job.action]}…` : "The handoff step finished. Review its result in the accepted version panel."), job.error ? "error" : "");
     if (state.refs?.dependencies && typeof updateDependencyButtons === "function") updateDependencyButtons(state.refs.dependencies);
     if (state.refs?.acceptedHandoff && typeof updateAcceptedButtons === "function") updateAcceptedButtons(state.refs.acceptedHandoff);
@@ -680,6 +684,7 @@ async function start() {
   $("add-task").addEventListener("click", () => openDiscussion());
   $("project-overview").addEventListener("click", showProjectOverview);
   $("review-profile").addEventListener("click", openProfile);
+  $("github-updates").addEventListener("click", openProjectGitHubSync);
   if (!token) { connectionFailure({ status: 401 }); return; }
   await connect(); setInterval(() => { if (!document.hidden) poll(); }, 2500);
 }

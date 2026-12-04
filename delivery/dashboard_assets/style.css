@@ -274,7 +274,7 @@
 .guidance-line{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px}
 .task-guidance h3.guidance-state{font-size:16px;font-weight:600;margin:0;letter-spacing:-.01em}
 .task-guidance[data-kind=you] .guidance-state{color:var(--review)}.task-guidance[data-kind=blocked] .guidance-state{color:var(--error)}.task-guidance[data-kind=working] .guidance-state{color:var(--working)}.task-guidance[data-kind=done] .guidance-state{color:var(--accent)}
-.task-guidance .guidance-owner{font-size:11px;font-weight:600;margin:0;padding:2px 8px;border-radius:999px;background:var(--review-soft);color:var(--review)}
+.task-guidance .guidance-owner{font-size:12px;font-weight:600;margin:0;padding:2px 8px;border-radius:999px;background:var(--review-soft);color:var(--review)}
 .task-guidance[data-kind=working] .guidance-owner{background:var(--working-soft);color:var(--working)}
 .guidance-meta{margin-left:auto;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
 .guidance-meta.at-limit{color:var(--error);font-weight:600}
@@ -282,7 +282,7 @@
 .guidance-reason{font-size:14px;line-height:1.55;margin:8px 0 0 24px;max-width:72ch}
 .guidance-action{margin:14px 0 0 24px}
 .stage-tracker{display:flex;list-style:none;margin:14px 0 0 24px;padding:0;gap:4px;counter-reset:stage}
-.stage-tracker li{flex:1;min-width:0;font-size:11px;font-weight:500;color:var(--muted);padding-top:7px;border-top:3px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stage-tracker li{flex:1;min-width:0;font-size:12px;font-weight:500;color:var(--muted);padding-top:7px;border-top:3px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .stage-tracker li[data-status=completed]{border-top-color:var(--accent);color:var(--ink)}
 .stage-tracker li[data-status=running],.stage-tracker li[data-status=in_progress]{border-top-color:var(--working);color:var(--working);font-weight:650}
 .stage-tracker li[data-status=waiting],.stage-tracker li[data-status=in_review]{border-top-color:var(--review);color:var(--review);font-weight:650}
@@ -293,8 +293,37 @@
 .criteria-checked{list-style:none;padding-left:0}
 .criteria-checked li{display:flex;align-items:flex-start;gap:9px}
 .criteria-checked li .si{margin-top:4px}
-@media(max-width:600px){.guidance-reason,.guidance-action,.stage-tracker{margin-left:0}.stage-tracker li{font-size:10px}.guidance-meta{margin-left:0}.guidance-state{flex-basis:calc(100% - 24px)}}
+@media(max-width:600px){.guidance-reason,.guidance-action,.stage-tracker{margin-left:0}.stage-tracker li{font-size:12px}.guidance-meta{margin-left:0}.guidance-state{flex-basis:calc(100% - 24px)}}
 .run-review>:empty,.action-panel:empty{display:none}
 .guidance-reason.is-clamped{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}.guidance-more{appearance:none;background:none;border:0;padding:2px 0;margin:2px 0 0 24px;font:inherit;font-size:12px;font-weight:600;color:var(--accent);cursor:pointer}@media(max-width:600px){.guidance-more{margin-left:0}}
 .queue-section .run-row .row-top{flex-direction:row;align-items:center;justify-content:flex-start;text-align:left}.queue-section .run-row{text-align:left}
 .button-danger{background:var(--error);border-color:var(--error)}.retire-section>summary{color:var(--muted)}
+
+
+/* GitHub handoff extends the accepted-version review desk. Polling is instant. */
+.handoff-github { border-top: 1px solid var(--line, #d9ddd2); margin-top: 28px; padding-top: 24px; max-width: 860px; }
+.handoff-github h4 { margin: 0 0 10px; }
+.github-draft, .github-confirm, .github-recovery { display: grid; gap: 14px; margin-top: 18px; }
+.github-draft .button, .github-confirm .button, .github-recovery .button { justify-self: start; }
+.github-review { margin-top: 24px; }
+.github-review h5 { font-size: 15px; line-height: 1.5; margin: 0 0 12px; }
+.github-body { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; margin: 0; max-height: 320px; overflow: auto; }
+.github-description { border-block: 1px solid var(--line, #d9ddd2); padding-block: 18px; margin-block: 18px; }
+.github-history { margin-block: 18px; }
+.github-history summary { cursor: pointer; }
+.github-commits { padding-left: 20px; font-size: 13px; line-height: 1.7; max-height: 240px; overflow: auto; }
+.github-receipt { margin-top: 16px; }
+.handoff-github .field, .handoff-github input, .handoff-github textarea { min-width: 0; max-width: 100%; }
+.handoff-github [hidden] { display: none; }
+
+.sync-review { margin-top: 24px; }
+.sync-review h5 { font-size: 15px; line-height: 1.5; margin: 0 0 12px; }
+.sync-receipt { margin-top: 20px; }
+.github-sync .handoff-actions { flex-wrap: wrap; }
+
+.handoff-progress { display: flex; align-items: flex-start; gap: 12px; margin: 18px 0; padding: 14px 0; color: var(--accent); }
+.handoff-progress-label { margin: 0 0 5px; font-size: 14px; font-weight: 600; }
+.handoff-progress p:last-child { margin-bottom: 0; }
+.handoff-spinner { flex: 0 0 16px; height: 16px; margin-top: 3px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: handoff-working 800ms linear infinite; }
+@keyframes handoff-working { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .handoff-spinner { animation: none; } }

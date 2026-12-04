@@ -196,6 +196,8 @@ First-run reliability work adds selected-runtime no-model preflight, credential-
 
 New browser plans add bounded virtual-clock advancement and a per-case in-memory clipboard API so timers, clearing and unavailable-message behavior can be observed without changing the OS clock or touching the user clipboard. Legacy reviewed plans stay unchanged; the 12×8 action bound, coverage and evidence gates remain. Stopped exhausted runs can explicitly close as **Not accepted**, then separately save a linked follow-up draft without resetting history/budgets or starting a model. Focused independent browser/closure and desktop/narrow QA passed; the broader regression gate is tracked separately. See [semantics, closure and colleague handoff](docs/timed-verification-closure.md).
 
+Stopped work with approved calls remaining can be explicitly **Retired** without acceptance; source, evidence and spent capacity stay preserved. Active, interrupted or acceptance-pending work cannot be retired. Exhausted work keeps its separate **Close as not accepted** action. See [retirement and closure](docs/timed-verification-closure.md).
+
 ## Implementation complete, verification pending
 
 Engineer handoffs now distinguish real implementation blockers from structured pending host checks, native verification and independent QA. An implemented report with empty blockers proceeds to the unchanged verification gates. Contradictory handoffs stop for explicit review and a reasoned **Request corrected handoff**, within the same scope and approved call budget. No pending observation becomes a pass, and historical reports stay unchanged. See [the report contract and limits](docs/engineer-handoff.md).
@@ -231,6 +233,14 @@ Configure an existing workspace, then use **New project** to save an idea, revie
 ```
 
 The wizard recommends a setup from your saved idea and explains its choice. You can override it with Python web, Rust CLI, React/TypeScript with Vite, Next.js/TypeScript, or a Node.js/TypeScript API. **Check requirements** shows installed tools, missing versions and official installation guidance; missing requirements block creation. The factory installs only the reviewed project dependencies after exact setup approval. Each starter has a protected build/unit/smoke recipe. See [choosing a setup and prerequisites](docs/project-profiles.md). Saved ideas, setup progress and registered projects survive restart; startup does not replay work. Existing destinations are never overwritten. See [the flow and configuration](docs/project-intake.md) and [verification/live-pilot status](docs/project-intake-qa.md).
+
+## Publish an accepted change as a draft pull request
+
+After **Create local commit**, the dashboard offers **Share for review**. Review the existing GitHub repository or fork, exact commit range, target branch and draft PR contents, then separately confirm **Publish branch and open draft PR**. No direct push access to the upstream is required when using an existing writable fork. Projects without an app remote get setup guidance; the factory never infers a repository from a username or creates one automatically. Interrupted publication uses read-only reconciliation before another explicit action. See [the GitHub handoff guide](docs/github-handoff.md) for setup boundaries, permissions and CLI commands.
+
+After a PR merges, choose **GitHub updates → Check GitHub → Review update → Update local project**. This separately reviewed sync only fast-forwards a clean local project; inspection fetches into isolated storage. Dirty or diverged history stops for manual handling. Old acceptance remains historical and remote changes do not inherit its QA result. See [the sync guide](docs/github-sync.md).
+
+Handoff steps acknowledge the click immediately and show observed working stages with repeat actions disabled. Genuine inspection/recovery appears after a stopped or unconfirmed operation, rather than flashing during an owned live worker. See [live handoff progress](docs/handoff-progress.md).
 
 ## Running the lifecycle: `delivery run`
 

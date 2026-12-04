@@ -52,7 +52,7 @@ function renderRunClosure(refs, run) {
   // Retiring: a stopped run with calls left (e.g. its source changed) that you no longer want.
   refs.retiring = Boolean(!closed && !value.limits.exhausted && value.limits.can_retire);
   const retired = closed && value.record.binding.trigger === "retired";
-  setText(refs.status, closed ? (retired ? "Retired" : "Closed without acceptance") : refs.retiring ? "Retire this run" : value.limits.absolute_ceiling ? "Hard limit reached (20 calls)" : "Approved calls used up");
+  setText(refs.status, closed ? (retired ? "Retired" : "Closed without acceptance") : refs.retiring ? "Retire this run" : value.limits.absolute_ceiling ? "Hard limit reached" : "Approved calls used up");
   setText(refs.help, closed ? "Not accepted. Evidence and history are kept." : refs.retiring ? "Stops this run for good. Nothing is accepted, no calls are used, and history is kept." : "Close it as not accepted, or request more calls."); refs.help.classList.add("small", "muted");
   setText(refs.closeText, refs.retiring ? "Retire without accepting. This can't be undone." : "Close without accepting. Evidence and history are kept.");
   setText(refs.close, refs.retiring ? "Retire run" : "Close as not accepted");

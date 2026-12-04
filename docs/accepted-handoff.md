@@ -28,6 +28,10 @@ The commit uses captured source bytes, an isolated index and guarded branch upda
 
 Original coordinator acceptance and QA evidence keep their historical candidate identity. A separate receipt maps that accepted candidate and its previous HEAD to the new commit/tree. Next tasks start from the new local Git version through their own normal planning/scope/QA decisions.
 
+## Share the saved commit on GitHub
+
+After local save, use **Share for review** for a separate, exact GitHub destination and draft-PR review. Existing upstream/fork remotes are supported; a missing app remote needs separate setup. Only **Publish branch and open draft PR** authorizes remote publication. The target branch is never updated. See [the GitHub handoff guide](github-handoff.md), including branch-only/interrupted outcomes and read-only reconciliation.
+
 ## CLI and interrupted work
 
 The same local commit review is available from the terminal without selecting an AI connection. Keep the message file outside the project source so creating it does not change the accepted candidate:

@@ -207,6 +207,20 @@ For another setup, use the generated project's README. Rust CLI uses `cargo run 
 
 After recording acceptance, the task's **Try and save the accepted version** panel offers **Start preview** for supported web/API profiles. This runs a temporary isolated copy; data entered there is discarded on stop. Choose **Stop preview**, enter your commit message and author details, and **Review changes**. Inspect the complete accepted delta against HEAD, then explicitly **Create local commit**. Existing staging must be clean; the factory does not reset it. Local commits do not push or deploy. See [the accepted-version handoff](accepted-handoff.md) for CLI commands, unsupported profiles and interruption guidance.
 
+### Optionally propose the saved version on GitHub
+
+Under **Share for review**, select the existing app repository and a new feature branch. For read-only upstream access, use an existing writable fork as the push destination. Enter the PR title/description and choose **Review GitHub handoff**. This read-only action checks your local GitHub CLI login and the real destination/history; ordinary refresh does not contact GitHub.
+
+After clicking a handoff step, watch the working status; repeat controls are disabled immediately. Publication names the observed upload/create/verify/receipt stage. You do not need to click again while it is running. Recovery is offered only after the operation stops or its live worker cannot be confirmed. See [progress and interruption semantics](handoff-progress.md).
+
+Inspect the commit range, visibility, exact base and proposed PR. Explicitly confirm **Publish branch and open draft PR** when ready. The saved PR link opens GitHub; merging remains separate. If the operation is interrupted, choose **Check publication outcome** before authorizing any further write. A branch-only result offers **Create draft pull request** without another push.
+
+If the app has no configured remote, stop at the setup guidance. Creating a GitHub repository, publishing an initial baseline and configuring existing remotes are separate reviewed setup steps; a username/profile repository is not an inferred product destination. See [setup, recovery and CLI details](github-handoff.md).
+
+### After the pull request merges
+
+Choose **GitHub updates** in the project toolbar, then explicitly **Check GitHub**. This observes the actual PR/default-branch state and fetches into separate storage without changing your project. For a clean same-history update, choose **Review update**, inspect the incoming files/commits, then confirm **Update local project**. A merge on GitHub alone never pulls source automatically. Dirty or diverged/squashed history needs manual reconciliation. Historical task acceptance remains readable and cannot verify newly fetched changes. See [sync, interruption handling and CLI commands](github-sync.md).
+
 ## 9. Add the next feature
 
 Return to the project's **Recommended next step** or work queue. Choose **Add task** to discuss an idea or ask what could be built next. You can also choose **Write task myself**.

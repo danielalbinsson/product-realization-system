@@ -215,5 +215,35 @@ class OverviewTests(unittest.TestCase):
         self.assertEqual(present_task(task)['guidance']['target'], 'plan')
 
 
+class CompletedOrderingTests(unittest.TestCase):
+    def item(self, identifier, stamp=None, *, section='done', completed=None):
+        return {'id': identifier, 'presentation': {'section': section, 'title': identifier,
+            'updated_at': stamp, 'completed_at': completed, 'next_action': 'Open'}}
+
+    def test_completed_merges_linked_tasks_and_unlinked_runs_newest_first(self):
+        tasks = [self.item('old', '2026-11-01T10:00:00+00:00'),
+                 self.item('latest', '2026-12-04T10:00:00+00:00'), self.item('unknown')]
+        runs = [self.item('middle', '2026-12-01T10:00:00+00:00')]
+        done = next(g for g in project_groups(tasks, runs, None)['groups'] if g['id'] == 'done')
+        self.assertEqual([x['id'] for x in done['items']], ['latest', 'middle', 'old', 'unknown'])
+
+    def test_acceptance_time_beats_later_maintenance_and_compares_timezone_offsets(self):
+        tasks = [self.item('older-maintained', '2026-12-09T10:00:00Z', completed='2026-12-04T12:00:00+02:00'),
+                 self.item('newer', '2026-12-04T10:30:00Z', completed='2026-12-04T10:30:00Z'),
+                 self.item('invalid', 'not-a-date')]
+        done = next(g for g in project_groups(tasks, [], None)['groups'] if g['id'] == 'done')
+        self.assertEqual([x['id'] for x in done['items']], ['newer', 'older-maintained', 'invalid'])
+
+    def test_pending_priority_order_is_preserved_and_equal_history_is_stable(self):
+        tasks = [self.item('priority-first', '2026-01-01', section='up_next'),
+                 self.item('priority-second', '2026-12-01', section='up_next'),
+                 self.item('tie-first', '2026-12-04T12:00:00Z'), self.item('tie-second', '2026-12-04T12:00:00Z')]
+        result = project_groups(tasks, [], None)
+        self.assertEqual(result['recommendation']['id'], 'priority-first')
+        groups = {g['id']: g for g in result['groups']}
+        self.assertEqual([x['id'] for x in groups['up_next']['items']], ['priority-first', 'priority-second'])
+        self.assertEqual([x['id'] for x in groups['done']['items']], ['tie-first', 'tie-second'])
+
+
 if __name__ == '__main__':
     unittest.main()

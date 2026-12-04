@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from datetime import datetime
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -18,6 +19,8 @@ from delivery.work import Coordinator, RUN_ID, WorkError, git, now, target_root
 from delivery.project_setup import FactoryStore, LIMITS
 from delivery.project_tasks import TaskStore
 from delivery.accepted_handoff import AcceptedHandoff
+from delivery.github_handoff import GitHubHandoff
+from delivery.github_sync import GitHubSync
 from delivery.dependency_updates import DependencyUpdates
 from delivery.task_discussions import DiscussionStore
 from delivery.host_verification import HostVerification
@@ -100,8 +103,77 @@ class Dashboard:
     def _preview_busy(self, project_id):
         return self.previews is not None and self.previews.active(project_id)
 
+    def _handoff_operation(self, project_id, run_id, actions, owner=None):
+        """Only this dashboard's matching live worker can establish progress."""
+        with self._lock:
+            if (self._future is None or self._future.done() or not self._job
+                    or self._job.get('status') != 'running'
+                    or self._job.get('project_id') != project_id or self._job.get('run_id') != run_id
+                    or self._job.get('action') not in actions):
+                return None
+            job = self._job.copy()
+        labels = {'review-commit': 'Preparing the local change review', 'create-commit': 'Creating the local commit',
+                  'review-github': 'Checking the GitHub destination', 'publish-github': 'Preparing publication',
+                  'reconcile-github': 'Checking the saved publication outcome',
+                  'check-github-sync': 'Checking GitHub for updates', 'review-github-sync': 'Preparing the incoming change review',
+                  'update-github-sync': 'Preparing the local update', 'reconcile-github-sync': 'Inspecting the saved local update'}
+        phase = 'preparing'
+        label = labels[job['action']]
+        if owner is not None and job.get('review_hash'):
+            try:
+                record = owner._record(owner.intent_path)
+                fresh = (record and record.get('review_hash') == job['review_hash']
+                         and isinstance(record.get('at'), str) and isinstance(job.get('started_at'), str)
+                         and datetime.fromisoformat(record['at']) >= datetime.fromisoformat(job['started_at'])
+                         and (not job.get('candidate') or record.get('candidate') == job['candidate']))
+                if fresh:
+                    stages = {'publish-github': {'push_started': 'Uploading the reviewed branch',
+                               'branch_published': 'Branch uploaded; checking GitHub', 'pr_started': 'Creating and verifying the draft pull request',
+                               'pr_verifying': 'Verifying the created pull request', 'recording_receipt': 'Recording the verified pull request',
+                               'verified': 'Recording the verified pull request'},
+                              'create-commit': {'prepared': 'Saving the reviewed local commit', 'verified': 'Recording the local commit'},
+                              'update-github-sync': {'prepared': 'Preparing the reviewed local files',
+                               'writing_files': 'Applying the reviewed files', 'installing_index': 'Saving the reviewed Git index',
+                               'updating_ref': 'Moving the local branch forward', 'verified': 'Recording the verified local update'}}
+                    if record.get('phase', record.get('status')) in stages.get(job['action'], {}):
+                        phase = record.get('phase', record.get('status')); label = stages[job['action']][phase]
+            except (WorkError, OSError, ValueError, TypeError, KeyError):
+                # Missing/stale/mid-write metadata cannot turn a live request into
+                # an interruption, nor does it justify inventing a later stage.
+                pass
+        return {'active': True, 'action': job['action'], 'phase': phase, 'label': label, 'job_id': job['id']}
+
+    @staticmethod
+    def _working_handoff(value, operation):
+        if operation is None:
+            return value
+        value.update(status='working', operation=operation, reason=None)
+        for key in ('can_review', 'can_publish', 'can_check', 'can_update', 'can_reconcile'):
+            if key in value: value[key] = False
+        return value
+
     def handoff(self, project_id, run_id, coordinator):
-        value = AcceptedHandoff(coordinator).view()
+        local = AcceptedHandoff(coordinator)
+        publication = GitHubHandoff(coordinator)
+        sync = GitHubSync(coordinator)
+        value = self._working_handoff(local.view(), self._handoff_operation(project_id, run_id,
+            {'review-commit', 'create-commit'}, local))
+        value['github'] = self._working_handoff(publication.view(), self._handoff_operation(project_id, run_id,
+            {'review-github', 'publish-github', 'reconcile-github'}, publication))
+        value['github_sync'] = self._working_handoff(sync.view(), self._handoff_operation(project_id, run_id,
+            {'check-github-sync', 'review-github-sync', 'update-github-sync', 'reconcile-github-sync'}, sync))
+        active = self._handoff_operation(project_id, run_id,
+            {'review-commit', 'create-commit', 'review-github', 'publish-github', 'reconcile-github',
+             'check-github-sync', 'review-github-sync', 'update-github-sync', 'reconcile-github-sync'})
+        if active:
+            # Dependent panels can see transient source identities or an intent
+            # owned by the other live step. They must wait, not invite recovery.
+            for dependent in (value, value['github'], value['github_sync']):
+                if not dependent.get('operation') and dependent.get('reason'):
+                    self._working_handoff(dependent, active)
+                    dependent.pop('operation', None)
+                    dependent.update(status='waiting', reason=None)
+
         preview = {'status': 'unsupported', 'supported': False, 'url': None,
                    'reason': 'Managed preview is not configured. Use the project README to run it manually.'}
         if value['accepted'] and self.previews is not None:
@@ -266,8 +338,86 @@ class Dashboard:
             self._job = {'id': secrets.token_hex(8), 'project_id': project_id, 'run_id': run_id,
                          'action': action, 'status': 'running', 'started_at': now(), 'error': None}
             job = self._job.copy()
+            self._job.update({key: body[key] for key in ('review_hash', 'candidate') if key in body})
             self._future = self._pool.submit(self._perform_handoff, project_id, work, body.copy(), job['id'])
             return job
+
+    def submit_github_sync(self, project_id, run_id, body):
+        fields = {'check-github-sync': {'action'}, 'review-github-sync': {'action'},
+                  'update-github-sync': {'action', 'review_hash', 'actor'},
+                  'reconcile-github-sync': {'action', 'actor'}}
+        action = body.get('action')
+        if (action not in fields or set(body) != fields[action]
+                or any(not isinstance(value, str) or not value.strip() or len(value.encode()) > 1000 for value in body.values())):
+            raise WorkError('Unknown GitHub sync action or unsupported fields.')
+        work = self.coordinator(project_id, run_id)
+        if self._preview_busy(project_id):
+            raise WorkError('Stop the managed preview before checking or updating the local project.')
+        with self._lock:
+            if self._future is not None and not self._future.done():
+                raise WorkError('Another dashboard action is still running. Wait for it to finish.')
+            self._job = {'id': secrets.token_hex(8), 'project_id': project_id, 'run_id': run_id,
+                         'action': action, 'status': 'running', 'started_at': now(), 'error': None}
+            job = self._job.copy()
+            self._job.update({key: body[key] for key in ('review_hash', 'candidate') if key in body})
+            self._future = self._pool.submit(self._perform_github_sync, work, body.copy(), job['id'])
+        return job
+
+    def _perform_github_sync(self, work, body, job_id):
+        error = None
+        try:
+            sync = GitHubSync(work)
+            if body['action'] == 'check-github-sync': sync.check()
+            elif body['action'] == 'review-github-sync': sync.review()
+            elif body['action'] == 'update-github-sync': sync.update(body['review_hash'], body['actor'])
+            else: sync.reconcile(body['actor'])
+        except (WorkError, OSError, ValueError, TypeError, KeyError) as failure:
+            error = str(failure) if isinstance(failure, WorkError) else 'GitHub sync stopped. Inspect the saved state; no update is replayed automatically.'
+        except Exception:
+            error = 'GitHub sync stopped unexpectedly. Inspect the saved update before another action.'
+        with self._lock:
+            if self._job and self._job['id'] == job_id:
+                self._job.update(status='failed' if error else 'completed', error=error, finished_at=now())
+
+    def submit_github(self, project_id, run_id, body):
+        fields = {'review-github': {'action', 'upstream', 'push_repository', 'base', 'branch', 'title', 'body'},
+                  'publish-github': {'action', 'candidate', 'review_hash', 'actor'},
+                  'reconcile-github': {'action', 'review_hash', 'actor'}}
+        action = body.get('action')
+        if (action not in fields or set(body) != fields[action]
+                or any(not isinstance(value, str) or len(value.encode()) > (10000 if key == 'body' else 1000)
+                       or (not value.strip() and key not in {'base', 'body'}) for key, value in body.items())):
+            raise WorkError('Unknown GitHub handoff action or unsupported fields.')
+        work = self.coordinator(project_id, run_id)
+        if self._preview_busy(project_id):
+            raise WorkError('Stop the managed preview before reviewing or publishing accepted work.')
+        with self._lock:
+            if self._future is not None and not self._future.done():
+                raise WorkError('Another dashboard action is still running. Wait for it to finish.')
+            self._job = {'id': secrets.token_hex(8), 'project_id': project_id, 'run_id': run_id,
+                         'action': action, 'status': 'running', 'started_at': now(), 'error': None}
+            job = self._job.copy()
+            self._job.update({key: body[key] for key in ('review_hash', 'candidate') if key in body})
+            self._future = self._pool.submit(self._perform_github, work, body.copy(), job['id'])
+        return job
+
+    def _perform_github(self, work, body, job_id):
+        error = None
+        try:
+            handoff = GitHubHandoff(work)
+            if body['action'] == 'review-github':
+                handoff.review(*(body[key] for key in ('upstream', 'push_repository', 'base', 'branch', 'title', 'body')))
+            elif body['action'] == 'publish-github':
+                handoff.publish(body['review_hash'], body['candidate'], body['actor'])
+            else:
+                handoff.reconcile(body['review_hash'], body['actor'])
+        except (WorkError, OSError, ValueError, TypeError, KeyError) as failure:
+            error = str(failure) if isinstance(failure, WorkError) else 'GitHub handoff stopped. Inspect the saved state before another action; nothing is replayed automatically.'
+        except Exception:
+            error = 'GitHub handoff stopped unexpectedly. Inspect the saved operation before another action.'
+        with self._lock:
+            if self._job and self._job['id'] == job_id:
+                self._job.update(status='failed' if error else 'completed', error=error, finished_at=now())
 
     def _perform_handoff(self, project_id, work, body, job_id):
         error = None
@@ -746,7 +896,7 @@ class Dashboard:
                 browser_next = ('Preparing browser checks', 'Factory', 'The product lead is preparing a bounded browser plan using the remaining approved role budget.', 'View browser planning')
                 presentation['section'] = 'in_progress'
             elif browser.get('plan_hash') and (browser.get('already_failed') or browser.get('plan_problem')):
-                browser_next = ('Browser plan failed', 'You', 'This plan already failed and would fail the same way again. Prepare a new plan; sending the same failure to QA again only spends calls.', 'Prepare a new plan')
+                browser_next = ('Browser plan failed', 'You', 'This plan failed and its failure was already reviewed. Prepare a revised plan that addresses the finding instead of sending the same evidence to QA again.', 'Prepare a new plan')
             elif browser.get('can_review_failure'):
                 browser_next = ('Browser check failed', 'You', 'The observed assertion failed. Review the saved evidence, then send that exact failure to QA for a bounded fix review.', 'Review failed browser check')
             elif browser['status'] == 'stale':
@@ -821,6 +971,19 @@ class Dashboard:
             if handoff['status'] == 'matches_head':
                 guide['delivery'][1]['status'] = 'Already matches HEAD'
             if saved: guide.update(state='Accepted and committed locally', happened='The accepted candidate has a recorded local Git commit.')
+            if handoff['status'] == 'historical':
+                guide.update(state='Historical accepted version', happened=handoff['reason'],
+                    action='Choose next task', target='project',
+                    consequence='Read the saved result as history. Plan new work from the current local source; new changes need their own checks and acceptance.')
+            github = handoff.get('github') or {}
+            if github.get('receipt'):
+                guide['delivery'][2]['status'] = 'Draft pull request recorded'
+                if handoff['status'] != 'historical':
+                    guide.update(state='Accepted and proposed on GitHub', happened='The accepted commit has a recorded draft pull request. Merging remains separate.')
+            elif saved and github.get('configured') and handoff['status'] != 'historical':
+                guide.update(action='Review GitHub handoff', target='handoff',
+                    consequence='Optionally review the exact repository and new branch before explicitly publishing a draft pull request. No merge occurs.')
+
             if summary:
                 result['accepted_handoff'] = {key: handoff[key] for key in ('accepted', 'candidate', 'status', 'can_review', 'reason', 'commit')}
         if host_brief.get('status') == 'additional_required':
@@ -923,6 +1086,10 @@ class Dashboard:
             return self.submit_closure(project_id, run_id, body)
         if body.get('action') in {'dependencies-prepare', 'dependencies-install', 'dependencies-record', 'dependencies-recover'}:
             return self.submit_dependencies(project_id, run_id, body)
+        if body.get('action') in {'check-github-sync', 'review-github-sync', 'update-github-sync', 'reconcile-github-sync'}:
+            return self.submit_github_sync(project_id, run_id, body)
+        if body.get('action') in {'review-github', 'publish-github', 'reconcile-github'}:
+            return self.submit_github(project_id, run_id, body)
         if body.get('action') in {'preview-start', 'preview-stop', 'preview-restart', 'review-commit', 'create-commit'}:
             return self.submit_handoff(project_id, run_id, body)
         if self._preview_busy(project_id):
@@ -1199,6 +1366,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                   "/browser_checks.js": ("browser_checks.js", "text/javascript"),
                   "/project_setups.js": ("project_setups.js", "text/javascript"),
                   "/accepted_handoff.js": ("accepted_handoff.js", "text/javascript"),
+                      "/github_handoff.js": ("github_handoff.js", "text/javascript"),
+                      "/github_sync.js": ("github_sync.js", "text/javascript"),
                   "/verification_needs.js": ("verification_needs.js", "text/javascript"),
                   "/run_closure.js": ("run_closure.js", "text/javascript"),
                   "/dependency_review.js": ("dependency_review.js", "text/javascript"), "/style.css": ("style.css", "text/css")}

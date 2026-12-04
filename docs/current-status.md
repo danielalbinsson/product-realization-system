@@ -185,3 +185,13 @@ Factory-owned React/Vite, Next.js and Node API tasks can now declare one to four
 Independent QA passed 28 desktop/narrow dashboard and actual-chart assertions plus eight HTTP/CLI tests. An actual uPlot 1.6.32 chart rehearsal followed fresh setup, the coordinator dependency gate, package installation, frozen checks, observed browser verification, acceptance, managed preview/cleanup and one reviewed local commit. Its five role replies were synthetic fixtures (five of seven slots, zero fixes); package/build/browser/Git evidence is real local execution, not another live-model delivery. All three JavaScript profiles passed actual post-install compile/unit/HTTP-smoke checks. All 62 local check/test commands passed after a targeted legacy-eligibility compatibility correction; original failure and confirmation logs are retained. The 720 original product metadata files remain unchanged.
 
 This completes additive packages only. Existing-package upgrades/removals/category changes, Rust, alternate registries, global installs, lifecycle scripts and arbitrary commands remain unsupported. The colleague-machine trial and hosted/provider compatibility remain separate evidence requirements. See [workflow and recovery](dependency-updates.md), [bounded scope](dependency-updates-scope.md) and [independent QA and limitations](dependency-updates-qa.md).
+
+
+## Reviewed GitHub handoff after acceptance
+
+The approved [GitHub handoff](github-handoff.md) extends accepted local commits with read-only destination review, explicit create-only feature publication/draft PR creation, existing writable-fork support and durable read-only reconciliation after uncertainty. It does not widen the existing read-only forge port or turn acceptance into release. Missing product remotes require separate setup; new repository/fork creation and initial baseline publication are outside this slice. Verification and actual-publication limits are recorded in [the QA report](github-handoff-qa.md).
+
+
+## Reviewed local GitHub updates
+
+The approved [sync flow](github-sync.md) adds explicit PR/default-branch inspection, isolated fetch, incoming-file/commit review and a separate clean fast-forward confirmation. Original acceptance stays historical; dirty, diverged, unsupported, stale and interrupted work cannot be silently pulled or repaired. [ADR-0011](adr/0011-reviewed-local-github-updates.md) records the local transition/evidence boundary and [independent QA](github-sync-qa.md) records actual tested limits. The operator separately approved and observed initial NoShitSherlock baseline publication and a read-only authenticated local-ahead check; no feature PR or local source update was inferred from that setup.

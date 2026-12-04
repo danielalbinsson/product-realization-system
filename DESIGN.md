@@ -53,3 +53,18 @@ Use the existing ruled attention section for a runtime failure or current-candid
 ## Exhausted outcomes
 
 Keep Closed without acceptance distinct from Completed. Explain the actual capacity ceiling, preserve the saved candidate, then offer a separate editable follow-up draft with its historical reference. Closure and draft-save each require explicit attribution/confirmation; neither starts work. Keep fields/focus stable across polls. Browser review identifies virtual-time bounds and simulated clipboard effects before execution.
+
+
+## GitHub handoff
+
+Extend the existing accepted-version panel with a ruled Share for review section after local save. Show an honest missing-remote setup state; never imply that acceptance or local commit published anything. Keep destination/title/body inputs stable through polling, bind confirmation to the visible reviewed facts and invalidate it after edits. Put commit history and exact identities under stable disclosures. Read-only review, explicit branch/PR publication and read-only interruption reconciliation need different action labels. Use an actual verified GitHub PR link for recorded outcomes, with historical rather than current-state wording. Keep the operational surface static; status updates do not need decorative motion.
+
+
+## GitHub sync
+
+A project-level GitHub updates button opens the newest completed task's sync section. Keep saved publication receipts separate from explicitly checked current PR state. Check, review, update and interruption inspection have distinct labels; all network or source effects are explained next to their controls. Preserve actor input, checkbox consent, diffs and commit disclosures across polling. Show old/new commits before a local update, retain history after it, and call older accepted tasks historical without implying that remote changes passed their QA. Reuse the ruled review desk sections and instant operational status changes.
+
+
+## Live handoff work
+
+A submitted local/GitHub handoff immediately acknowledges the request and disables repeat decisions. A compact text-and-spinner status follows confirmed owned worker stages. It replaces interruption/recovery messaging during active work; a stopped or unconfirmed intent keeps its inspection state. Keep source/review inputs and disclosures stable, with draft inputs disabled during review instead of disappearing. The spinner communicates ongoing work, uses a brief linear loop and becomes static under reduced motion. Show no invented percentages or estimated time.

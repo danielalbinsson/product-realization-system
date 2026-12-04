@@ -16,7 +16,7 @@ function buildVerificationNeeds() {
   const candidate = node("code", "identifier"); const reference = node("pre"); reference.tabIndex = 0;
   identity.append(candidate, reference);
   const download = node("button", "button button-quiet", "Download setup request"); download.type = "button";
-  const note = node("p", "small muted", "Read-only request. Downloading creates no verifier, evidence, approval or model call."); note.hidden = true;
+  const note = node("p", "small muted", "Read-only request. Downloading creates no verifier, evidence, approval or model call.");
   setup.append(explanation, requirements, prerequisites, constraint, identity, download, note);
   panel.append(summary, checks, gaps, next, actions, setup);
   const refs = { panel, summary, checks, gaps, next, review, configured, setup, explanation, requirements, prerequisiteList, constraint, candidate, reference, download, value: null, run: null, signature: null };

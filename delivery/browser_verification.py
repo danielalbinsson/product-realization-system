@@ -334,10 +334,6 @@ class BrowserVerification:
                     view.update(can_review_failure=True, failure_hash=digest(failure))
             # A plan QA already reviewed as failed will fail the same way again: steer to a new plan.
             view['already_failed'] = self._reviewed_failures(record['plan_hash'], binding['candidate'])
-            try:
-                validate_plan(binding['plan'], generating=True, criteria=state['proposal']['acceptance_criteria'])
-            except WorkError as problem:
-                view['plan_problem'] = str(problem)[:400]
         except (WorkError, OSError, ValueError, KeyError, TypeError):
             view.update(status='failed', error='Saved browser plan is unavailable or changed. Inspect it before preparing another.')
         return view
@@ -345,11 +341,23 @@ class BrowserVerification:
     def _reviewed_failures(self, plan_hash, candidate):
         count = 0
         for marker in self.directory.glob('failure-*.consumed.json'):
-            try:
-                proof = _json(marker.with_name(marker.name.replace('.consumed.json', '.json')))
-            except (WorkError, OSError, ValueError):
+            identity = marker.name[len('failure-'):-len('.consumed.json')]
+            if not re.fullmatch(r'[a-f0-9]{64}', identity):
                 continue
-            count += proof.get('plan_hash') == plan_hash and proof.get('candidate') == candidate
+            try:
+                consumed = _json(marker)
+                proof = _json(marker.with_name('failure-' + identity + '.json'))
+                if (not isinstance(consumed, dict) or not isinstance(proof, dict)
+                        or consumed.get('failure_hash') != identity or digest(proof) != identity
+                        or consumed.get('candidate') != candidate or proof.get('candidate') != candidate
+                        or proof.get('plan_hash') != plan_hash
+                        or type(consumed.get('qa_attempt')) is not int or consumed['qa_attempt'] < 1
+                        or not isinstance(proof.get('report'), dict) or proof['report'].get('status') != 'failed'
+                        or proof.get('report_hash') != digest(proof['report'])):
+                    continue
+                count += 1
+            except (WorkError, OSError, ValueError, TypeError, KeyError):
+                continue
         return count
 
     def _current_failure(self, state, record):

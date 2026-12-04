@@ -180,9 +180,22 @@ def case_outcome(case_id, viewports):
     return 'passed in ' + '+'.join(ran) + (' only' if len(ran) < 2 else '')
 
 
-def case_evidence(case_id, viewports, passed):
+def case_status(case_id, viewports, *, trustworthy=True):
+    """Keep case observations separate from another case's overall failure."""
+    if not trustworthy:
+        return 'blocked'
+    results = [view.get('results', {}).get(case_id) for view in viewports]
+    if any(isinstance(result, dict) and result.get('status') == 'failed' for result in results):
+        return 'failed'
+    if ({view.get('name') for view in viewports} == {'narrow', 'desktop'} and len(viewports) == 2
+            and all(isinstance(result, dict) and result.get('status') == 'passed' for result in results)):
+        return 'passed'
+    return 'blocked'
+
+
+def case_evidence(case_id, viewports, passed, *, status=None):
     """Compact actual measurements for the coordinator's 500-character context."""
-    parts = ['semantic=' + ('passed' if passed else 'failed') + ('' if passed else ' (' + case_outcome(case_id, viewports) + ')')]
+    parts = ['semantic=' + (status or ('passed' if passed else 'failed')) + ('' if passed else ' (' + case_outcome(case_id, viewports) + ')')]
     for name in ('narrow', 'desktop'):
         view = next((view for view in viewports if view['name'] == name), {'name': name})
         metrics = view.get('metrics', {}).get(case_id)
@@ -769,9 +782,10 @@ def run(args):
         write(output / 'host-observations.json', host)
         artifacts.append({'path': 'host-observations.json', 'description': 'Source binding and owned child cleanup.'})
         for case in plan['cases']:
-            passed = not failure and all(case['id'] in view['cases'] for view in host['viewports']) and len(host['viewports']) == 2
-            observations.append({'id': case['id'], 'status': 'passed' if passed else 'failed',
-                                 'evidence': case_evidence(case['id'], host['viewports'], passed)})
+            observed_status = case_status(case['id'], host['viewports'],
+                trustworthy=host['source_unchanged'] and host['cleanup_verified'])
+            observations.append({'id': case['id'], 'status': observed_status,
+                                 'evidence': case_evidence(case['id'], host['viewports'], observed_status == 'passed', status=observed_status)})
         write(output / 'report.json', {'status': 'failed' if failure else 'passed',
             'summary': 'Local-only browser observations failed; original source/data were not used as runtime storage.' if failure else 'All reviewed browser checks passed on desktop/narrow isolated candidate copies; original source/data unchanged and owned children reaped.',
             'observations': observations, 'artifacts': artifacts[:24]})

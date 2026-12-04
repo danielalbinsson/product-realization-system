@@ -143,3 +143,42 @@ Evidence: NoShitSherlock Copy PID run `task-f74401fcd9708555a6339db3-r1` passed 
 Implemented: a reviewed fresh-binding adapter and recipe collect fixture exact paste/row isolation/timing and actual owned-OS-process evidence in one guided run. They reuse the reliable bounded timing sampler and guarded paste receiver, preserve old receipts unchanged, and require protected current-candidate execution. Offline compilation and independent contracts verify preparation and handoffs; they do not establish the user's new native result. See [flow and verification limits](native-copy-pid-refresh.md).
 
 Still open: automatically propose a reviewable supported verification setup after a candidate changes, and assign that setup work to the operator rather than showing “Next: You” with unavailable controls. Observable acceptance: after an engineer changes a verified candidate, the dashboard explains that earlier evidence is historical, identifies who must prepare the setup, and offers a reviewed fresh recipe before prompting the user to run it. No old pass, new native execution, extra capacity or QA continuation may be inferred automatically. This gap is not complete merely because the task-specific adapter now exists.
+
+
+### 2026-12-04 — Accepted work needs a visible GitHub handoff
+
+Evidence: after accepting NoShitSherlock's Copy PID feature, the operator could review/create a local commit but had no dashboard path to propose that accepted version on GitHub. The product repository has no configured remote; a similarly named GitHub repository is the owner's profile repository, not a valid inferred app destination. A read-only colleague also needs a fork-based contribution path without direct upstream push access.
+
+Implemented within the approved [scope](github-handoff-scope.md): a separate accepted-work GitHub handoff, model-free CLI actions, exact destination/history/visibility/PR review, explicit create-only feature-branch publication and draft PR receipt, existing-fork support, and read-only interruption reconciliation. The original read-only forge port and delivery acceptance remain unchanged. The local commit step is preserved. Missing setup is explained instead of selecting a repository from a username. See [flow and boundaries](github-handoff.md) and [independent verification](github-handoff-qa.md).
+
+Still separate: reviewed creation/connection of a first product repository, publishing its initial baseline, and creating a contributor fork. Observable acceptance for that follow-up: a no-remote product can review the actual repository identity/visibility and baseline contents/history before separately authorizing its creation and initial publication, then prepare a feature PR against that baseline without any inferred profile destination, permission escalation or automatic release. This setup gap is not complete merely because existing-repository PR publication is implemented.
+
+
+### 2026-12-04 — Completed history must lead with the latest accepted version
+
+Evidence: the operator opened the first Completed row expecting the latest NoShitSherlock task, but priority/creation order put old accepted tasks first. Those tasks correctly refused a current-source commit, making the handoff appear broken.
+
+Implemented: combine linked and unlinked completed history, sort by recorded acceptance time descending (legacy update-time fallback, unknown dates last), preserve stable ties and pending priority order, and label both Completed surfaces “newest first”. Focused tests cover mixed history, timezone offsets, later metadata updates and unchanged pending recommendations. The source-match safeguard and old acceptance records remain unchanged.
+
+
+### 2026-12-04 — Close the GitHub loop with reviewed local updates
+
+Evidence: after completing the local commit/PR handoff, the operator asked how to pull the latest project after a PR merges. Publication alone left no reviewable source-update path. The earlier stale-acceptance message also obscured that completed tasks are historical versions.
+
+Implemented under [the sync scope](github-sync-scope.md): explicit GitHub/default-branch/PR checks, isolated fetches, exact incoming commit/file review and a separate clean fast-forward confirmation, with durable old/new sync receipts. Dirty/diverged/squashed/stale/active-work cases stop; no reset, rebase, stash or automatic pull is introduced. Historical acceptance stays original and cannot authorize changed source. See [usage and limits](github-sync.md) and [independent verification](github-sync-qa.md).
+
+The NoShitSherlock repository was separately created and connected after explicit user approval: its original baseline is public on `noshitsherlock/sherlock`, while the accepted feature commit remained local for the separate dashboard PR decision. This was an operator action, not an implemented automatic first-repository catalog. Generic reviewed repository/fork/bootstrap setup and safe divergence reconciliation remain separate gaps; do not mark them complete merely because one setup was performed manually.
+
+
+### 2026-12-04 — An unfinished intent is not an interrupted live operation
+
+Evidence: NoShitSherlock PR #1 succeeded, but the operator saw publication attention before the dashboard worker finished and was unsure whether to click again. The saved intent reader correctly treated unknown unfinished work conservatively; the dashboard failed to distinguish its own active worker from that unknown case.
+
+Implemented: exact owned-running-Future/job matching supplies neutral handoff progress for local commits, GitHub publication and local sync. Protected phase hints bind to the current review/candidate/start time, and the client acknowledges submission immediately and disables repeats. Stale/foreign/completed jobs cannot conceal a genuine inspection state; receipts remain required for success. Independent paused-provider/HTTP/browser checks cover live and stopped cases. See [semantics](handoff-progress.md). No extra product publication or source update is part of this repair.
+
+
+### 2026-12-04 — Integrate colleague feedback without regressing current handoffs
+
+Evidence: PR #26 brought password-vault run feedback: overloaded task presentation, stopped runs that could not be retired, planner coverage/clock ordering failures and repeated browser-failure guidance. Alignment with current main preserved the newer GitHub/local-sync/progress controls and newest-first history.
+
+Verified integration fixes include model-free retirement, compatibility for older reviewed browser plans, honest per-case browser outcomes, defensive consumed-failure guidance, and accurate historical/unconfirmed/owner/evidence-ready UI states. CI now executes the newer handoff/sync/progress tests. Guard exclusions are relative to the repository, preventing protected checkouts beneath `.git` ancestors from being silently skipped. Synthetic identity fixtures and named negative-contract exemptions preserve the existing core policies. See [independent review, actual observations and limits](pr-26-integration-qa.md).
