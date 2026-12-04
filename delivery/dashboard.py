@@ -720,6 +720,11 @@ class Dashboard:
                                     summary=progress.get("instructions") or progress.get("instruction") or "The host verifier is collecting evidence.",
                                     current_activity=progress.get("label") or "Host verification is running.",
                                     next_action="Follow verification", consequence="Follow the current verification step. No QA call is made until you continue after a passing result.")
+            elif host_brief.get('status') == 'additional_required':
+                message = host_brief['notice']
+                presentation.update(status_label='Additional verification needed', summary=message,
+                    current_activity=message, next_action='Review missing verification')
+                result['summary'] = message
             elif host_brief.get("status") == "passed":
                 presentation.update(status_label="Verification evidence ready", next_action="Review verification",
                                     current_activity="Host verification finished. Review the evidence before continuing to QA.",
@@ -818,6 +823,18 @@ class Dashboard:
             if saved: guide.update(state='Accepted and committed locally', happened='The accepted candidate has a recorded local Git commit.')
             if summary:
                 result['accepted_handoff'] = {key: handoff[key] for key in ('accepted', 'candidate', 'status', 'can_review', 'reason', 'commit')}
+        if host_brief.get('status') == 'additional_required':
+            presentation['guidance'].update(state='Waiting for verifier preparation', owner='Factory operator',
+                happened=host_brief['notice'], action='Review missing verification', target='host',
+                consequence='The factory operator must prepare the additional check. No action is needed from you until that reviewed check is available; your previous evidence is preserved.')
+        qa_capacity_exhausted = (host_brief.get('can_continue') is True
+            and len(state.get('attempts', [])) >= coordinator.effective_limits(state)['max_invocations'])
+        if qa_capacity_exhausted:
+            message = 'The verification passed. Record its result; QA stays paused because all approved role calls are used. Review further QA capacity separately.'
+            presentation.update(next_action='Record result; review QA capacity', current_activity=message)
+            presentation['guidance'].update(state='Verification passed; QA capacity needed', owner='You',
+                happened=message, action='Record result; review QA capacity', target='host',
+                consequence='Recording uses the existing receipt path and does not increase limits or start an unapproved QA call.')
         from delivery.verification_needs import verification_needs
         needs = verification_needs(state, host=host_brief, browser=browser)
         result['verification_needs'] = needs
@@ -876,6 +893,14 @@ class Dashboard:
         elif needs and not active and host_brief.get('status') not in {'running', 'reserved'}:
             result['activity']['current'].update(label='QA needs observed verification before it can finish', status='waiting', live=False, role='qa', started_at=None)
             result['activity']['notice'] = 'Review the exact missing criteria and verification setup. More AI calls cannot supply observations; capacity and closure remain separate decisions.'
+        if host_brief.get('status') == 'additional_required' and not active:
+            result['activity']['current'].update(label='Saved evidence is valid; additional verification needed',
+                status='waiting', live=False, role='host_verification', started_at=None)
+            result['activity']['notice'] = host_brief['notice']
+        elif qa_capacity_exhausted and not active:
+            result['activity']['current'].update(label='Verification passed; record result and review QA capacity',
+                status='waiting', live=False, role='host_verification', started_at=None)
+            result['activity']['notice'] = 'Use Record result; review QA capacity. Another QA call requires a separately approved capacity decision.'
         result['verification'] = verification(state, active)
         result.update(scope={"brief": proposal.get("brief", ""), "scope": proposal.get("scope", ""),
                              "plan": proposal.get("implementation_plan", ""), "criteria": proposal.get("acceptance_criteria", []),
@@ -1030,6 +1055,9 @@ class Dashboard:
                 coordinator._assert_source(state)
                 if host.evidence_only(state):
                     raise WorkError('Record evidence first. QA remains paused until a separately reviewed capacity decision.')
+                current = host.view()
+                if current.get('can_continue') is not True or current.get('receipt_hash') != body['receipt_hash']:
+                    raise WorkError('Saved evidence does not resolve the current prerequisite. Review the missing verification before requesting QA.')
                 host.receipt(state, body["receipt_hash"])
                 coordinator.executor = self.coordinator(project_id, run_id, execute=True).executor
                 if coordinator.executor is None:

@@ -132,5 +132,36 @@ class GuidedNativeTests(unittest.TestCase):
         self.assertEqual(self.run.children, [])
 
 
+class QueryRegionRegressionTests(unittest.TestCase):
+    """Saved-case geometry only; no private image or native API is used."""
+
+    def test_toolbar_region_contains_the_entire_leading_glyph_and_excludes_result_row(self):
+        import re
+        source = Path(__file__).with_name("macos_capture.swift").read_text()
+        found = re.search(r"query\.regionOfInterest\s*=\s*CGRect\(x:\s*([0-9.]+),\s*y:\s*([0-9.]+),\s*width:\s*([0-9.]+),\s*height:\s*([0-9.]+)\)", source)
+        self.assertIsNotNone(found)
+        region = tuple(map(float, found.groups()))
+        # Normalized Vision bounds from the approved saved image; image stays private.
+        toolbar = (.23982558211253224, .9071729963616387, .0886627878461565, .016877636390646544)
+        result_row = (.22383721052408653, .5738396629579818, .09447674070085796, .016877636390646544)
+        def contains(box, text):
+            x, y, width, height = box
+            left, bottom, text_width, text_height = text
+            return x <= left and y <= bottom and x + width >= left + text_width and y + height >= bottom + text_height
+        self.assertTrue(contains(region, toolbar))
+        self.assertFalse(contains((.246, .875, .606, .08), toolbar), "The previous crop cuts the first glyph")
+        self.assertFalse(contains(region, result_row), "A process-row match cannot substitute for the toolbar")
+        self.assertAlmostEqual(region[0] + region[2], .852)
+        self.assertEqual(region[1], .875); self.assertEqual(region[3], .08)
+
+    def test_query_prefix_or_suffix_is_not_accepted_even_when_full_marker_is_elsewhere(self):
+        marker = "verify-coral-pine"
+        text = "Runtime: All\nPurpose: All\nPort 45678\n" + marker + " PID 12345\nLive refresh paused"
+        self.assertTrue(observed_filters(text, [marker], marker, 45678))
+        for query in ("erify-coral-pine", "‹ " + marker, "x" + marker, marker + " extra"):
+            with self.subTest(query=query):
+                self.assertFalse(observed_filters(text, [query], marker, 45678))
+
+
 if __name__ == "__main__":
     unittest.main()

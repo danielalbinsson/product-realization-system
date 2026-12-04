@@ -140,6 +140,63 @@ class EvidenceOnlyVerificationTests(unittest.TestCase):
         self.assertEqual(self.work.load()['attempts'], before['attempts'])
         self.assertEqual(self.executor.calls, calls)
 
+    def test_later_qa_prerequisite_preserves_valid_receipt_without_reauthorizing_old_check(self):
+        passed = self.passed()
+        self.work.record_verification_receipt(passed['receipt_hash'], passed['candidate'], 'fixture-operator')
+        recipe_before = (self.host.directory/'recipe.json').read_bytes()
+        proposed = self.work.extend(max_invocations=4, fix_limit=1, reason='Review recorded fixture observations.')
+        self.work.approve_extension(self.work.extension_digest(proposed), 'fixture-capacity')
+        qa = copy.deepcopy(QA)
+        qa.update(verdict='blocked', blockers=['Original scope also requires a controlled live listener observation.'])
+        self.executor.overrides['qa'] = qa
+        state = self.work.resume()
+        self.assertEqual(state['blocked_kind'], 'prerequisite')
+        self.assertTrue(all(item['verdict'] == 'pass' for item in state['reports']['qa']['acceptance']))
+        before = self.work.state_path.read_bytes()
+        view = self.host.view()
+        self.assertEqual(view['status'], 'additional_required')
+        self.assertFalse(view['can_run']); self.assertFalse(view['can_continue']); self.assertFalse(view['can_record'])
+        self.assertIsNone(view['error'])
+        self.assertIn('remains valid', view['notice'])
+        self.assertIn('live listener', view['notice'])
+        self.assertEqual(self.host.context(state)['receipt_hash'], passed['receipt_hash'])
+        self.assertEqual(self.work.state_path.read_bytes(), before)
+        self.assertEqual((self.host.directory/'recipe.json').read_bytes(), recipe_before)
+        self.assertEqual(len(state['attempts']), 4)
+        from delivery.dashboard import Dashboard
+        dashboard = Dashboard({'fixture': self.target})
+        detail = dashboard.detail('project-1', self.work.run_id)
+        self.assertEqual(detail['presentation']['status_label'], 'Additional verification needed')
+        self.assertNotIn('Candidate or blocker changed', detail['presentation']['guidance']['happened'])
+        self.assertEqual(detail['presentation']['guidance']['target'], 'host')
+        self.assertEqual(detail['verification_task']['status'], 'additional_required')
+        artifact = self.host._attempt(view['attempt_id'])/view['report']['artifacts'][0]['path']
+        artifact.write_bytes(b'changed proof')
+        self.assertEqual(self.host.view()['status'], 'unavailable')
+        with self.assertRaises(WorkError):
+            self.host.context(state)
+
+    def test_reviewed_replacement_recipe_is_not_hidden_by_older_passed_journal(self):
+        passed = self.passed()
+        self.host.record(passed['receipt_hash'], passed['candidate'], 'fixture-operator')
+        proposed = self.work.extend(max_invocations=4, fix_limit=1, reason='Review existing evidence.')
+        self.work.approve_extension(self.work.extension_digest(proposed), 'fixture-capacity')
+        qa = copy.deepcopy(QA)
+        qa.update(verdict='blocked', blockers=['Additional original live prerequisite remains.'])
+        self.executor.overrides['qa'] = qa
+        state = self.work.resume()
+        self.assertEqual(self.host.view()['status'], 'additional_required')
+        old_receipt = (self.host._attempt(passed['attempt_id'])/'receipt.json').read_bytes()
+        replacement = self.register()
+        self.assertNotEqual(replacement['recipe_hash'], passed['recipe_hash'])
+        self.assertEqual(replacement['status'], 'review')
+        self.assertTrue(replacement['can_run'])
+        self.assertFalse(replacement['can_continue'])
+        self.assertIsNone(replacement['error'])
+        self.assertEqual(replacement['previous_attempt']['recipe_hash'], passed['recipe_hash'])
+        self.assertEqual(self.work.load(), state)
+        self.assertEqual((self.host._attempt(passed['attempt_id'])/'receipt.json').read_bytes(), old_receipt)
+
     def test_record_invalidates_existing_pending_capacity_review_without_rewriting_history(self):
         proposed = self.work.extend(max_invocations=4, fix_limit=1, reason='A pending fixture capacity review.')
         old_hash = self.work.extension_digest(proposed); old_proposal = copy.deepcopy(proposed['extensions'])

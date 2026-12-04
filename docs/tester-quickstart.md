@@ -311,3 +311,6 @@ When reporting a problem, include the safe error, failed step, selected route an
 Real Codex product work and a real Claude Team counter rehearsal have completed observed checks and human acceptance on the development Mac. The Claude rehearsal included actual browser evidence at 320px/1440px. [Work-account pilot](claude-organization-pilot.md), [independent QA](claude-organization-qa.md), [onboarding QA](alpha-onboarding-qa.md) and [release review](alpha-release-checklist.md) distinguish those observations from fixtures and clean-source tests.
 
 Another person's machine, every company policy, every CLI version and live API/OpenRouter account/model access are not established by those results. Record your colleague's actual outcome separately. No hosted deployment or stable release is claimed by this local alpha guide.
+
+
+For the Copy PID live-prerequisite repair, distinguish the earlier synthetic-fixture receipt from the original requirement for a controlled loopback listener and known OS PID. A passing criteria list can coexist with a globally blocked prerequisite. Review the [live route, setup-context repair and authority limits](native-copy-pid-live-repair.md); compilation alone does not establish native paste or timing behavior.

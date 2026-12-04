@@ -10,14 +10,16 @@ function buildVerificationNeeds() {
   const setup = node("details", "verification-setup"); setup.append(node("summary", "", "How to set up verification"));
   const explanation = node("p", "body-text");
   const requirements = node("ul", "check-list"); const constraint = node("p", "body-text");
+  const prerequisites = node("details"); prerequisites.append(node("summary", "", "Approved prerequisites"));
+  const prerequisiteList = node("ul", "check-list"); prerequisites.append(prerequisiteList);
   const identity = node("details", "handoff-identities"); identity.append(node("summary", "", "IDs and CLI reference"));
   const candidate = node("code", "identifier"); const reference = node("pre"); reference.tabIndex = 0;
   identity.append(candidate, reference);
   const download = node("button", "button button-quiet", "Download setup request"); download.type = "button";
-  const note = node("p", "small muted"); note.hidden = true;
-  setup.append(explanation, requirements, constraint, identity, download, note);
+  const note = node("p", "small muted", "Read-only request. Downloading creates no verifier, evidence, approval or model call."); note.hidden = true;
+  setup.append(explanation, requirements, prerequisites, constraint, identity, download, note);
   panel.append(summary, checks, gaps, next, actions, setup);
-  const refs = { panel, summary, checks, gaps, next, review, configured, setup, explanation, requirements, constraint, candidate, reference, download, value: null, run: null, signature: null };
+  const refs = { panel, summary, checks, gaps, next, review, configured, setup, explanation, requirements, prerequisiteList, constraint, candidate, reference, download, value: null, run: null, signature: null };
   review.addEventListener("click", () => {
     if (refs.value?.verification?.configured) { revealSection(state.refs?.hostCheck?.panel); return; }
     setup.open = true; revealSection(setup);
@@ -55,6 +57,9 @@ function renderVerificationNeeds(refs, run) {
     for (const item of value.missing) { const row = node("li"); row.append(node("p", "body-text", item.criterion)); const evidence = node("details"); evidence.append(node("summary", "", "Why"), node("p", "body-text", item.evidence)); row.append(evidence); refs.gaps.append(row); }
     refs.requirements.replaceChildren(...value.setup_request.requirements.map((text) => node("li", "body-text", text)));
     refs.requirements.append(node("li", "body-text", "A criterion may refer to a specific test fixture. A different live PID or browser clipboard simulation must not be presented as that exact native observation."));
+    const approvedPrerequisites = value.setup_request.approved_context?.execution_prerequisites;
+    const prerequisiteText = Array.isArray(approvedPrerequisites) ? approvedPrerequisites.length ? approvedPrerequisites : ["No additional prerequisites were recorded in this saved scope."] : ["Approved prerequisite context is unavailable. Inspect the saved scope before preparing verification."];
+    refs.prerequisiteList.replaceChildren(...prerequisiteText.map((text) => node("li", "body-text", text)));
     setText(refs.candidate, value.candidate);
     setText(refs.reference, value.setup_request.registration_reference.argv_template.join(" ") + "\n\n" + value.setup_request.registration_reference.instruction);
   }
