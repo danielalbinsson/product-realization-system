@@ -211,6 +211,8 @@ After recording acceptance, the task's **Try and save the accepted version** pan
 
 Under **Share for review**, select the existing app repository and a new feature branch. For read-only upstream access, use an existing writable fork as the push destination. Enter the PR title/description and choose **Review GitHub handoff**. This read-only action checks your local GitHub CLI login and the real destination/history; ordinary refresh does not contact GitHub.
 
+After clicking a handoff step, watch the working status; repeat controls are disabled immediately. Publication names the observed upload/create/verify/receipt stage. You do not need to click again while it is running. Recovery is offered only after the operation stops or its live worker cannot be confirmed. See [progress and interruption semantics](handoff-progress.md).
+
 Inspect the commit range, visibility, exact base and proposed PR. Explicitly confirm **Publish branch and open draft PR** when ready. The saved PR link opens GitHub; merging remains separate. If the operation is interrupted, choose **Check publication outcome** before authorizing any further write. A branch-only result offers **Create draft pull request** without another push.
 
 If the app has no configured remote, stop at the setup guidance. Creating a GitHub repository, publishing an initial baseline and configuring existing remotes are separate reviewed setup steps; a username/profile repository is not an inferred product destination. See [setup, recovery and CLI details](github-handoff.md).

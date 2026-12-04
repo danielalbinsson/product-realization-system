@@ -254,3 +254,10 @@
 .sync-review h5 { font-size: 15px; line-height: 1.5; margin: 0 0 12px; }
 .sync-receipt { margin-top: 20px; }
 .github-sync .handoff-actions { flex-wrap: wrap; }
+
+.handoff-progress { display: flex; align-items: flex-start; gap: 12px; margin: 18px 0; padding: 14px 0; color: var(--accent); }
+.handoff-progress-label { margin: 0 0 5px; font-size: 14px; font-weight: 600; }
+.handoff-progress p:last-child { margin-bottom: 0; }
+.handoff-spinner { flex: 0 0 16px; height: 16px; margin-top: 3px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: handoff-working 800ms linear infinite; }
+@keyframes handoff-working { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .handoff-spinner { animation: none; } }

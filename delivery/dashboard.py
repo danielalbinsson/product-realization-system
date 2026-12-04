@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from datetime import datetime
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -102,10 +103,77 @@ class Dashboard:
     def _preview_busy(self, project_id):
         return self.previews is not None and self.previews.active(project_id)
 
+    def _handoff_operation(self, project_id, run_id, actions, owner=None):
+        """Only this dashboard's matching live worker can establish progress."""
+        with self._lock:
+            if (self._future is None or self._future.done() or not self._job
+                    or self._job.get('status') != 'running'
+                    or self._job.get('project_id') != project_id or self._job.get('run_id') != run_id
+                    or self._job.get('action') not in actions):
+                return None
+            job = self._job.copy()
+        labels = {'review-commit': 'Preparing the local change review', 'create-commit': 'Creating the local commit',
+                  'review-github': 'Checking the GitHub destination', 'publish-github': 'Preparing publication',
+                  'reconcile-github': 'Checking the saved publication outcome',
+                  'check-github-sync': 'Checking GitHub for updates', 'review-github-sync': 'Preparing the incoming change review',
+                  'update-github-sync': 'Preparing the local update', 'reconcile-github-sync': 'Inspecting the saved local update'}
+        phase = 'preparing'
+        label = labels[job['action']]
+        if owner is not None and job.get('review_hash'):
+            try:
+                record = owner._record(owner.intent_path)
+                fresh = (record and record.get('review_hash') == job['review_hash']
+                         and isinstance(record.get('at'), str) and isinstance(job.get('started_at'), str)
+                         and datetime.fromisoformat(record['at']) >= datetime.fromisoformat(job['started_at'])
+                         and (not job.get('candidate') or record.get('candidate') == job['candidate']))
+                if fresh:
+                    stages = {'publish-github': {'push_started': 'Uploading the reviewed branch',
+                               'branch_published': 'Branch uploaded; checking GitHub', 'pr_started': 'Creating and verifying the draft pull request',
+                               'pr_verifying': 'Verifying the created pull request', 'recording_receipt': 'Recording the verified pull request',
+                               'verified': 'Recording the verified pull request'},
+                              'create-commit': {'prepared': 'Saving the reviewed local commit', 'verified': 'Recording the local commit'},
+                              'update-github-sync': {'prepared': 'Preparing the reviewed local files',
+                               'writing_files': 'Applying the reviewed files', 'installing_index': 'Saving the reviewed Git index',
+                               'updating_ref': 'Moving the local branch forward', 'verified': 'Recording the verified local update'}}
+                    if record.get('phase', record.get('status')) in stages.get(job['action'], {}):
+                        phase = record.get('phase', record.get('status')); label = stages[job['action']][phase]
+            except (WorkError, OSError, ValueError, TypeError, KeyError):
+                # Missing/stale/mid-write metadata cannot turn a live request into
+                # an interruption, nor does it justify inventing a later stage.
+                pass
+        return {'active': True, 'action': job['action'], 'phase': phase, 'label': label, 'job_id': job['id']}
+
+    @staticmethod
+    def _working_handoff(value, operation):
+        if operation is None:
+            return value
+        value.update(status='working', operation=operation, reason=None)
+        for key in ('can_review', 'can_publish', 'can_check', 'can_update', 'can_reconcile'):
+            if key in value: value[key] = False
+        return value
+
     def handoff(self, project_id, run_id, coordinator):
-        value = AcceptedHandoff(coordinator).view()
-        value['github'] = GitHubHandoff(coordinator).view()
-        value['github_sync'] = GitHubSync(coordinator).view()
+        local = AcceptedHandoff(coordinator)
+        publication = GitHubHandoff(coordinator)
+        sync = GitHubSync(coordinator)
+        value = self._working_handoff(local.view(), self._handoff_operation(project_id, run_id,
+            {'review-commit', 'create-commit'}, local))
+        value['github'] = self._working_handoff(publication.view(), self._handoff_operation(project_id, run_id,
+            {'review-github', 'publish-github', 'reconcile-github'}, publication))
+        value['github_sync'] = self._working_handoff(sync.view(), self._handoff_operation(project_id, run_id,
+            {'check-github-sync', 'review-github-sync', 'update-github-sync', 'reconcile-github-sync'}, sync))
+        active = self._handoff_operation(project_id, run_id,
+            {'review-commit', 'create-commit', 'review-github', 'publish-github', 'reconcile-github',
+             'check-github-sync', 'review-github-sync', 'update-github-sync', 'reconcile-github-sync'})
+        if active:
+            # Dependent panels can see transient source identities or an intent
+            # owned by the other live step. They must wait, not invite recovery.
+            for dependent in (value, value['github'], value['github_sync']):
+                if not dependent.get('operation') and dependent.get('reason'):
+                    self._working_handoff(dependent, active)
+                    dependent.pop('operation', None)
+                    dependent.update(status='waiting', reason=None)
+
         preview = {'status': 'unsupported', 'supported': False, 'url': None,
                    'reason': 'Managed preview is not configured. Use the project README to run it manually.'}
         if value['accepted'] and self.previews is not None:
@@ -266,6 +334,7 @@ class Dashboard:
             self._job = {'id': secrets.token_hex(8), 'project_id': project_id, 'run_id': run_id,
                          'action': action, 'status': 'running', 'started_at': now(), 'error': None}
             job = self._job.copy()
+            self._job.update({key: body[key] for key in ('review_hash', 'candidate') if key in body})
             self._future = self._pool.submit(self._perform_handoff, project_id, work, body.copy(), job['id'])
             return job
 
@@ -286,6 +355,7 @@ class Dashboard:
             self._job = {'id': secrets.token_hex(8), 'project_id': project_id, 'run_id': run_id,
                          'action': action, 'status': 'running', 'started_at': now(), 'error': None}
             job = self._job.copy()
+            self._job.update({key: body[key] for key in ('review_hash', 'candidate') if key in body})
             self._future = self._pool.submit(self._perform_github_sync, work, body.copy(), job['id'])
         return job
 
@@ -323,6 +393,7 @@ class Dashboard:
             self._job = {'id': secrets.token_hex(8), 'project_id': project_id, 'run_id': run_id,
                          'action': action, 'status': 'running', 'started_at': now(), 'error': None}
             job = self._job.copy()
+            self._job.update({key: body[key] for key in ('review_hash', 'candidate') if key in body})
             self._future = self._pool.submit(self._perform_github, work, body.copy(), job['id'])
         return job
 

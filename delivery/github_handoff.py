@@ -435,9 +435,11 @@ class GitHubHandoff:
                 if review['push_repository']['id'] != review['upstream']['id']:
                     payload['head_repo'] = review['push_repository']['full_name'].split('/')[1]
                 value = self.adapter.create_pull(review['upstream']['full_name'], payload)
+                intent.update(phase='pr_verifying'); self._save(self.intent_path, intent)
                 pull = self._verified_pull(review, value)
                 if self.adapter.branch(review['push_repository']['full_name'], review['branch']) != review['commit']:
                     raise WorkError('The feature branch changed before the pull request receipt was recorded.')
+                intent.update(phase='recording_receipt'); self._save(self.intent_path, intent)
                 self._complete(review, intent, pull)
             except Exception:
                 self._save(self.intent_path, dict(intent, status='uncertain'))

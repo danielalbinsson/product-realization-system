@@ -3,7 +3,7 @@ function buildGitHubSync() {
   const panel = node("section", "handoff-github github-sync");
   panel.append(node("h4", "", "GitHub updates"), node("p", "small muted", "Check whether your pull request merged and review incoming changes. Checking does not change your local files; updating needs its own confirmation."));
   const status = node("p", "handoff-state"); status.setAttribute("role", "status");
-  const reason = node("p", "handoff-reason");
+  const reason = node("p", "handoff-reason"); const progress = buildHandoffProgress();
   const facts = node("div", "sync-facts");
   const actions = node("div", "handoff-actions");
   const check = node("button", "button button-quiet", "Check GitHub"); check.type = "button";
@@ -13,8 +13,8 @@ function buildGitHubSync() {
   recovery.append(node("p", "small muted", "Inspect the saved update and current Git state. This check never replays file changes or moves your branch automatically."));
   const actorLabel = node("label", "field", "Your name for this inspection"); const recoveryActor = node("input"); recoveryActor.name = "actor"; recoveryActor.required = true; recoveryActor.maxLength = 200; actorLabel.append(recoveryActor);
   const reconcile = node("button", "button button-quiet", "Inspect interrupted update"); reconcile.type = "submit"; recovery.append(actorLabel, reconcile);
-  panel.append(status, reason, facts, actions, changes, receipt, recovery);
-  const refs = {panel, status, reason, facts, check, review, changes, receipt, recovery, recoveryActor, reconcile, value: null, run: null, confirm: null, actor: null, key: null};
+  panel.append(status, progress.panel, reason, facts, actions, changes, receipt, recovery);
+  const refs = {panel, status, reason, progress, facts, check, review, changes, receipt, recovery, recoveryActor, reconcile, value: null, run: null, confirm: null, actor: null, key: null};
   check.addEventListener("click", () => { if (!check.disabled) githubSyncAction(refs, {action: "check-github-sync"}); });
   review.addEventListener("click", () => { if (!review.disabled) githubSyncAction(refs, {action: "review-github-sync"}); });
   recovery.addEventListener("submit", (event) => { event.preventDefault(); if (!reconcile.disabled && recovery.reportValidity()) githubSyncAction(refs, {action: "reconcile-github-sync", actor: recoveryActor.value}); });
@@ -22,7 +22,10 @@ function buildGitHubSync() {
 }
 function updateGitHubSyncButtons(refs) {
   if (!refs?.value) return;
-  const busy = state.busy || state.job?.status === "running";
+  const operation = updateHandoffProgress(refs, ["check-github-sync", "review-github-sync", "update-github-sync", "reconcile-github-sync"]);
+  refs.status.hidden = Boolean(operation); refs.reason.hidden = Boolean(operation) || !refs.value.reason;
+  refs.recovery.hidden = Boolean(operation) || !refs.value.can_reconcile;
+  const busy = Boolean(operation) || state.busy || state.job?.status === "running";
   refs.check.disabled = Boolean(busy || !refs.value.can_check);
   refs.review.disabled = Boolean(busy || !refs.value.can_review);
   refs.reconcile.disabled = Boolean(busy || !refs.value.can_reconcile);
@@ -86,10 +89,10 @@ function renderGitHubSync(refs, run) {
   const key = `${state.project}/${run.id}`;
   if (refs.key !== key) { refs.key = key; refs.recoveryActor.value = run.verification?.acceptance?.actor || ""; }
   const relation = value.check?.relation || value.status;
-  const labels = {not_checked: "GitHub has not been checked", unconfigured: "Connect the app repository first", needs_setup: "GitHub setup needed", up_to_date: "Local project is up to date", updates_available: "Upstream changes are available", local_ahead: "Local commits are waiting to be shared or merged", diverged: "Local and upstream history have diverged", dirty: "Save or finish local changes before updating", interrupted: "Local update needs inspection", needs_inspection: "Local update needs inspection", updated: "Local project updated", stale: "Local state changed; check GitHub again", unavailable: "GitHub sync needs attention"};
+  const labels = {waiting: "Waiting for the current handoff step to finish", not_checked: "GitHub has not been checked", unconfigured: "Connect the app repository first", needs_setup: "GitHub setup needed", up_to_date: "Local project is up to date", updates_available: "Upstream changes are available", local_ahead: "Local commits are waiting to be shared or merged", diverged: "Local and upstream history have diverged", dirty: "Save or finish local changes before updating", interrupted: "Local update needs inspection", needs_inspection: "Local update needs inspection", updated: "Local project updated", stale: "Local state changed; check GitHub again", unavailable: "GitHub sync needs attention"};
   setText(refs.status, value.can_reconcile ? "Local update needs inspection" : labels[value.status] || labels[relation] || "Check GitHub for the latest source");
   setText(refs.reason, value.reason || ""); refs.reason.hidden = !value.reason;
-  refs.review.hidden = !value.can_review;
+  if (!value.operation?.active) refs.review.hidden = !value.can_review;
   refs.recovery.hidden = !value.can_reconcile;
   refs.changes.hidden = Boolean(value.can_reconcile);
   renderSyncFacts(refs, value.check); renderSyncReview(refs);
@@ -105,10 +108,10 @@ function renderGitHubSync(refs, run) {
 async function githubSyncAction(refs, body) {
   if (state.busy || state.job?.status === "running") return;
   const project = state.project, run = refs.run.id, revision = state.viewRevision;
-  state.busy = true; updateGitHubSyncButtons(refs); setNotice("connection-notice", "");
+  state.busy = true; refs.pendingAction = body.action; refreshHandoffButtons(); updateGitHubSyncButtons(refs); setNotice("connection-notice", "");
   try { const response = await api(runPath(run, project)+"/actions", body); state.job = response.job; renderJob(); await poll(); }
   catch (error) { if (revision === state.viewRevision) setNotice("connection-notice", error.message, "error"); }
-  finally { state.busy = false; if (revision === state.viewRevision) updateGitHubSyncButtons(refs); }
+  finally { refs.pendingAction = null; state.busy = false; refreshHandoffButtons(); if (revision === state.viewRevision) updateGitHubSyncButtons(refs); }
 }
 async function openProjectGitHubSync() {
   const latest = boardGroups().find((group) => group.id === "done")?.items.find((item) => item.run_id || item.kind === "run");

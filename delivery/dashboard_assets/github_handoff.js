@@ -12,7 +12,7 @@ function buildGitHubHandoff() {
   const panel = node("section", "handoff-github");
   panel.append(node("h4", "", "Share for review"), node("p", "small muted", "Save the accepted version locally first, then optionally share it. Publishing sends committed history to GitHub and opens a draft pull request; merging is a separate decision."));
   const status = node("p", "handoff-state"); status.setAttribute("role", "status");
-  const reason = node("p", "handoff-reason");
+  const reason = node("p", "handoff-reason"); const progress = buildHandoffProgress();
   const help = node("p", "small muted");
   const receipt = node("div", "github-receipt");
   const form = node("form", "github-draft"); const fields = {};
@@ -34,8 +34,8 @@ function buildGitHubHandoff() {
   const recoveryActor = node("input"); recoveryActor.name = "actor"; recoveryActor.required = true; recoveryActor.maxLength = 200; recoveryActorLabel.append(recoveryActor);
   const reconcile = node("button", "button button-quiet", "Check publication outcome"); reconcile.type = "submit";
   recovery.append(recoveryActorLabel, reconcile);
-  panel.append(status, reason, help, receipt, form, warning, changeReview, recovery);
-  const refs = {panel, status, reason, help, receipt, form, fields, review, warning, changeReview, recovery, recoveryActor, reconcile, value: null, run: null, key: null, confirm: null};
+  panel.append(status, progress.panel, reason, help, receipt, form, warning, changeReview, recovery);
+  const refs = {panel, status, reason, progress, help, receipt, form, fields, review, warning, changeReview, recovery, recoveryActor, reconcile, value: null, run: null, key: null, confirm: null};
   form.addEventListener("input", () => { if (refs.key) githubDrafts.set(refs.key, Object.fromEntries(new FormData(form))); updateGitHubButtons(refs); });
   form.addEventListener("submit", (event) => {
     event.preventDefault(); if (refs.review.disabled || !form.reportValidity()) return;
@@ -53,7 +53,7 @@ function githubReviewFields(review) {
 }
 function githubDraftChanged(refs) {
   if (!refs.value?.review) return false;
-  const review = githubReviewFields(refs.value.review); const draft = Object.fromEntries(new FormData(refs.form));
+  const review = githubReviewFields(refs.value.review); const draft = Object.fromEntries(Object.entries(refs.fields).map(([name, input]) => [name, input.value]));
   return githubFields.some(([key]) => {
     const reviewed = key === "base" ? (review.requested_base ?? review.base) : review[key];
     return (draft[key] || "").trim() !== String(reviewed || "").trim();
@@ -61,9 +61,12 @@ function githubDraftChanged(refs) {
 }
 function updateGitHubButtons(refs) {
   if (!refs?.value) return;
-  const busy = state.busy || state.job?.status === "running";
+  const operation = updateHandoffProgress(refs, ["review-github", "publish-github", "reconcile-github"]);
+  refs.status.hidden = Boolean(operation); refs.reason.hidden = Boolean(operation) || !refs.value.reason;
+  refs.recovery.hidden = Boolean(operation) || !refs.value.can_reconcile;
+  const busy = Boolean(operation) || state.busy || state.job?.status === "running";
   refs.review.disabled = Boolean(busy || !refs.value.can_review);
-  const changed = githubDraftChanged(refs); refs.warning.hidden = !changed || Boolean(refs.value.receipt || refs.value.can_reconcile || !refs.value.can_review);
+  const changed = githubDraftChanged(refs); refs.warning.hidden = Boolean(operation) || !changed || Boolean(refs.value.receipt || refs.value.can_reconcile || !refs.value.can_review);
   if (refs.confirm) {
     refs.confirm.disabled = Boolean(busy || (refs.value.can_review && changed) || !refs.value.can_publish);
     const branchPublished = refs.value.status === "branch_published";
@@ -72,6 +75,7 @@ function updateGitHubButtons(refs) {
       ? "Create a draft pull request for the reviewed commit on the already-published branch. The target branch stays unchanged."
       : "Publish the exact reviewed commit and history to this new branch and open a draft pull request. The target branch stays unchanged.");
   }
+  for (const input of Object.values(refs.fields)) input.disabled = Boolean(operation);
   refs.reconcile.disabled = Boolean(busy || !refs.value.can_reconcile);
 }
 function renderGitHubReview(refs) {
@@ -118,10 +122,10 @@ function renderGitHubHandoff(refs, run) {
     for (const [name, input] of Object.entries(refs.fields)) input.value = value.defaults?.[name] || "";
   }
   refs.savedLocally = savedLocally;
-  setText(refs.status, value.receipt ? "Draft pull request recorded" : !savedLocally ? "Save the accepted version locally first" : value.status === "branch_published" ? "Branch published; create its draft pull request next" : value.can_reconcile ? "Publication needs inspection" : !value.configured || value.status === "needs_setup" ? "GitHub setup needed" : value.status === "unavailable" ? "GitHub handoff needs attention" : "Ready for a separate publication review");
+  setText(refs.status, value.status === "waiting" ? "Waiting for the current handoff step to finish" : value.receipt ? "Draft pull request recorded" : !savedLocally ? "Save the accepted version locally first" : value.status === "branch_published" ? "Branch published; create its draft pull request next" : value.can_reconcile ? "Publication needs inspection" : !value.configured || value.status === "needs_setup" ? "GitHub setup needed" : value.status === "unavailable" ? "GitHub handoff needs attention" : "Ready for a separate publication review");
   setText(refs.reason, value.reason || ""); refs.reason.hidden = !value.reason;
   setText(refs.help, Array.isArray(value.setup_help) ? value.setup_help.join(" ") : value.setup_help || ""); refs.help.hidden = !refs.help.textContent;
-  refs.form.hidden = Boolean(value.receipt || value.can_reconcile || !value.can_review);
+  refs.form.hidden = Boolean(value.receipt || value.can_reconcile || (!value.can_review && !value.operation?.active));
   refs.changeReview.hidden = Boolean(value.receipt || value.can_reconcile);
   refs.recovery.hidden = !value.can_reconcile;
   const receipt = value.receipt; refs.receipt.hidden = !receipt;
@@ -138,8 +142,8 @@ function renderGitHubHandoff(refs, run) {
 async function githubAction(refs, body) {
   if (state.busy || state.job?.status === "running") return;
   const project = state.project, run = refs.run.id, revision = state.viewRevision;
-  state.busy = true; updateGitHubButtons(refs); setNotice("connection-notice", "");
+  state.busy = true; refs.pendingAction = body.action; refreshHandoffButtons(); updateGitHubButtons(refs); setNotice("connection-notice", "");
   try { const response = await api(runPath(run, project)+"/actions", body); state.job = response.job; renderJob(); await poll(); }
   catch (error) { if (revision === state.viewRevision) setNotice("connection-notice", error.message, "error"); }
-  finally { state.busy = false; if (revision === state.viewRevision) updateGitHubButtons(refs); }
+  finally { refs.pendingAction = null; state.busy = false; refreshHandoffButtons(); if (revision === state.viewRevision) updateGitHubButtons(refs); }
 }

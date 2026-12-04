@@ -238,6 +238,8 @@ After **Create local commit**, the dashboard offers **Share for review**. Review
 
 After a PR merges, choose **GitHub updates → Check GitHub → Review update → Update local project**. This separately reviewed sync only fast-forwards a clean local project; inspection fetches into isolated storage. Dirty or diverged history stops for manual handling. Old acceptance remains historical and remote changes do not inherit its QA result. See [the sync guide](docs/github-sync.md).
 
+Handoff steps acknowledge the click immediately and show observed working stages with repeat actions disabled. Genuine inspection/recovery appears after a stopped or unconfirmed operation, rather than flashing during an owned live worker. See [live handoff progress](docs/handoff-progress.md).
+
 ## Running the lifecycle: `delivery run`
 
 Every lifecycle demonstration before PRO-43 was a hand-written, uncommitted Python script, and

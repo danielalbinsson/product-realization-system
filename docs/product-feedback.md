@@ -168,3 +168,10 @@ Evidence: after completing the local commit/PR handoff, the operator asked how t
 Implemented under [the sync scope](github-sync-scope.md): explicit GitHub/default-branch/PR checks, isolated fetches, exact incoming commit/file review and a separate clean fast-forward confirmation, with durable old/new sync receipts. Dirty/diverged/squashed/stale/active-work cases stop; no reset, rebase, stash or automatic pull is introduced. Historical acceptance stays original and cannot authorize changed source. See [usage and limits](github-sync.md) and [independent verification](github-sync-qa.md).
 
 The NoShitSherlock repository was separately created and connected after explicit user approval: its original baseline is public on `noshitsherlock/sherlock`, while the accepted feature commit remained local for the separate dashboard PR decision. This was an operator action, not an implemented automatic first-repository catalog. Generic reviewed repository/fork/bootstrap setup and safe divergence reconciliation remain separate gaps; do not mark them complete merely because one setup was performed manually.
+
+
+### 2026-12-04 — An unfinished intent is not an interrupted live operation
+
+Evidence: NoShitSherlock PR #1 succeeded, but the operator saw publication attention before the dashboard worker finished and was unsure whether to click again. The saved intent reader correctly treated unknown unfinished work conservatively; the dashboard failed to distinguish its own active worker from that unknown case.
+
+Implemented: exact owned-running-Future/job matching supplies neutral handoff progress for local commits, GitHub publication and local sync. Protected phase hints bind to the current review/candidate/start time, and the client acknowledges submission immediately and disables repeats. Stale/foreign/completed jobs cannot conceal a genuine inspection state; receipts remain required for success. Independent paused-provider/HTTP/browser checks cover live and stopped cases. See [semantics](handoff-progress.md). No extra product publication or source update is part of this repair.

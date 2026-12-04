@@ -34,6 +34,10 @@ The Git transfer uses a creation-only empty expected-ref lease. It atomically re
 
 Opening the recorded PR link shows GitHub's current state. The saved receipt is historical evidence of what the factory observed, not a claim that the PR remains draft or unmerged forever.
 
+## While a step is running
+
+Each click immediately shows a working acknowledgement and disables repeat actions. Publication then follows the observed upload, create, verify and receipt stages. An unfinished record is not labelled interrupted while this dashboard still owns its matching active worker. When the operation actually finishes, its verified result or genuine recovery state replaces progress. See [live handoff progress](handoff-progress.md).
+
 ## Partial or interrupted publication
 
 A stopped or ambiguous push/PR request is not automatically replayed. Choose **Check publication outcome** to perform read-only reconciliation of the saved exact branch, commit and PR identity.
