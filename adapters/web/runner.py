@@ -168,9 +168,21 @@ def observe_dom(page):
                 'error': 'DOM measurements unavailable.'}
 
 
+def case_outcome(case_id, viewports):
+    """What actually happened to one case: its own failure, or that it never ran."""
+    for view in viewports:
+        found = (view.get('results') or {}).get(case_id)
+        if found and found.get('status') != 'passed':
+            return f"{view['name']} failed: {' '.join((found.get('error') or 'assertion failed').split())}"
+    ran = [view['name'] for view in viewports if case_id in (view.get('results') or {})]
+    if not ran:
+        return 'not run (stopped after an earlier failure)'
+    return 'passed in ' + '+'.join(ran) + (' only' if len(ran) < 2 else '')
+
+
 def case_evidence(case_id, viewports, passed):
     """Compact actual measurements for the coordinator's 500-character context."""
-    parts = ['semantic=' + ('passed' if passed else 'failed')]
+    parts = ['semantic=' + ('passed' if passed else 'failed') + ('' if passed else ' (' + case_outcome(case_id, viewports) + ')')]
     for name in ('narrow', 'desktop'):
         view = next((view for view in viewports if view['name'] == name), {'name': name})
         metrics = view.get('metrics', {}).get(case_id)
@@ -722,6 +734,9 @@ def run(args):
                         artifacts.append({'path': destination, 'description': 'Observed candidate-copy browser state.'})
                     host['viewports'].append({'name': viewport_name, 'cases': [case['id'] for case in result['cases']],
                                               'metrics': {case['id']: case.get('metrics') for case in result['cases']},
+                                              'results': {case['id']: {'status': case.get('status'),
+                                                          'error': str(case.get('error') or '').split('Call log:')[0].strip()[:220]}
+                                                          for case in result['cases']},
                                               'worker_pid': worker_process.pid})
                     if (worker_process.returncode != 0 or len(result['cases']) != len(plan['cases'])
                             or any(case['status'] != 'passed' for case in result['cases'])
